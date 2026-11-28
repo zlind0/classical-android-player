@@ -194,9 +194,11 @@ pod-relay-agent, pod-relay-protocol, tower = { features = ["util"] }   # oneshot
 | 类型 | 方向 | 载荷 |
 |---|---|---|
 | `0x01 HELLO` | 两端 → 中继 | `role:u8`（1=NAS，2=CLIENT），`ver:u16`（NAS 必须为 3；客户端接受 2–3），`key_id:u64`，`caps:u32`，`auth_len:u8`，`auth`（NAS 首次绑定时是 host token，之后为空；客户端为空） |
-| `0x02 HELLO_OK` | 中继 → 两端 | `ver:u16`，`session_id:u64`，`relay_ms:i64`，`host_online:u8`，`host_lib_version:i64`，`store_used:u64`，`store_cap:u64` |
+| `0x02 HELLO_OK` | 中继 → 两端 | `ver:u16`，`session_id:u64`，`relay_ms:i64`，`host_online:u8`，`host_lib_version:i64`，`store_used:u64`，`store_cap:u64`，`caps:u32`（可选尾字段；旧中继没有时按 0 处理） |
 | `0x03 PING` / `0x04 PONG` | 双向 | `nonce:u64` |
 | `0x7F ERROR` | 双向 | `code:u16`，`msg:utf8` |
+
+- `HELLO_OK.caps` 是按位能力标记：`1 CAP_CACHE_INDEX` 表示支持 `0x5B/0x5C` 完整缓存清单。字段追加在末尾，旧客户端/旧 agent 会忽略；旧中继不发该字段，新客户端按 0 处理，不会发送它不认识的消息。
 
 - TLS 仍是双向认证：两端都必须出示证书；但**证书只在客户端缓存其指纹，授权判定在 `HELLO` 之后完成**（TLS 握手阶段 relay 还拿不到角色与 token）。
 - 授权规则：
@@ -247,10 +249,14 @@ pod-relay-agent, pod-relay-protocol, tower = { features = ["util"] }   # oneshot
 | `0x38 STAT_ERR` | N→R | `file_id[16]`，`code:u16` |
 | `0x30 CACHE_STATUS` | R→N | `used:u64`，`cap:u64`，`pressure:u8`（0 正常 / 1 偏高 / 2 已满） |
 | `0x39 EVICT_NOTICE` | R→N | `file_id[16]`（仅日志用） |
+| `0x5B CACHE_INDEX_REQ` | C→R | `after:u32`（上一页返回的 `next`，首页为 0） |
+| `0x5C CACHE_INDEX_OK` | R→C | `next:u32`（`0xFFFFFFFF` = 没有下一页），`count:u32`，`file_id[16] × count` |
 
 `STAT_OK` 是代理生成 `Content-Length` 与 `Content-Type` 的唯一来源；缺失时客户端无法回 HTTP 响应。
 
 `HOST_PUSH_BEGIN` 是幂等的：中继收到同一 `file_id` 且 `total/count` 未变时，保留已缓存分片，只更新 mime/salt/key_id；只有布局变化才重建容器。因此 NAS 可以按窗口多次推送同一文件，客户端拖动进度条时不会丢已缓存的分片。
+
+`CACHE_INDEX_REQ/OK` 返回中继上**所有分片都已落盘**（`.bits` 全 1）的 `file_id`，按设备授权过滤、字典序分页（每页 4096 条）。客户端只在 `HELLO_OK.caps` 带 `CAP_CACHE_INDEX` 时才会请求；NAS 离线时用它把资料库裁剪成“云端完整缓存 + 本地下载”，避免展示点了就失败或播到缺口才断的条目。中继自身看不到路径，清单里的 id 只能与客户端已同步的快照条目对上。受限设备在 relay 重启、`ROOT_MAP_*` 尚未重建时会拿到空清单（失败关闭）；全库授权设备不受影响。
 
 ### 5.5 直通请求（懒解析）
 
@@ -772,6 +778,9 @@ Range → 分片：
 - 快照里的 `host/port` 被 `toLibrary()` 用来生成 `streamUrl`、封面 URL、电子书下载 URL；因此 `RemoteMediaCache`、`RemoteArtCache`、`RemoteDownloadManager`、投屏 `/audio` 代理全部无需改动，自动使用本机代理。
 - 代理端口固定 `47001`，占用时顺延 `47001..47009`，写回配置；重启后 URL 不变。
 - 离线判定沿用现有逻辑：代理回 503 → 本设备标记离线、保留缓存、未缓存条目置灰。
+- **中继在线但 NAS 离线**：`/library/version` 仍成功，所以设备仍算在线；`RelayService.hostOnlineNow()` 为 false 且中继支持 `CAP_CACHE_INDEX` 时，同步轮拉一次 `CACHE_INDEX`，`rebuildLibraries()` 用 `filterWireForCache()` 把快照裁剪为完整缓存条目：音乐按 `music` id、电子书按 `ebook` path、有声书只要有任一章节命中就保留整本（其余章节由 `available` 置灰）、电子书目录重算 `bookCount`、快速扫描目录与视频目录整体隐藏。`ebookExtras` 与封面预取也只处理裁剪后的条目。
+- 裁剪结果标记在 `RemoteDeviceLibrary.cacheOnly`：`online` 保持 true（端点可达、条目可播/可下载），但 `onlineBaseUrl()` 返回 null，随机阅读、搜索、视频列表等必须实时问 NAS 的接口自动停用；列表标题显示“源设备离线 · 仅缓存”。
+- 旧中继（`HELLO_OK.caps` 无 `CAP_CACHE_INDEX`）或清单拉取失败：保留上一轮清单/退回整份列表，行为与改造前一致，不会因为协议不匹配把会话踢掉。
 
 ### 11.4 加入流程与设置界面
 
@@ -791,7 +800,7 @@ Range → 分片：
 
 | 场景 | 行为 |
 |---|---|
-| NAS 关机 / 中继看不到 NAS | 客户端仍可从中继读快照浏览目录；媒体未命中收到 `PENDING(host_online=0)`，代理 3 秒后回 503，UI 按现有"未缓存不可播"处理 |
+| NAS 关机 / 中继看不到 NAS | 中继仍可下发快照；客户端拉 `CACHE_INDEX`，资料库只展示中继**完整缓存**与本地下载的条目，其余全部隐藏（旧中继无该能力时退回“整份列表，未缓存不可播”） |
 | 中继服务器宕机 | 代理 503 → 同步失败 → 设备离线，本地缓存保留 |
 | 客户端无公网 | 同上；局域网端点优先，不受影响 |
 | NAS 上行带宽受限 | 按窗口流式推送；中继 `pressure` 抑制预读，保障当前播放 |

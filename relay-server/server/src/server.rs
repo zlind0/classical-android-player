@@ -9,7 +9,9 @@ use crate::tls;
 use anyhow::{anyhow, Context, Result};
 use pod_relay_protocol::access::scope_id;
 use pod_relay_protocol::frame::{encode, FrameDecoder};
-use pod_relay_protocol::msg::{err, FileId, Msg, ROLE_CLIENT, ROLE_HOST};
+use pod_relay_protocol::msg::{
+    err, FileId, Msg, CACHE_INDEX_END, CACHE_INDEX_PAGE, CAP_CACHE_INDEX, ROLE_CLIENT, ROLE_HOST,
+};
 use pod_relay_protocol::snapshot::SnapshotHeader;
 use pod_relay_protocol::{from_frame, to_frame};
 use std::collections::HashMap;
@@ -551,6 +553,7 @@ async fn session(
             host_lib_version: shared.host_lib_version(),
             store_used: shared.store.used(),
             store_cap: shared.store.capacity(),
+            caps: CAP_CACHE_INDEX,
         },
     ));
 
@@ -966,6 +969,35 @@ fn handle_client(
                     file_short(&file_id)
                 );
             }
+        }
+        Msg::CacheIndexReq { after } => {
+            let mut ids: Vec<FileId> = shared
+                .store
+                .complete_ids()
+                .into_iter()
+                .filter(|id| shared.file_allowed(access, id))
+                .collect();
+            ids.sort_unstable();
+            let start = (after as usize).min(ids.len());
+            let end = start.saturating_add(CACHE_INDEX_PAGE).min(ids.len());
+            let page = ids[start..end].to_vec();
+            let next = if end < ids.len() {
+                end as u32
+            } else {
+                CACHE_INDEX_END
+            };
+            eprintln!(
+                "[pod-relay] session {}: {who} cache index scope {scope:016x} after {after} -> {} of {} id(s), next {}",
+                ctx.session_id,
+                page.len(),
+                ids.len(),
+                if next == CACHE_INDEX_END {
+                    "end".to_string()
+                } else {
+                    next.to_string()
+                }
+            );
+            let _ = tx.send((req, Msg::CacheIndexOk { next, ids: page }));
         }
         Msg::LiveReq { seq, ct } => {
             ctx.stats.live.fetch_add(1, Ordering::Relaxed);

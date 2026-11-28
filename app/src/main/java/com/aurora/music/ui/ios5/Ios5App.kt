@@ -382,8 +382,11 @@ fun Ios5App() {
         val byId = visibleRemoteLibraries.associateBy { it.deviceId }
         remoteEbookRecents.filter { e ->
             val lib = byId[e.deviceId] ?: return@filter false
-            // 离线设备只在“最近阅读”里保留已下载到本机的书。
-            lib.online || container.remoteDownloads.localEbookPath(e.deviceId, e.remotePath) != null
+            // 离线设备只在“最近阅读”里保留已下载到本机的书；
+            // 中继缓存模式（NAS 离线）只保留云端完整缓存里的书。
+            (lib.online && !lib.cacheOnly) ||
+                container.remoteLibrary.relayCached(e.deviceId, "ebook", e.remotePath) ||
+                container.remoteDownloads.localEbookPath(e.deviceId, e.remotePath) != null
         }
     }
     val remoteAbookRecents = remember(remoteLibraries, remoteAbookPlays) {
@@ -534,9 +537,20 @@ fun Ios5App() {
     val browsingDeviceIds = remember(browsingRemoteLibraries) {
         browsingRemoteLibraries.map { it.deviceId }.toSet()
     }
-    val browsingRemoteEbookRecents = remember(remoteEbookRecents, browsingDeviceIds, showUnavailableRemote) {
+    val browsingRemoteEbookRecents = remember(
+        remoteEbookRecents,
+        browsingDeviceIds,
+        browsingRemoteLibraries,
+        showUnavailableRemote,
+    ) {
         if (showUnavailableRemote) {
-            remoteEbookRecents.filter { it.deviceId in browsingDeviceIds }
+            val byId = browsingRemoteLibraries.associateBy { it.deviceId }
+            remoteEbookRecents.filter { e ->
+                val lib = byId[e.deviceId] ?: return@filter false
+                lib.cacheOnly != true ||
+                    container.remoteLibrary.relayCached(e.deviceId, "ebook", e.remotePath) ||
+                    container.remoteDownloads.localEbookPath(e.deviceId, e.remotePath) != null
+            }
         } else {
             visibleRemoteEbookRecents
         }
@@ -1955,8 +1969,10 @@ fun Ios5App() {
                                 if (e == null) true
                                 else {
                                     val lib = remoteLibraries.firstOrNull { it.deviceId == e.deviceId }
-                                    lib?.online == true ||
-                                        container.remoteLibrary.chapterCached(e.deviceId, e.chapters.getOrNull(i)?.path.orEmpty())
+                                    val path = e.chapters.getOrNull(i)?.path.orEmpty()
+                                    (lib?.online == true && !lib.cacheOnly) ||
+                                        container.remoteLibrary.chapterCached(e.deviceId, path) ||
+                                        container.remoteLibrary.relayCached(e.deviceId, "audiobook", path)
                                 }
                             },
                         )
@@ -2124,10 +2140,11 @@ fun Ios5App() {
                                 if (remoteAbookEntry == null) true
                                 else {
                                     val lib = remoteLibraries.firstOrNull { it.deviceId == remoteAbookEntry.deviceId }
-                                    lib?.online == true ||
-                                        container.remoteLibrary.chapterCached(
-                                            remoteAbookEntry.deviceId,
-                                            remoteAbookEntry.chapters.getOrNull(i)?.path.orEmpty(),
+                                    val path = remoteAbookEntry.chapters.getOrNull(i)?.path.orEmpty()
+                                    (lib?.online == true && !lib.cacheOnly) ||
+                                        container.remoteLibrary.chapterCached(remoteAbookEntry.deviceId, path) ||
+                                        container.remoteLibrary.relayCached(
+                                            remoteAbookEntry.deviceId, "audiobook", path,
                                         )
                                 }
                             },

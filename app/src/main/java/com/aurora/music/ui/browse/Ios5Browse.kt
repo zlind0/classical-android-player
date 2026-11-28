@@ -102,7 +102,7 @@ fun Ios5SongsBrowse(
                 }
                 remoteWithSongs.forEach { lib ->
                     item(key = "remote-songs-${lib.deviceId}") {
-                        Ios5SectionTitle("${lib.deviceName}${if (lib.online) "" else "（离线）"} - 远程（${lib.songs.size}）")
+                        Ios5SectionTitle("${lib.deviceName}${lib.statusSuffix} - 远程（${lib.songs.size}）")
                     }
                     ios5Rows(lib.songs, key = { "r:${lib.deviceId}:${it.id}" }) { i, s ->
                         RemoteDownloadSwipeRow(
@@ -169,7 +169,7 @@ fun Ios5AlbumsBrowse(
                 }
                 remoteWithAlbums.forEach { lib ->
                     item(key = "remote-albums-${lib.deviceId}") {
-                        Ios5SectionTitle("${lib.deviceName}${if (lib.online) "" else "（离线）"} - 远程（${lib.albums.size}）")
+                        Ios5SectionTitle("${lib.deviceName}${lib.statusSuffix} - 远程（${lib.albums.size}）")
                     }
                     ios5Rows(lib.albums, key = { "r:${lib.deviceId}:${it.id}" }) { _, a ->
                         RemoteDownloadSwipeRow(

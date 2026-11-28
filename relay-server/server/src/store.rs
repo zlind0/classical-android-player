@@ -7,7 +7,7 @@ use pod_relay_protocol::crypto::{FRAGMENT_BYTES, TAG_BYTES};
 use pod_relay_protocol::file_id::hex;
 use pod_relay_protocol::FileId;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -57,6 +57,10 @@ pub struct FragmentStore {
     used: AtomicU64,
     inner: Mutex<Inner>,
     stat_cache: Mutex<HashMap<FileId, StatInfo>>,
+    /// Files whose `.bits` bitmap is all ones (every fragment on disk). `None`
+    /// until the first lookup scans the store; afterwards pushes, evictions and
+    /// layout resets update it incrementally.
+    complete: Mutex<Option<std::collections::HashSet<FileId>>>,
     pub hit: AtomicU64,
     pub miss: AtomicU64,
     pub evicted: AtomicU64,
@@ -83,6 +87,18 @@ fn paths_for(root: &Path, id: &FileId) -> (PathBuf, PathBuf, PathBuf) {
     )
 }
 
+fn parse_hex_id(text: &str) -> Option<FileId> {
+    if text.len() != 32 {
+        return None;
+    }
+    let mut out = [0u8; 16];
+    for (index, byte) in out.iter_mut().enumerate() {
+        let start = index * 2;
+        *byte = u8::from_str_radix(&text[start..start + 2], 16).ok()?;
+    }
+    Some(out)
+}
+
 fn cipher_len(stat: &StatInfo, index: u32) -> u64 {
     let start = index as u64 * FRAGMENT_BYTES as u64;
     let plain = (stat.total - start).min(FRAGMENT_BYTES as u64);
@@ -98,6 +114,7 @@ impl FragmentStore {
             used: AtomicU64::new(0),
             inner: Mutex::new(Inner::default()),
             stat_cache: Mutex::new(HashMap::new()),
+            complete: Mutex::new(None),
             hit: AtomicU64::new(0),
             miss: AtomicU64::new(0),
             evicted: AtomicU64::new(0),
@@ -134,6 +151,9 @@ impl FragmentStore {
         }
         if let Ok(mut cache) = self.stat_cache.lock() {
             cache.clear();
+        }
+        if let Ok(mut slot) = self.complete.lock() {
+            *slot = Some(HashSet::new());
         }
         let frag = self.root.join("frag");
         if let Ok(shards) = fs::read_dir(&frag) {
@@ -239,6 +259,88 @@ impl FragmentStore {
             entry.stat.clone()
         });
         cached.or_else(|| self.cached_stat(id))
+    }
+
+    /// Files whose fragment bitmap is all ones, i.e. playable without the NAS.
+    /// The set is built by walking the store the first time it is requested and
+    /// then maintained incrementally by the push/evict paths.
+    pub fn complete_ids(&self) -> Vec<FileId> {
+        let mut slot = match self.complete.lock() {
+            Ok(slot) => slot,
+            Err(_) => return Vec::new(),
+        };
+        if slot.is_none() {
+            *slot = Some(self.scan_complete());
+        }
+        slot.as_ref()
+            .map(|set| set.iter().copied().collect())
+            .unwrap_or_default()
+    }
+
+    fn scan_complete(&self) -> HashSet<FileId> {
+        let mut out = HashSet::new();
+        let Ok(shards) = fs::read_dir(self.root.join("frag")) else {
+            return out;
+        };
+        for shard in shards.flatten() {
+            if !shard.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                continue;
+            }
+            let Ok(files) = fs::read_dir(shard.path()) else {
+                continue;
+            };
+            for file in files.flatten() {
+                let path = file.path();
+                if path.extension().and_then(|e| e.to_str()) != Some("meta") {
+                    continue;
+                }
+                let Some(name) = path.file_stem().and_then(|s| s.to_str()) else {
+                    continue;
+                };
+                let Some(id) = parse_hex_id(name) else {
+                    continue;
+                };
+                if self.is_complete_on_disk(&id) {
+                    out.insert(id);
+                }
+            }
+        }
+        out
+    }
+
+    fn is_complete_on_disk(&self, id: &FileId) -> bool {
+        let (dat, bits_path, meta_path) = paths_for(&self.root, id);
+        if !dat.is_file() || !meta_path.is_file() {
+            return false;
+        }
+        let Ok(raw) = fs::read(&meta_path) else {
+            return false;
+        };
+        let Ok(meta) = serde_json::from_slice::<MetaFile>(&raw) else {
+            return false;
+        };
+        if meta.count == 0 {
+            return false;
+        }
+        let Ok(bits) = fs::read(&bits_path) else {
+            return false;
+        };
+        let count = meta.count as usize;
+        bits.len() >= count && bits[..count].iter().all(|b| *b != 0)
+    }
+
+    /// Updates the lazily-built complete set after a mutation. Does nothing
+    /// until some client has asked for the index.
+    fn note_complete(&self, id: &FileId, complete: bool) {
+        if let Ok(mut slot) = self.complete.lock() {
+            if let Some(set) = slot.as_mut() {
+                if complete {
+                    set.insert(*id);
+                } else {
+                    set.remove(id);
+                }
+            }
+        }
     }
 
     pub fn has_fragment(&self, id: &FileId, index: u32) -> bool {
@@ -370,6 +472,9 @@ impl FragmentStore {
                 .store(self.used().saturating_sub(old_size), Ordering::Relaxed);
         }
         drop(inner);
+        // The container is either brand new or its layout changed, so any
+        // previously complete bitmap no longer describes this file.
+        self.note_complete(&id, false);
 
         self.evict_to_fit(size)?;
         let (dat, bits_path, meta_path) = paths_for(&self.root, &id);
@@ -412,7 +517,7 @@ impl FragmentStore {
     }
 
     pub fn write_fragment(&self, id: FileId, index: u32, ct: &[u8]) -> Result<()> {
-        let path = {
+        let (path, complete) = {
             let mut inner = self.inner.lock().unwrap();
             let entry = match inner.files.get_mut(&id) {
                 Some(entry) => entry,
@@ -427,11 +532,13 @@ impl FragmentStore {
                 paths_for(&self.root, &id).1,
                 &entry.bits,
             )?;
-            entry.path.clone()
+            let complete = !entry.bits.is_empty() && entry.bits.iter().all(|b| *b != 0);
+            (entry.path.clone(), complete)
         };
         let mut file = OpenOptions::new().write(true).open(&path)?;
         file.seek(SeekFrom::Start(index as u64 * SLOT))?;
         file.write_all(ct)?;
+        self.note_complete(&id, complete);
         Ok(())
     }
 
@@ -461,5 +568,6 @@ impl FragmentStore {
         if let Ok(mut cache) = self.stat_cache.lock() {
             cache.remove(id);
         }
+        self.note_complete(id, false);
     }
 }

@@ -127,7 +127,7 @@ fun AudiobooksTab(
             }
             remoteLibraries.filter { it.audiobooks.isNotEmpty() }.forEach { lib ->
                 item(key = "remote-abooks-${lib.deviceId}") {
-                    Ios5SectionTitle("${lib.deviceName}${if (lib.online) "" else "（离线）"} - 远程（${lib.audiobooks.size}）")
+                    Ios5SectionTitle("${lib.deviceName}${lib.statusSuffix} - 远程（${lib.audiobooks.size}）")
                 }
                 ios5Rows(lib.audiobooks, key = { "r:${lib.deviceId}:${it.id}" }) { _, b ->
                     val entry = com.aurora.music.data.cast.RemoteAudiobookEntry(

@@ -73,10 +73,13 @@ fun EbooksTab(
 
     // 快速扫描书库的书不在 /library/all 里：最近阅读的条目要单独补元信息，
     // 否则离线缓存/下载按钮拿不到 wire。
-    LaunchedEffect(remoteRecents.map { it.key }, remoteLibraries.map { it.deviceId to it.online }) {
+    LaunchedEffect(
+        remoteRecents.map { it.key },
+        remoteLibraries.map { Triple(it.deviceId, it.online, it.cacheOnly) },
+    ) {
         remoteRecents.groupBy { it.deviceId }.forEach { (deviceId, books) ->
-            val online = remoteLibraries.firstOrNull { it.deviceId == deviceId }?.online == true
-            if (online) {
+            val lib = remoteLibraries.firstOrNull { it.deviceId == deviceId }
+            if (lib?.online == true && !lib.cacheOnly) {
                 container.remoteLibrary.requestEbookDetails(deviceId, books.map { it.remotePath })
             }
         }
@@ -177,7 +180,7 @@ fun EbooksTab(
                     .sumOf { it.bookCount }
                     .takeIf { it > 0 } ?: lib.ebooks.size
                 item(key = "remote-ebooks-${lib.deviceId}") {
-                    Ios5SectionTitle("${lib.deviceName}${if (lib.online) "" else "（离线）"} - 远程（$remoteTotal）")
+                    Ios5SectionTitle("${lib.deviceName}${lib.statusSuffix} - 远程（$remoteTotal）")
                 }
                 val roots = container.remoteLibrary.ebookRootsOf(lib)
                 ios5Rows(roots, key = { "r:${lib.deviceId}:${it.key}" }) { _, r ->
@@ -217,22 +220,26 @@ fun EbooksTab(
                                     )
                                 }
                             },
-                            trailing = {
-                                Ios5RandomCollectionTrailing(
-                                    count = r.bookCount,
-                                    onClick = {
-                                        // 默认书架 / “全部”没有服务端 rootKey，直接把书单作为池子整本下载解析。
-                                        if (r.shelf || r.key == "all") {
-                                            onStartRandomRemotePool(
-                                                lib.deviceId,
-                                                if (r.shelf) "shelf" else "all",
-                                                remoteBooksInRoot(lib, r).map { it.path },
-                                            )
-                                        } else {
-                                            onStartRandomRemoteRoot(lib.deviceId, r.key)
-                                        }
-                                    },
-                                )
+                            trailing = if (lib.cacheOnly) {
+                                null
+                            } else {
+                                {
+                                    Ios5RandomCollectionTrailing(
+                                        count = r.bookCount,
+                                        onClick = {
+                                            // 默认书架 / “全部”没有服务端 rootKey，直接把书单作为池子整本下载解析。
+                                            if (r.shelf || r.key == "all") {
+                                                onStartRandomRemotePool(
+                                                    lib.deviceId,
+                                                    if (r.shelf) "shelf" else "all",
+                                                    remoteBooksInRoot(lib, r).map { it.path },
+                                                )
+                                            } else {
+                                                onStartRandomRemoteRoot(lib.deviceId, r.key)
+                                            }
+                                        },
+                                    )
+                                }
                             },
                         )
                     }

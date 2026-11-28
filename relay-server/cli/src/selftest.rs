@@ -298,6 +298,21 @@ pub async fn run() -> Result<()> {
     assert_eq!(assembled, payload, "media mismatch");
     println!("[selftest] fragment roundtrip ok ({} bytes)", assembled.len());
 
+    // Everything just pulled is complete in the relay cache and must be
+    // advertised, otherwise offline clients would hide it.
+    let index = match client.call(Msg::CacheIndexReq { after: 0 }).await? {
+        Msg::CacheIndexOk { ids, .. } => ids,
+        other => return Err(anyhow!("unexpected cache index reply: {other:?}")),
+    };
+    assert!(
+        index.contains(&id),
+        "fully cached file is missing from the cache index"
+    );
+    println!(
+        "[selftest] cache index ok ({} id(s), completed file present)",
+        index.len()
+    );
+
     let stats = match client.call(Msg::AdminStatsReq).await? {
         Msg::AdminStatsOk { .. } => "ok",
         _ => "unexpected",

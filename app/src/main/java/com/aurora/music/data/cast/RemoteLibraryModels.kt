@@ -258,9 +258,22 @@ data class RemoteDeviceLibrary(
     val hasDownloads: Boolean = false,
     /** 最近一次同步是否经过公网中继（本机回环代理），而不是局域网直连。 */
     val relay: Boolean = false,
+    /**
+     * 中继可达但 NAS 离线：列表已裁剪为“中继完整缓存 + 本地下载”，
+     * 实时接口（随机阅读/视频/搜索）不可用。
+     */
+    val cacheOnly: Boolean = false,
 ) {
     val baseUrl: String get() = "http://$host:$port"
     val hasMusic: Boolean get() = songs.isNotEmpty()
+
+    /** 列表标题后缀：中继可达但 NAS 离线时提示只显示云端缓存。 */
+    val statusSuffix: String
+        get() = when {
+            cacheOnly -> "（源设备离线 · 仅缓存）"
+            !online -> "（离线）"
+            else -> ""
+        }
 }
 
 data class RemoteEbookEntry(

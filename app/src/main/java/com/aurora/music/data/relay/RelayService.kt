@@ -269,6 +269,21 @@ class RelayService(
         )
     }
 
+    /**
+     * 最新主机在线状态。直接读链路状态而不是 15 秒一次的身份刷新，
+     * RemoteLibraryManager 刚探测完 /library/version 时就能拿到准确值。
+     */
+    fun hostOnlineNow(): Boolean = client.isConnected() && client.status.value.hostOnline
+
+    /** 中继是否支持“完整缓存文件清单”（旧中继没有该能力位）。 */
+    fun supportsCacheIndex(): Boolean = client.supportsCacheIndex()
+
+    /** 中继上完整缓存的文件 id（小写 hex）；不支持/失败返回 null。 */
+    suspend fun cachedFileIds(): Set<String>? {
+        if (!client.supportsCacheIndex()) return null
+        return runCatching { client.cacheIndex() }.getOrNull()
+    }
+
     fun currentState(): State = _state.value
 
     fun keyId(): Long = config.current.keyId

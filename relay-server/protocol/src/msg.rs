@@ -13,6 +13,10 @@ pub const ROLE_CLIENT: u8 = 2;
 pub const PROTOCOL_VERSION: u16 = 3;
 pub const MIN_CLIENT_VERSION: u16 = 2;
 
+/// Relay → peer capability bits carried at the end of `HELLO_OK`. Unknown
+/// trailing bytes are ignored by older peers, so this stays additive.
+pub const CAP_CACHE_INDEX: u32 = 1 << 0;
+
 pub const HELLO: u8 = 0x01;
 pub const HELLO_OK: u8 = 0x02;
 pub const PING: u8 = 0x03;
@@ -59,6 +63,14 @@ pub const ACK: u8 = 0x57;
 pub const ROOT_MAP_BEGIN: u8 = 0x58;
 pub const ROOT_MAP_CHUNK: u8 = 0x59;
 pub const ROOT_MAP_END: u8 = 0x5a;
+/// Clients ask which media files the relay has fully cached. Used so a client
+/// can hide entries that are only reachable while the NAS host is online.
+pub const CACHE_INDEX_REQ: u8 = 0x5b;
+pub const CACHE_INDEX_OK: u8 = 0x5c;
+/// Number of `file_id`s sent in one `CACHE_INDEX_OK` page.
+pub const CACHE_INDEX_PAGE: usize = 4096;
+/// `CACHE_INDEX_OK` cursor value meaning "no more pages".
+pub const CACHE_INDEX_END: u32 = u32::MAX;
 /// Number of `(file_id, root_id)` entries sent in one `ROOT_MAP_CHUNK`.
 pub const ROOT_MAP_CHUNK_ITEMS: usize = 4096;
 
@@ -96,6 +108,7 @@ pub enum Msg {
         host_lib_version: i64,
         store_used: u64,
         store_cap: u64,
+        caps: u32,
     },
     Ping {
         nonce: u64,
@@ -276,6 +289,13 @@ pub enum Msg {
         version: i64,
         ok: bool,
     },
+    CacheIndexReq {
+        after: u32,
+    },
+    CacheIndexOk {
+        next: u32,
+        ids: Vec<FileId>,
+    },
     Ack {
         ok: bool,
     },
@@ -398,6 +418,7 @@ impl Msg {
                 host_lib_version,
                 store_used,
                 store_cap,
+                caps,
             } => {
                 w.u16(*ver);
                 w.u64(*session_id);
@@ -406,6 +427,7 @@ impl Msg {
                 w.i64(*host_lib_version);
                 w.u64(*store_used);
                 w.u64(*store_cap);
+                w.u32(*caps);
                 HELLO_OK
             }
             Msg::Ping { nonce } => {
@@ -720,6 +742,18 @@ impl Msg {
                 w.bool(*ok);
                 ROOT_MAP_END
             }
+            Msg::CacheIndexReq { after } => {
+                w.u32(*after);
+                CACHE_INDEX_REQ
+            }
+            Msg::CacheIndexOk { next, ids } => {
+                w.u32(*next);
+                w.u32(ids.len() as u32);
+                for id in ids {
+                    w.raw(id);
+                }
+                CACHE_INDEX_OK
+            }
             Msg::Ack { ok } => {
                 w.bool(*ok);
                 ACK
@@ -746,6 +780,10 @@ impl Msg {
                 host_lib_version: r.i64()?,
                 store_used: r.u64()?,
                 store_cap: r.u64()?,
+                // Optional: relays built before capability bits end the payload
+                // here. Treat a missing/partial field as "no capabilities" so a
+                // new NAS agent still works against an older relay.
+                caps: r.u32().unwrap_or(0),
             },
             PING => Msg::Ping { nonce: r.u64()? },
             PONG => Msg::Pong { nonce: r.u64()? },
@@ -942,6 +980,16 @@ impl Msg {
                 version: r.i64()?,
                 ok: r.bool()?,
             },
+            CACHE_INDEX_REQ => Msg::CacheIndexReq { after: r.u32()? },
+            CACHE_INDEX_OK => {
+                let next = r.u32()?;
+                let count = r.u32()? as usize;
+                let mut ids = Vec::with_capacity(count.min(CACHE_INDEX_PAGE));
+                for _ in 0..count {
+                    ids.push(r.array::<16>()?);
+                }
+                Msg::CacheIndexOk { next, ids }
+            }
             ACK => Msg::Ack { ok: r.bool()? },
             other => {
                 return Err(Error::Protocol(format!("unknown message type {other:#04x}")))
@@ -1003,6 +1051,21 @@ mod tests {
             version: 7,
             ok: true,
         });
+        round(Msg::HelloOk {
+            ver: PROTOCOL_VERSION,
+            session_id: 1,
+            relay_ms: 2,
+            host_online: false,
+            host_lib_version: 3,
+            store_used: 4,
+            store_cap: 5,
+            caps: CAP_CACHE_INDEX,
+        });
+        round(Msg::CacheIndexReq { after: 0 });
+        round(Msg::CacheIndexOk {
+            next: CACHE_INDEX_END,
+            ids: vec![[1u8; 16], [2u8; 16]],
+        });
         round(Msg::Ack { ok: true });
         round(Msg::LibVersionOk {
             version: 123,
@@ -1040,5 +1103,26 @@ mod tests {
             client_id: [4u8; 16],
             ct: vec![8, 8],
         });
+    }
+
+    #[test]
+    fn hello_ok_without_caps_still_decodes() {
+        // Older relays end HELLO_OK before the capability word. New agents must
+        // keep talking to them instead of failing the handshake.
+        let mut w = Writer::default();
+        w.u16(PROTOCOL_VERSION);
+        w.u64(9);
+        w.i64(1);
+        w.bool(false);
+        w.i64(3);
+        w.u64(4);
+        w.u64(5);
+        match Msg::decode(HELLO_OK, &w.out).expect("decode") {
+            Msg::HelloOk { caps, ver, .. } => {
+                assert_eq!(0, caps);
+                assert_eq!(PROTOCOL_VERSION, ver);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
     }
 }

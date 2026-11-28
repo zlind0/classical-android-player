@@ -384,7 +384,7 @@ fun ArtistsTab(
                 remoteWithArtists.forEach { lib ->
                     item(key = "remote-artists-${lib.deviceId}") {
                         Ios5SectionTitle(
-                            "${lib.deviceName}${if (lib.online) "" else "（离线）"} - 远程（${lib.artists.size}）",
+                            "${lib.deviceName}${lib.statusSuffix} - 远程（${lib.artists.size}）",
                         )
                     }
                     ios5Rows(lib.artists, key = { "r:${lib.deviceId}:${it.name}" }) { _, g ->

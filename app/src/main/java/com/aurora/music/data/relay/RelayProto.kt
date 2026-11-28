@@ -25,6 +25,15 @@ object RelayProto {
     const val LIB_SNAPSHOT_REQ = 0x12
     const val LIB_SNAPSHOT_CHUNK = 0x13
 
+    const val CACHE_INDEX_REQ = 0x5b
+    const val CACHE_INDEX_OK = 0x5c
+
+    /** `HelloOk` 末尾的能力位：中继支持 CACHE_INDEX_REQ。 */
+    const val CAP_CACHE_INDEX = 1 shl 0
+
+    /** CACHE_INDEX_OK 的 next 取值：没有下一页。 */
+    const val CACHE_INDEX_END = -1
+
     const val STAT_REQ = 0x20
     const val STAT_OK = 0x21
     const val FRAG_REQ = 0x22
@@ -139,6 +148,7 @@ object RelayProto {
 
         fun i64(): Long = u64()
         fun bool(): Boolean = u8() != 0
+        fun remaining(): Int = data.size - pos
         fun array(n: Int): ByteArray {
             need(n)
             val out = data.copyOfRange(pos, pos + n)
@@ -159,6 +169,10 @@ sealed class RelayMsg {
         val libVersion: Long,
         val storeUsed: Long,
         val storeCap: Long,
+        /** 中继协议版本：3 及以上才可能带能力位。 */
+        val ver: Int = 0,
+        /** 中继能力位；旧中继没有该字段时为 0。 */
+        val caps: Int = 0,
     ) : RelayMsg()
 
     data class LibVersionOk(
@@ -176,6 +190,11 @@ sealed class RelayMsg {
         val chunkIndex: Int,
         val total: Long,
         val data: ByteArray,
+    ) : RelayMsg()
+
+    data class CacheIndexOk(
+        val next: Int,
+        val ids: List<ByteArray>,
     ) : RelayMsg()
 
     data class StatOk(
@@ -200,14 +219,16 @@ sealed class RelayMsg {
             val r = RelayProto.Reader(frame.payload)
             return when (frame.typ) {
                 RelayProto.HELLO_OK -> {
-                    r.u16()
+                    val ver = r.u16()
                     val sessionId = r.u64()
                     r.i64() // relay_ms
                     val hostOnline = r.bool()
                     val libVersion = r.i64()
                     val storeUsed = r.u64()
                     val storeCap = r.u64()
-                    HelloOk(sessionId, hostOnline, libVersion, storeUsed, storeCap)
+                    // 能力位是后加的字段：旧中继的 HELLO_OK 到此结束。
+                    val caps = if (r.remaining() >= 4) r.u32() else 0
+                    HelloOk(sessionId, hostOnline, libVersion, storeUsed, storeCap, ver, caps)
                 }
 
                 RelayProto.LIB_VERSION_OK -> LibVersionOk(
@@ -226,6 +247,14 @@ sealed class RelayMsg {
                     total = r.u64(),
                     data = r.bytes(),
                 )
+
+                RelayProto.CACHE_INDEX_OK -> {
+                    val next = r.u32()
+                    val count = r.u32()
+                    val ids = ArrayList<ByteArray>(count.coerceIn(0, 4096))
+                    for (i in 0 until count) ids += r.array(16)
+                    CacheIndexOk(next, ids)
+                }
 
                 RelayProto.STAT_OK -> StatOk(
                     fileId = r.array(16),

@@ -38,6 +38,8 @@ class RelayClient(private val config: RelayConfig) {
         const val MAX_BACKOFF_MS = 8_000L
         /** 首次 + 两次重试；仍然认证失败就停止，避免无限重连。 */
         const val MAX_AUTH_ATTEMPTS = 3
+        /** cache index 分页上限，避免异常中继让我们无限翻页。 */
+        const val MAX_CACHE_INDEX_PAGES = 512
         val AUTH_ERROR_CODES = setOf(3, 12) // unauthorized / device_revoked
     }
 
@@ -51,6 +53,10 @@ class RelayClient(private val config: RelayConfig) {
         val keyId: Long = 0,
         val lastError: String? = null,
         val authFailed: Boolean = false,
+        /** 中继协议版本（HELLO_OK.ver）。 */
+        val ver: Int = 0,
+        /** 中继能力位（HELLO_OK.caps）；旧中继为 0。 */
+        val caps: Int = 0,
     )
 
     private val _status = MutableStateFlow(Status())
@@ -195,6 +201,8 @@ class RelayClient(private val config: RelayConfig) {
                     storeCap = hello.storeCap,
                     sessionId = hello.sessionId,
                     keyId = settings.keyId,
+                    ver = hello.ver,
+                    caps = hello.caps,
                 )
             }
             is RelayMsg.ErrorMsg -> {
@@ -334,6 +342,32 @@ class RelayClient(private val config: RelayConfig) {
         val reply = call(RelayProto.LIB_SNAPSHOT_REQ, payload, 30_000)
         return reply as? RelayMsg.LibSnapshotChunk
             ?: throw IllegalStateException("unexpected snapshot reply: $reply")
+    }
+
+    /** 中继是否支持“完整缓存文件清单”（HELLO_OK 的能力位）。 */
+    fun supportsCacheIndex(): Boolean =
+        connected && (_status.value.caps and RelayProto.CAP_CACHE_INDEX) != 0
+
+    /**
+     * 拉取中继上**完整缓存**（所有分片都在盘上）的 file_id 集合，返回小写 hex。
+     * 只用于 NAS 离线时的“可获取资源”裁剪；旧中继没有该能力，调用方应先查
+     * [supportsCacheIndex]。
+     */
+    suspend fun cacheIndex(timeoutMs: Long = 10_000): Set<String> {
+        val out = HashSet<String>()
+        var after = 0
+        var pages = 0
+        while (pages < MAX_CACHE_INDEX_PAGES) {
+            val payload = RelayProto.Writer().u32(after).build()
+            val reply = call(RelayProto.CACHE_INDEX_REQ, payload, timeoutMs)
+            val page = reply as? RelayMsg.CacheIndexOk
+                ?: throw IllegalStateException("unexpected cache index reply: $reply")
+            page.ids.forEach { out += RelayFileId.hex(it) }
+            if (page.next == RelayProto.CACHE_INDEX_END || page.next <= after) break
+            after = page.next
+            pages += 1
+        }
+        return out
     }
 
     suspend fun stat(fileId: ByteArray): RelayMsg =

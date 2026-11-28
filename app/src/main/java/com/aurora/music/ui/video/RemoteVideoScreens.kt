@@ -80,7 +80,7 @@ fun VideosTab(
             devices.forEach { lib ->
                 item(key = "video-head-${lib.deviceId}") {
                     Ios5SectionTitle(
-                        "${lib.deviceName}${if (lib.online) "" else "（离线）"} - 视频（${lib.videoRoots.size}）",
+                        "${lib.deviceName}${lib.statusSuffix} - 视频（${lib.videoRoots.size}）",
                     )
                 }
                 item(key = "video-roots-${lib.deviceId}") {

@@ -7,6 +7,7 @@ import com.aurora.music.data.AlbumRow
 import com.aurora.music.data.albumTrackComparator
 import com.aurora.music.data.lookupMergedTitle as libLookupMergedTitle
 import com.aurora.music.data.mapMergeRows
+import com.aurora.music.data.relay.RelayFileId
 import com.aurora.music.model.Song
 import com.aurora.music.util.accentFor
 import com.aurora.titlemerge.MergeInput
@@ -173,6 +174,16 @@ class RemoteLibraryManager(
     private val _relayDevices = MutableStateFlow<Set<String>>(emptySet())
     val relayDevices: StateFlow<Set<String>> = _relayDevices.asStateFlow()
 
+    /**
+     * 中继可达但 NAS 离线时，中继上**完整缓存**的 file_id（小写 hex）。
+     * 有值时资料库只展示这些条目（外加本地下载）；NAS 上线后立即清除。
+     * 只存在于内存，不落盘。
+     */
+    private val relayCacheIds = ConcurrentHashMap<String, Set<String>>()
+
+    /** 每台设备上次可用集合的签名（Set.hashCode），避免每轮都重建整份资料库。 */
+    private val relayCacheSignatures = ConcurrentHashMap<String, Int>()
+
     /** 所有远程歌曲（音乐 + 有声书章节）按播放用 id 索引，缓存维护用。 */
     private val songsById = ConcurrentHashMap<String, Song>()
 
@@ -335,6 +346,24 @@ class RemoteLibraryManager(
         val endpoint = hit.first
         val versionResult = hit.second ?: return
         if (endpoint.source != "relay") rememberLanEndpoint(endpoint.id, endpoint.host, endpoint.port)
+        // 中继可达 ≠ NAS 在线：中继仍在，但源设备离线时只有“完整缓存+本地下载”可取。
+        // 拉一份完整缓存清单，让下面的展示层裁剪掉其余条目。
+        val isRelay = endpoint.source == "relay"
+        val hostOnline = if (isRelay) relay?.hostOnlineNow() ?: true else true
+        val cacheSupported = isRelay && !hostOnline && relay?.supportsCacheIndex() == true
+        // 拉取失败时沿用上一轮清单，避免列表在“全量/仅缓存”之间闪动。
+        val fetchedIds = if (cacheSupported) relay?.cachedFileIds() else null
+        val cacheIds = if (cacheSupported) (fetchedIds ?: relayCacheIds[endpoint.id]) else null
+        val previousSignature = relayCacheSignatures[endpoint.id]
+        val signature = cacheIds?.hashCode()
+        if (cacheIds != null) {
+            relayCacheIds[endpoint.id] = cacheIds
+            relayCacheSignatures[endpoint.id] = signature ?: 0
+        } else {
+            relayCacheIds.remove(endpoint.id)
+            relayCacheSignatures.remove(endpoint.id)
+        }
+        val availabilityChanged = signature != previousSignature
         val cached = payloads[endpoint.id]
         if (versionResult.first && cached != null &&
             cached.payload.libraryUpdatedAt > 0L &&
@@ -349,7 +378,7 @@ class RemoteLibraryManager(
                 host = endpoint.host,
                 port = endpoint.port,
                 online = true,
-                relay = endpoint.source == "relay",
+                relay = isRelay,
                 lastSeenAt = now,
             )
             payloads[endpoint.id] = updated
@@ -360,7 +389,9 @@ class RemoteLibraryManager(
                 RemoteLibraryDb.updateMeta(storeDir, updated)
                 lastSeenPersistedAt[endpoint.id] = now
             }
-            if (!wasOnline || cached.relay != (endpoint.source == "relay")) rebuildLibraries()
+            if (!wasOnline || cached.relay != isRelay || availabilityChanged) rebuildLibraries()
+            // 可用集合变了 = 需要重新补一次封面（已补过的会按文件是否存在跳过）。
+            if (availabilityChanged) artPrefetched.remove(endpoint.id)
             // 端点变了 = 封面 URL 变了；本进程还没补过封面也补一次。
             if (!sameEndpoint || artPrefetched.add(endpoint.id)) schedulePrefetchArtwork(updated)
             return
@@ -394,7 +425,7 @@ class RemoteLibraryManager(
             fetchedAt = now,
             lastSeenAt = now,
             online = true,
-            relay = endpoint.source == "relay",
+            relay = isRelay,
             payload = wire.copy(deviceId = endpoint.id, deviceName = endpoint.name),
         )
         payloads[endpoint.id] = fresh
@@ -458,9 +489,11 @@ class RemoteLibraryManager(
      */
     private suspend fun prefetchArtwork(cached: RemoteLibrarySnapshot): Int {
         val base = "http://${cached.host}:${cached.port}"
+        val cacheIds = relayCacheIds[cached.deviceId]
+        val payload = if (cacheIds != null) filterWireForCache(cached.payload, cacheIds) else cached.payload
         val entries = LinkedHashSet<Pair<String, String>>()
         // 专辑封面 = 该专辑第一首的内嵌图；按 UI 的分组方式取一次即可。
-        cached.payload.music
+        payload.music
             .filter { it.hasArt && it.id.isNotBlank() }
             .groupBy { artGroupKey(it) }
             .values
@@ -469,16 +502,19 @@ class RemoteLibraryManager(
                     entries += "songart|${t.id}" to "$base/media/songart?id=${enc(t.id)}"
                 }
             }
-        cached.payload.ebooks.filter { it.hasCover }.forEach {
+        payload.ebooks.filter { it.hasCover }.forEach {
             entries += "ebook|${it.path}" to "$base/media/cover?kind=ebook&key=${enc(it.path)}"
         }
-        cached.payload.audiobooks.filter { it.hasCover }.forEach {
+        payload.audiobooks.filter { it.hasCover }.forEach {
             entries += "audiobook|${it.id}" to "$base/media/cover?kind=audiobook&key=${enc(it.id)}"
         }
         return RemoteArtCache.prefetch(appContext, cached.deviceId, entries)
     }
 
     private fun markOffline(deviceId: String) {
+        // 链路已经不可达：中继缓存清单也随之失效，避免继续用旧清单展示不可播条目。
+        relayCacheIds.remove(deviceId)
+        relayCacheSignatures.remove(deviceId)
         val c = payloads[deviceId] ?: return
         val strikes = (offlineStrikes[deviceId] ?: 0) + 1
         offlineStrikes[deviceId] = strikes
@@ -562,6 +598,8 @@ class RemoteLibraryManager(
         offlineStrikes.remove(deviceId)
         lastSeenPersistedAt.remove(deviceId)
         lanEndpoints.remove(deviceId)
+        relayCacheIds.remove(deviceId)
+        relayCacheSignatures.remove(deviceId)
         RemoteLibraryDb.delete(storeDir, deviceId)
         RemoteArtCache.clearDevice(appContext, deviceId)
         RemoteMediaCache.removeEndpoint(deviceId)
@@ -583,8 +621,15 @@ class RemoteLibraryManager(
         val displayMerged = HashMap<String, RemoteDeviceLibrary>()
         val fullMerged = HashMap<String, RemoteDeviceLibrary>()
         payloads.values.forEach { cached ->
-            val base = cached.toLibrary(appContext)
-            val extras = ebookExtras[cached.deviceId]?.values.orEmpty()
+            val cacheIds = relayCacheIds[cached.deviceId]
+            val payload = if (cacheIds != null) {
+                filterWireForCache(cached.payload, cacheIds)
+            } else {
+                cached.payload
+            }
+            val base = cached.copy(payload = payload).toLibrary(appContext, cacheOnly = cacheIds != null)
+            // 快速扫描书库的“按需条目”全部来自 NAS 实时接口，NAS 离线时不能出现。
+            val extras = if (cacheIds != null) emptyList() else ebookExtras[cached.deviceId]?.values.orEmpty()
             val baseWithExtras = if (extras.isEmpty()) {
                 base
             } else {
@@ -594,10 +639,11 @@ class RemoteLibraryManager(
                 base.copy(ebooks = byPath.values.toList())
             }
             val recs = recsByDevice[cached.deviceId].orEmpty()
-            // 完整视图：始终保留上次同步的整份目录，离线只影响 online/可点击状态。
+            // 完整视图：始终保留上次同步的整份目录（NAS 离线时已经是裁剪后的“可取”集合）。
             val full = mergeDownloaded(baseWithExtras, recs, includeBase = true)
             fullMerged[cached.deviceId] = full
-            // 常规展示：离线设备只留用户显式下载过的内容（冷启动远端页面除外）。
+            // 常规展示：端点不可达时只留用户显式下载过的内容（冷启动远端页面除外）；
+            // 中继可达但 NAS 离线时 base.online 仍为 true，展示的就是裁剪后的“可取”集合。
             displayMerged[cached.deviceId] = if (base.online) {
                 full
             } else {
@@ -782,9 +828,9 @@ class RemoteLibraryManager(
     fun ebookEntriesOf(deviceId: String): List<RemoteEbookEntry> =
         ebookEntries().filter { it.deviceId == deviceId }
 
-    /** 在线设备的 baseUrl；离线返回 null。随机阅读 feed 只走在线设备的 HTTP 端点。 */
+    /** 在线设备的 baseUrl；离线或“仅云端缓存”（NAS 离线）返回 null。随机阅读/视频/搜索只能实时问 NAS。 */
     fun onlineBaseUrl(deviceId: String): String? =
-        _libraries.value.firstOrNull { it.deviceId == deviceId && it.online }?.baseUrl
+        _libraries.value.firstOrNull { it.deviceId == deviceId && it.online && !it.cacheOnly }?.baseUrl
 
     /**
      * 随机阅读的候选池：与随机书库根目录展示的书一致（跳过默认书架）。
@@ -850,6 +896,8 @@ class RemoteLibraryManager(
      */
     fun requestEbookDetails(deviceId: String, paths: List<String>) {
         if (paths.isEmpty() || deviceId in ebookDetailUnsupported) return
+        // NAS 离线（只显示中继缓存）时扫描接口不可用；缓存条目本身已有元信息。
+        if (relayCacheIds[deviceId] != null) return
         val snapshot = payloads[deviceId] ?: return
         if (!snapshot.online) return
         val pending = paths.distinct().filter { path -> "$deviceId|$path" !in ebookDetailRequested }
@@ -1419,7 +1467,10 @@ class RemoteLibraryManager(
                 clipStartMs = c.startMs,
                 clipEndMs = c.endMs,
                 // 离线时只有已下载/已缓存的章节可点；其余 UI 会按 available=false 显示灰色。
-                available = localChapter != null || lib.online || chapterCached(entry.deviceId, c.path),
+                available = localChapter != null ||
+                    (lib.online && !lib.cacheOnly) ||
+                    chapterCached(entry.deviceId, c.path) ||
+                    relayCached(entry.deviceId, "audiobook", c.path),
             )
             songsById[id] = song
             song
@@ -1445,6 +1496,15 @@ class RemoteLibraryManager(
     fun chapterCached(deviceId: String, path: String): Boolean {
         if (downloads.localChapterPath(deviceId, path) != null) return true
         return RemoteMediaCache.isCached(RemoteUrls.audiobook(deviceId, path))
+    }
+
+    /**
+     * 该文件是否在中继的**完整缓存**里。只在 NAS 离线（只显示云端缓存）时有值；
+     * 其他时候返回 false，因为此时所有资源本来就能取到。
+     */
+    fun relayCached(deviceId: String, kind: String, key: String): Boolean {
+        val ids = relayCacheIds[deviceId] ?: return false
+        return ids.contains(RelayFileId.hex(RelayFileId.of(kind, key)))
     }
 
     fun isAudiobookSong(id: String): Boolean = id.startsWith("audiobook:remote:")
@@ -1621,7 +1681,7 @@ class RemoteLibraryManager(
     }
 
     /** 把磁盘快照转成 UI 可直接用的只读资料库（转换逻辑复用旧 [CachedPayload]）。 */
-    private fun RemoteLibrarySnapshot.toLibrary(context: Context): RemoteDeviceLibrary =
+    private fun RemoteLibrarySnapshot.toLibrary(context: Context, cacheOnly: Boolean = false): RemoteDeviceLibrary =
         CachedPayload(
             deviceId = deviceId,
             deviceName = deviceName,
@@ -1632,7 +1692,7 @@ class RemoteLibraryManager(
             payload = payload,
             online = online,
             relay = relay,
-        ).toLibrary(context)
+        ).toLibrary(context, cacheOnly)
 
     private fun loadRecents() {
         runCatching {
@@ -1830,7 +1890,7 @@ class RemoteLibraryManager(
         val online: Boolean = false,
         val relay: Boolean = false,
     ) {
-        fun toLibrary(context: Context): RemoteDeviceLibrary {
+        fun toLibrary(context: Context, cacheOnly: Boolean = false): RemoteDeviceLibrary {
             val sid = deviceId
             val base = "http://$host:$port"
             val mergeById = HashMap<String, Boolean>()
@@ -1906,6 +1966,7 @@ class RemoteLibraryManager(
                 ebooks = payload.ebooks, audiobooks = payload.audiobooks,
                 videoRoots = payload.videoRoots,
                 relay = relay,
+                cacheOnly = cacheOnly,
             )
         }
     }
@@ -1914,3 +1975,48 @@ class RemoteLibraryManager(
 /** 远程专辑的分组键：与 UI 的专辑聚合规则保持一致。 */
 private fun artGroupKey(t: RemoteTrackWire): String =
     t.albumId.ifBlank { "${t.artist}|${t.album}" }
+
+/**
+ * 按中继“完整缓存”清单裁剪资料库快照。
+ *
+ * NAS 离线时中继只能提供已完整缓存的文件；其余条目一旦展示就会在 stat/fragment
+ * 阶段失败（503 / PENDING(host_online=0)）。这里直接把它们从 wire 里剔除，
+ * 让 UI 永远只看到真正能取到的资源。
+ */
+internal fun filterWireForCache(wire: RemoteLibraryWire, ids: Set<String>): RemoteLibraryWire {
+    fun has(kind: String, key: String): Boolean =
+        key.isNotBlank() && ids.contains(RelayFileId.hex(RelayFileId.of(kind, key)))
+
+    val music = wire.music.filter { has("music", it.id) }
+    val ebooks = wire.ebooks.filter { has("ebook", it.path) }
+    // 有声书：只要还有任一章节完整缓存就保留整本（章节索引不能变），
+    // 未缓存章节由 songsForAudiobook 的 available 标灰。
+    val audiobooks = wire.audiobooks.filter { book ->
+        book.chapters.any { has("audiobook", it.path) }
+    }
+    val roots = wire.ebookRoots.mapNotNull { root ->
+        // 快速扫描书库的目录/随机结果全靠 NAS 实时接口，离线时整类隐藏。
+        if (root.fastScan) return@mapNotNull null
+        val base = root.rootPath.trimEnd('/')
+        val count = when {
+            root.key == "all" -> ebooks.size
+            root.shelf -> ebooks.count {
+                it.rootKey == "shelf" || (it.rootKey.isBlank() && it.path.contains("/ebooks/shelf/"))
+            }
+            else -> ebooks.count { book ->
+                book.rootKey == root.key ||
+                    (book.rootKey.isBlank() && base.isNotBlank() &&
+                        (book.path == base || book.path.startsWith("$base/")))
+            }
+        }
+        if (count > 0) root.copy(bookCount = count) else null
+    }
+    return wire.copy(
+        music = music,
+        ebooks = ebooks,
+        audiobooks = audiobooks,
+        ebookRoots = roots,
+        // 视频目录只有实时列表接口，快照里没有文件可判断，离线时不展示。
+        videoRoots = emptyList(),
+    )
+}

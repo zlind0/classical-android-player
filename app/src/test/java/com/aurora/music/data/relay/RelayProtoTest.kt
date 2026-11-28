@@ -68,6 +68,59 @@ class RelayProtoTest {
     }
 
     @Test
+    fun helloOkWithoutCapsDecodes() {
+        // 旧中继的 HELLO_OK 没有能力位：客户端必须照常握手，caps 视为 0。
+        val payload = RelayProto.Writer()
+            .u16(3)
+            .u64(9L)
+            .i64(1000L)
+            .bool(true)
+            .i64(7L)
+            .u64(10L)
+            .u64(20L)
+            .build()
+        val msg = RelayMsg.decode(RelayProto.Frame(RelayProto.HELLO_OK, 0, payload))
+        val hello = msg as RelayMsg.HelloOk
+        assertEquals(3, hello.ver)
+        assertEquals(0, hello.caps)
+        assertTrue(hello.hostOnline)
+    }
+
+    @Test
+    fun helloOkWithCapsDecodes() {
+        val payload = RelayProto.Writer()
+            .u16(3)
+            .u64(9L)
+            .i64(1000L)
+            .bool(false)
+            .i64(7L)
+            .u64(10L)
+            .u64(20L)
+            .u32(RelayProto.CAP_CACHE_INDEX)
+            .build()
+        val hello = RelayMsg.decode(RelayProto.Frame(RelayProto.HELLO_OK, 0, payload)) as RelayMsg.HelloOk
+        assertEquals(RelayProto.CAP_CACHE_INDEX, hello.caps)
+        assertEquals(false, hello.hostOnline)
+    }
+
+    @Test
+    fun cacheIndexPageDecodes() {
+        val first = ByteArray(16) { 1 }
+        val second = ByteArray(16) { 2 }
+        val payload = RelayProto.Writer()
+            .u32(RelayProto.CACHE_INDEX_END)
+            .u32(2)
+            .raw(first)
+            .raw(second)
+            .build()
+        val msg = RelayMsg.decode(RelayProto.Frame(RelayProto.CACHE_INDEX_OK, 1, payload))
+        val page = msg as RelayMsg.CacheIndexOk
+        assertEquals(RelayProto.CACHE_INDEX_END, page.next)
+        assertEquals(2, page.ids.size)
+        assertArrayEquals(first, page.ids[0])
+    }
+
+    @Test
     fun fileIdsMatchRustVectors() {
         // 与 relay-server/protocol/src/file_id.rs 使用同一算法（固定向量）。
         assertEquals(
