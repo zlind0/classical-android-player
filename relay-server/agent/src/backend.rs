@@ -7,6 +7,15 @@ pub struct Stat {
     pub mime: String,
 }
 
+/// Optional metadata attached to a cached file. The agent encrypts this with
+/// the media key before handing it to the relay.
+#[derive(Debug, Clone, Default)]
+pub struct FileMeta {
+    pub title: String,
+    pub author: String,
+    pub has_cover: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct LiveRequest {
     pub method: String,
@@ -39,6 +48,12 @@ pub trait LibraryBackend: Send + Sync {
     async fn stat(&self, path: &str) -> Result<Stat>;
     async fn fetch_range(&self, path: &str, start: u64, end: u64) -> Result<Vec<u8>>;
     async fn live(&self, req: LiveRequest) -> Result<LiveResponse>;
+
+    /// Display metadata for a cached file. Only ebooks are used today; hosts
+    /// that do not support it return `None`.
+    async fn file_meta(&self, _path: &str) -> Result<Option<FileMeta>> {
+        Ok(None)
+    }
 
     /// Pre-parses a batch of random-reading books for one relay client.
     ///

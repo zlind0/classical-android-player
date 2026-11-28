@@ -61,6 +61,8 @@ pub struct FragmentStore {
     /// until the first lookup scans the store; afterwards pushes, evictions and
     /// layout resets update it incrementally.
     complete: Mutex<Option<std::collections::HashSet<FileId>>>,
+    /// Files that have encrypted host/client metadata on disk (`.user`).
+    user_meta: Mutex<Option<HashSet<FileId>>>,
     pub hit: AtomicU64,
     pub miss: AtomicU64,
     pub evicted: AtomicU64,
@@ -99,6 +101,11 @@ fn parse_hex_id(text: &str) -> Option<FileId> {
     Some(out)
 }
 
+/// Encrypted per-file metadata written by the NAS or a paired client.
+fn user_meta_path(root: &Path, id: &FileId) -> PathBuf {
+    dir_for(root, id).join(format!("{}.user", hex(id)))
+}
+
 fn cipher_len(stat: &StatInfo, index: u32) -> u64 {
     let start = index as u64 * FRAGMENT_BYTES as u64;
     let plain = (stat.total - start).min(FRAGMENT_BYTES as u64);
@@ -115,6 +122,7 @@ impl FragmentStore {
             inner: Mutex::new(Inner::default()),
             stat_cache: Mutex::new(HashMap::new()),
             complete: Mutex::new(None),
+            user_meta: Mutex::new(None),
             hit: AtomicU64::new(0),
             miss: AtomicU64::new(0),
             evicted: AtomicU64::new(0),
@@ -153,6 +161,9 @@ impl FragmentStore {
             cache.clear();
         }
         if let Ok(mut slot) = self.complete.lock() {
+            *slot = Some(HashSet::new());
+        }
+        if let Ok(mut slot) = self.user_meta.lock() {
             *slot = Some(HashSet::new());
         }
         let frag = self.root.join("frag");
@@ -319,6 +330,19 @@ impl FragmentStore {
         let Ok(meta) = serde_json::from_slice::<MetaFile>(&raw) else {
             return false;
         };
+        // Populate the stat cache while the shard is already being read so the
+        // cached-ebook index does not need another pass over every file.
+        self.remember_stat(
+            *id,
+            StatInfo {
+                total: meta.total,
+                frag: meta.frag,
+                count: meta.count,
+                salt: meta.salt,
+                mime: meta.mime.clone(),
+                key_id: meta.key_id,
+            },
+        );
         if meta.count == 0 {
             return false;
         }
@@ -341,6 +365,59 @@ impl FragmentStore {
                 }
             }
         }
+    }
+
+    /// Stores the host/client encrypted metadata blob for one file.
+    pub fn write_user_meta(&self, id: FileId, blob: &[u8]) -> std::io::Result<()> {
+        let path = user_meta_path(&self.root, &id);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&path, blob)?;
+        if let Ok(mut slot) = self.user_meta.lock() {
+            if let Some(set) = slot.as_mut() {
+                set.insert(id);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn read_user_meta(&self, id: &FileId) -> Option<Vec<u8>> {
+        fs::read(user_meta_path(&self.root, id)).ok()
+    }
+
+    /// Files that currently have an encrypted metadata sidecar. Built by
+    /// scanning the shards on first use, then updated on writes/removals.
+    pub fn user_meta_ids(&self) -> HashSet<FileId> {
+        let mut slot = match self.user_meta.lock() {
+            Ok(slot) => slot,
+            Err(_) => return HashSet::new(),
+        };
+        if slot.is_none() {
+            let mut out = HashSet::new();
+            if let Ok(shards) = fs::read_dir(self.root.join("frag")) {
+                for shard in shards.flatten() {
+                    if !shard.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                        continue;
+                    }
+                    if let Ok(files) = fs::read_dir(shard.path()) {
+                        for file in files.flatten() {
+                            let path = file.path();
+                            if path.extension().and_then(|e| e.to_str()) != Some("user") {
+                                continue;
+                            }
+                            if let Some(name) = path.file_stem().and_then(|s| s.to_str()) {
+                                if let Some(id) = parse_hex_id(name) {
+                                    out.insert(id);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            *slot = Some(out);
+        }
+        slot.clone().unwrap_or_default()
     }
 
     pub fn has_fragment(&self, id: &FileId, index: u32) -> bool {
@@ -562,6 +639,7 @@ impl FragmentStore {
         let _ = fs::remove_file(dat);
         let _ = fs::remove_file(bits);
         let _ = fs::remove_file(meta);
+        let _ = fs::remove_file(user_meta_path(&self.root, id));
         if let Ok(mut inner) = self.inner.lock() {
             inner.files.remove(id);
         }
@@ -569,5 +647,10 @@ impl FragmentStore {
             cache.remove(id);
         }
         self.note_complete(id, false);
+        if let Ok(mut slot) = self.user_meta.lock() {
+            if let Some(set) = slot.as_mut() {
+                set.remove(id);
+            }
+        }
     }
 }

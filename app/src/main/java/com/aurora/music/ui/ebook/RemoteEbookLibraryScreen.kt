@@ -722,8 +722,10 @@ private fun BookRow(
         deviceId = book.deviceId,
         remoteKey = book.remotePath,
         remoteOnline = lib.online || downloads.isEbookDownloaded(lib.deviceId, book.remotePath),
+        // 只有 file id 的缓存书可以打开，但暂不提供下载动作（路径不带格式后缀）。
+        allowDownload = !(wire?.idOnly ?: false),
         onDownload = {
-            if (wire != null) {
+            if (wire != null && !wire.idOnly) {
                 downloads.downloadEbook(
                     book.deviceId, book.deviceName, lib.baseUrl, wire, book.coverUrl, root,
                 )
@@ -763,6 +765,7 @@ private fun toEntry(
         size = b.size,
         localPath = downloads.localEbookPath(lib.deviceId, b.path) ?: cached?.localPath.orEmpty(),
         lastReadAt = cached?.lastReadAt ?: 0L,
+        mime = b.mime,
     )
 }
 

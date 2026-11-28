@@ -3,7 +3,7 @@
 use crate::config::AgentConfig;
 use anyhow::{anyhow, Context, Result};
 use pod_relay_protocol::frame::{encode, FrameDecoder};
-use pod_relay_protocol::msg::{Msg, PROTOCOL_VERSION, ROLE_HOST};
+use pod_relay_protocol::msg::{Msg, CAP_CACHE_META, PROTOCOL_VERSION, ROLE_HOST};
 use pod_relay_protocol::{from_frame, to_frame};
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,6 +20,8 @@ pub struct HostHello {
     pub lib_version: i64,
     pub store_used: u64,
     pub store_cap: u64,
+    /// Relay capability bits (`HELLO_OK.caps`); 0 for older relays.
+    pub caps: u32,
 }
 
 pub struct HostLink {
@@ -72,6 +74,7 @@ impl HostLink {
                 lib_version: 0,
                 store_used: 0,
                 store_cap: 0,
+                caps: 0,
             },
             key_id,
         };
@@ -80,7 +83,7 @@ impl HostLink {
             role: ROLE_HOST,
             ver: PROTOCOL_VERSION,
             key_id,
-            caps: 0,
+            caps: CAP_CACHE_META,
             auth: config.relay.host_token.as_bytes().to_vec(),
         })
         .await?;
@@ -94,6 +97,7 @@ impl HostLink {
                     host_lib_version,
                     store_used,
                     store_cap,
+                    caps,
                     ..
                 } => {
                     link.hello = HostHello {
@@ -102,6 +106,7 @@ impl HostLink {
                         lib_version: host_lib_version,
                         store_used,
                         store_cap,
+                        caps,
                     };
                     return Ok(link);
                 }

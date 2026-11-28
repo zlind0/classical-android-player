@@ -10,7 +10,8 @@ use anyhow::{anyhow, Context, Result};
 use pod_relay_protocol::access::scope_id;
 use pod_relay_protocol::frame::{encode, FrameDecoder};
 use pod_relay_protocol::msg::{
-    err, FileId, Msg, CACHE_INDEX_END, CACHE_INDEX_PAGE, CAP_CACHE_INDEX, ROLE_CLIENT, ROLE_HOST,
+    err, FileId, MetaEntry, Msg, CACHE_INDEX_END, CACHE_INDEX_PAGE, CAP_CACHE_INDEX,
+    CAP_CACHE_META, META_INDEX_PAGE, ROLE_CLIENT, ROLE_HOST,
 };
 use pod_relay_protocol::snapshot::SnapshotHeader;
 use pod_relay_protocol::{from_frame, to_frame};
@@ -553,7 +554,7 @@ async fn session(
             host_lib_version: shared.host_lib_version(),
             store_used: shared.store.used(),
             store_cap: shared.store.capacity(),
-            caps: CAP_CACHE_INDEX,
+            caps: CAP_CACHE_INDEX | CAP_CACHE_META,
         },
     ));
 
@@ -999,6 +1000,88 @@ fn handle_client(
             );
             let _ = tx.send((req, Msg::CacheIndexOk { next, ids: page }));
         }
+        Msg::HostFileMeta { file_id, ct } => {
+            // Paired clients may backfill metadata after parsing a cached book.
+            if !shared.file_allowed(access, &file_id) {
+                eprintln!(
+                    "[pod-relay] session {}: {who} meta for {} denied (outside granted roots)",
+                    ctx.session_id,
+                    file_short(&file_id)
+                );
+                return;
+            }
+            match shared.store.write_user_meta(file_id, &ct) {
+                Ok(()) => eprintln!(
+                    "[pod-relay] session {}: {who} stored client meta for {} ({})",
+                    ctx.session_id,
+                    file_short(&file_id),
+                    bytes(ct.len() as u64)
+                ),
+                Err(err) => eprintln!(
+                    "[pod-relay] session {}: {who} storing client meta for {} failed: {err}",
+                    ctx.session_id,
+                    file_short(&file_id)
+                ),
+            }
+        }
+        Msg::MetaIndexReq { after } => {
+            let meta_ids = shared.store.user_meta_ids();
+            let mut entries: Vec<MetaEntry> = Vec::new();
+            for id in shared.store.complete_ids() {
+                if !shared.file_allowed(access, &id) {
+                    continue;
+                }
+                let Some(stat) = shared
+                    .store
+                    .cached_stat(&id)
+                    .or_else(|| shared.store.stat(&id))
+                else {
+                    continue;
+                };
+                if meta_ids.contains(&id) {
+                    if let Some(ct) = shared.store.read_user_meta(&id) {
+                        if !ct.is_empty() {
+                            entries.push(MetaEntry {
+                                file_id: id,
+                                mime: stat.mime,
+                                ct,
+                            });
+                            continue;
+                        }
+                    }
+                }
+                // Legacy cache entry without metadata: only surface ebook-like
+                // files; the client shows the opaque file id.
+                if kind_from_mime(&stat.mime) == "ebook" {
+                    entries.push(MetaEntry {
+                        file_id: id,
+                        mime: stat.mime,
+                        ct: Vec::new(),
+                    });
+                }
+            }
+            entries.sort_by(|a, b| a.file_id.cmp(&b.file_id));
+            let start = (after as usize).min(entries.len());
+            let end = start.saturating_add(META_INDEX_PAGE).min(entries.len());
+            let page = entries[start..end].to_vec();
+            let next = if end < entries.len() {
+                end as u32
+            } else {
+                CACHE_INDEX_END
+            };
+            eprintln!(
+                "[pod-relay] session {}: {who} cached ebook index scope {scope:016x} after {after} -> {} of {} entr(ies), next {}",
+                ctx.session_id,
+                page.len(),
+                entries.len(),
+                if next == CACHE_INDEX_END {
+                    "end".to_string()
+                } else {
+                    next.to_string()
+                }
+            );
+            let _ = tx.send((req, Msg::MetaIndexOk { next, entries: page }));
+        }
         Msg::LiveReq { seq, ct } => {
             ctx.stats.live.fetch_add(1, Ordering::Relaxed);
             let Some(nas) = shared.host_tx() else {
@@ -1136,6 +1219,21 @@ fn handle_host(
                 let _ = pending
                     .client
                     .send((pending.client_req, Msg::StatErr { file_id, code }));
+            }
+        }
+        Msg::HostFileMeta { file_id, ct } => {
+            match shared.store.write_user_meta(file_id, &ct) {
+                Ok(()) => eprintln!(
+                    "[pod-relay] session {}: host stored meta for {} ({})",
+                    ctx.session_id,
+                    file_short(&file_id),
+                    bytes(ct.len() as u64)
+                ),
+                Err(err) => eprintln!(
+                    "[pod-relay] session {}: host storing meta for {} failed: {err}",
+                    ctx.session_id,
+                    file_short(&file_id)
+                ),
             }
         }
         Msg::HostPushBegin {

@@ -144,6 +144,32 @@ object RelayCrypto {
         val salt: ByteArray,
     )
 
+    private fun metaAad(fileId: ByteArray): ByteArray {
+        val aad = ByteArray(8 + 16)
+        val magic = "AURMETA1".toByteArray()
+        System.arraycopy(magic, 0, aad, 0, 8)
+        System.arraycopy(fileId, 0, aad, 8, 16)
+        return aad
+    }
+
+    /** per-file 加密元数据：随机 nonce 前置，AAD 绑定 file_id。 */
+    fun sealMeta(master: ByteArray, fileId: ByteArray, plain: ByteArray): ByteArray {
+        val nonce = ByteArray(12)
+        java.security.SecureRandom().nextBytes(nonce)
+        return nonce + seal(metaKey(master), nonce, metaAad(fileId), plain)
+    }
+
+    fun openMeta(master: ByteArray, fileId: ByteArray, data: ByteArray): ByteArray {
+        require(data.size > 12 + TAG_BYTES) { "meta payload too short" }
+        val nonce = data.copyOfRange(0, 12)
+        return open(
+            metaKey(master),
+            nonce,
+            metaAad(fileId),
+            data.copyOfRange(12, data.size),
+        )
+    }
+
     private fun snapshotAad(version: Long, chunkIndex: Int): ByteArray {
         val aad = ByteArray(20)
         val magic = "AURLIB1\u0000".toByteArray()

@@ -282,6 +282,8 @@ fun RemoteDownloadSwipeRow(
     onDownload: () -> Unit,
     modifier: Modifier = Modifier,
     remoteOnline: Boolean = true,
+    /** 只读条目（例如只有 file id 的缓存书）仍可点击，但不出现在下载动作里。 */
+    allowDownload: Boolean? = null,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -300,7 +302,7 @@ fun RemoteDownloadSwipeRow(
             onDownload = onDownload,
             onDelete = { downloads.delete(kind, deviceId, remoteKey) },
             modifier = modifier,
-            allowDownload = remoteOnline,
+            allowDownload = allowDownload ?: remoteOnline,
             content = content,
         )
     }

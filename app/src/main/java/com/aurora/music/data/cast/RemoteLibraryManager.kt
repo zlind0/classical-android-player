@@ -7,6 +7,7 @@ import com.aurora.music.data.AlbumRow
 import com.aurora.music.data.albumTrackComparator
 import com.aurora.music.data.lookupMergedTitle as libLookupMergedTitle
 import com.aurora.music.data.mapMergeRows
+import com.aurora.music.data.relay.CachedBookMeta
 import com.aurora.music.data.relay.RelayFileId
 import com.aurora.music.model.Song
 import com.aurora.music.util.accentFor
@@ -64,6 +65,8 @@ class RemoteLibraryManager(
     private val relay: com.aurora.music.data.relay.RelayService? = null,
     /** 网络代次；换网时打断 15 秒等待，立刻重新探测端点。 */
     private val networkChanges: kotlinx.coroutines.flow.StateFlow<Long>? = null,
+    /** 打开远端电子书后解析书名，用于回填中继缓存书目。 */
+    private val ebookStore: com.aurora.music.data.ebook.EbookStore? = null,
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -183,6 +186,25 @@ class RemoteLibraryManager(
 
     /** 每台设备上次可用集合的签名（Set.hashCode），避免每轮都重建整份资料库。 */
     private val relayCacheSignatures = ConcurrentHashMap<String, Int>()
+
+    /**
+     * 中继缓存书目（解密后的 meta）。NAS 离线时用它合成单一「已缓存的书」。
+     * 只在 cacheOnly 时存在；值可能包含只有 file id 的降级条目。
+     */
+    private val relayCachedBooks = ConcurrentHashMap<String, List<RemoteEbookWire>>()
+
+    /** 只有 file id、没有 meta 的缓存书；客户端读到后可回填书名。 */
+    private val relayCachedIdOnly = ConcurrentHashMap<String, Set<String>>()
+
+    /** 已尝试回填 meta 的 `deviceId|fileId`，避免重复上传。 */
+    private val metaBackfilled: MutableSet<String> =
+        java.util.Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
+
+    /** 上次缓存书目签名，用于决定是否重建。 */
+    private val relayMetaSignatures = ConcurrentHashMap<String, Int>()
+
+    /** 上次拉取缓存书目的时间，避免每轮同步都传输整份书单。 */
+    private val relayMetaFetchedAt = ConcurrentHashMap<String, Long>()
 
     /** 所有远程歌曲（音乐 + 有声书章节）按播放用 id 索引，缓存维护用。 */
     private val songsById = ConcurrentHashMap<String, Song>()
@@ -364,6 +386,55 @@ class RemoteLibraryManager(
             relayCacheSignatures.remove(endpoint.id)
         }
         val availabilityChanged = signature != previousSignature
+        // 中继缓存书目（明文是客户端解密后的 meta；没有 meta 的旧缓存只带 file id）。
+        // 完整缓存集合没变时不重复拉取，避免每 15 秒重复传输整份书单。
+        val nowMs = System.currentTimeMillis()
+        val shouldFetchMeta = cacheSupported && (
+            relayCachedBooks[endpoint.id] == null ||
+                availabilityChanged ||
+                nowMs - (relayMetaFetchedAt[endpoint.id] ?: 0L) > META_REFRESH_MS
+            )
+        val previousMetaSignature = relayMetaSignatures[endpoint.id]
+        var currentMetaSignature: Int? = null
+        if (cacheSupported) {
+            val metas = if (shouldFetchMeta && relay?.supportsCacheMeta() == true) {
+                relay?.cachedBookMetas()
+            } else {
+                null
+            }
+            if (metas != null) {
+                val build = buildCachedBookWires(endpoint.id, metas)
+                relayCachedBooks[endpoint.id] = build.wires
+                relayCachedIdOnly[endpoint.id] = build.idOnly
+                currentMetaSignature = build.wires.hashCode()
+                relayMetaSignatures[endpoint.id] = currentMetaSignature
+                relayMetaFetchedAt[endpoint.id] = nowMs
+            } else {
+                // 拉取失败/本轮跳过：沿用上一轮；第一次就失败则回退到快照过滤。
+                currentMetaSignature = previousMetaSignature
+                if (cacheIds != null && relay?.supportsCacheMeta() != true) {
+                    // 旧 relay 没有 meta 索引：用客户端已知路径 ∩ 完整缓存合成。
+                    val known = knownEbookWiresById(endpoint.id)
+                        .filterKeys { it in cacheIds }
+                        .values
+                        .toList()
+                    relayCachedBooks[endpoint.id] = known
+                    relayCachedIdOnly[endpoint.id] = known
+                        .mapNotNull { wire ->
+                            if (wire.path.isBlank()) null else ebookFileId(wire.path)
+                        }
+                        .toSet()
+                    currentMetaSignature = known.hashCode()
+                    relayMetaSignatures[endpoint.id] = currentMetaSignature
+                }
+            }
+        } else {
+            relayCachedBooks.remove(endpoint.id)
+            relayCachedIdOnly.remove(endpoint.id)
+            relayMetaSignatures.remove(endpoint.id)
+            relayMetaFetchedAt.remove(endpoint.id)
+        }
+        val metaChanged = currentMetaSignature != previousMetaSignature
         val cached = payloads[endpoint.id]
         if (versionResult.first && cached != null &&
             cached.payload.libraryUpdatedAt > 0L &&
@@ -389,7 +460,7 @@ class RemoteLibraryManager(
                 RemoteLibraryDb.updateMeta(storeDir, updated)
                 lastSeenPersistedAt[endpoint.id] = now
             }
-            if (!wasOnline || cached.relay != isRelay || availabilityChanged) rebuildLibraries()
+            if (!wasOnline || cached.relay != isRelay || availabilityChanged || metaChanged) rebuildLibraries()
             // 可用集合变了 = 需要重新补一次封面（已补过的会按文件是否存在跳过）。
             if (availabilityChanged) artPrefetched.remove(endpoint.id)
             // 端点变了 = 封面 URL 变了；本进程还没补过封面也补一次。
@@ -515,6 +586,10 @@ class RemoteLibraryManager(
         // 链路已经不可达：中继缓存清单也随之失效，避免继续用旧清单展示不可播条目。
         relayCacheIds.remove(deviceId)
         relayCacheSignatures.remove(deviceId)
+        relayCachedBooks.remove(deviceId)
+        relayCachedIdOnly.remove(deviceId)
+        relayMetaSignatures.remove(deviceId)
+        relayMetaFetchedAt.remove(deviceId)
         val c = payloads[deviceId] ?: return
         val strikes = (offlineStrikes[deviceId] ?: 0) + 1
         offlineStrikes[deviceId] = strikes
@@ -600,6 +675,10 @@ class RemoteLibraryManager(
         lanEndpoints.remove(deviceId)
         relayCacheIds.remove(deviceId)
         relayCacheSignatures.remove(deviceId)
+        relayCachedBooks.remove(deviceId)
+        relayCachedIdOnly.remove(deviceId)
+        relayMetaSignatures.remove(deviceId)
+        relayMetaFetchedAt.remove(deviceId)
         RemoteLibraryDb.delete(storeDir, deviceId)
         RemoteArtCache.clearDevice(appContext, deviceId)
         RemoteMediaCache.removeEndpoint(deviceId)
@@ -622,10 +701,26 @@ class RemoteLibraryManager(
         val fullMerged = HashMap<String, RemoteDeviceLibrary>()
         payloads.values.forEach { cached ->
             val cacheIds = relayCacheIds[cached.deviceId]
-            val payload = if (cacheIds != null) {
-                filterWireForCache(cached.payload, cacheIds)
-            } else {
-                cached.payload
+            val cachedBookList = relayCachedBooks[cached.deviceId]
+            val payload = when {
+                // 中继给了缓存书目（含 id-only 降级条目）：NAS 离线时只看这一份。
+                cachedBookList != null && cacheIds != null ->
+                    filterWireForCache(cached.payload, cacheIds).copy(
+                        ebooks = cachedBookList,
+                        ebookRoots = emptyList(),
+                    )
+                cacheIds != null -> {
+                    // 没有 meta 索引（旧 relay/拉取失败）：用客户端已知路径 ∩ 完整缓存合成。
+                    val known = knownEbookWiresById(cached.deviceId)
+                        .filterKeys { it in cacheIds }
+                        .values
+                        .toList()
+                    filterWireForCache(cached.payload, cacheIds).copy(
+                        ebooks = known,
+                        ebookRoots = emptyList(),
+                    )
+                }
+                else -> cached.payload
             }
             val base = cached.copy(payload = payload).toLibrary(appContext, cacheOnly = cacheIds != null)
             // 快速扫描书库的“按需条目”全部来自 NAS 实时接口，NAS 离线时不能出现。
@@ -640,7 +735,9 @@ class RemoteLibraryManager(
             }
             val recs = recsByDevice[cached.deviceId].orEmpty()
             // 完整视图：始终保留上次同步的整份目录（NAS 离线时已经是裁剪后的“可取”集合）。
-            val full = mergeDownloaded(baseWithExtras, recs, includeBase = true)
+            val merged = mergeDownloaded(baseWithExtras, recs, includeBase = true)
+            // NAS 离线时把电子书合并成单一「已缓存的书」，不再区分原书库。
+            val full = if (cacheIds != null) mergedCachedEbookLibrary(merged) else merged
             fullMerged[cached.deviceId] = full
             // 常规展示：端点不可达时只留用户显式下载过的内容（冷启动远端页面除外）；
             // 中继可达但 NAS 离线时 base.online 仍为 true，展示的就是裁剪后的“可取”集合。
@@ -1266,14 +1363,14 @@ class RemoteLibraryManager(
                     .sortedByDescending { it.lastReadAt }
                 setEbookRecents(updated)
             }
-            return@withContext f
+            return@withContext f.also { file ->
+                maybeBackfillCachedMeta(entry, file)
+            }
         }
         val lib = _libraries.value.firstOrNull { it.deviceId == entry.deviceId }
             ?: return@withContext null
         val dir = File(ebookDir, safeId(entry.deviceId)).apply { mkdirs() }
-        val ext = entry.remotePath.substringAfterLast('.', "epub").lowercase().takeIf {
-            it in setOf("epub", "mobi", "azw", "azw3")
-        } ?: "epub"
+        val ext = remoteEbookExt(entry)
         val name = sha1(entry.remotePath) + "." + ext
         val dest = File(dir, name)
         val openKey = ebookOpenKey(entry.deviceId, entry.remotePath)
@@ -1331,16 +1428,81 @@ class RemoteLibraryManager(
                 .sortedByDescending { it.lastReadAt }
             setEbookRecents(updated)
         }
+        maybeBackfillCachedMeta(entry, dest)
         dest
+    }
+
+    /**
+     * 降级状态下打开一本只有 file id 的缓存书后，把 EPUB 内解析出的书名/作者
+     * 加密回填给中继，并立刻更新本地列表。
+     */
+    private suspend fun maybeBackfillCachedMeta(entry: RemoteEbookEntry, file: File) {
+        val store = ebookStore ?: return
+        val service = relay ?: return
+        if (entry.remotePath.isBlank() || !service.supportsCacheMeta()) return
+        val deviceId = entry.deviceId
+        if (payloads[deviceId]?.relay != true) return
+        val byId = entry.remotePath.startsWith("#")
+        val fileId = if (byId) {
+            entry.remotePath.substring(1)
+        } else {
+            RelayFileId.hex(RelayFileId.of("ebook", entry.remotePath))
+        }
+        val idOnly = relayCachedIdOnly[deviceId] ?: return
+        if (!idOnly.contains(fileId)) return
+        if (!metaBackfilled.add("$deviceId|$fileId")) return
+        val parsed = runCatching {
+            store.openBook(file.absolutePath, registerIfMissing = false)
+        }.getOrNull()
+        if (parsed == null || parsed.title.isBlank()) return
+        if (byId) {
+            service.uploadEbookMetaById(
+                deviceId = deviceId,
+                fileIdHex = fileId,
+                title = parsed.title,
+                author = parsed.author,
+                size = file.length(),
+                hasCover = false,
+            )
+        } else {
+            service.uploadEbookMeta(
+                deviceId = deviceId,
+                path = entry.remotePath,
+                title = parsed.title,
+                author = parsed.author,
+                size = entry.size,
+                hasCover = entry.coverUrl.isNotBlank(),
+            )
+        }
+        relayCachedBooks[deviceId] = relayCachedBooks[deviceId].orEmpty().map { wire ->
+            if (wire.path == entry.remotePath) {
+                wire.copy(title = parsed.title, author = parsed.author)
+            } else {
+                wire
+            }
+        }
+        // 最近阅读里同一本书的标题也更新，避免回填后列表仍显示 file id。
+        val recents = _ebookRecents.value.map {
+            if (it.deviceId == deviceId && it.remotePath == entry.remotePath) {
+                it.copy(title = parsed.title, author = parsed.author)
+            } else {
+                it
+            }
+        }
+        if (recents != _ebookRecents.value) {
+            _ebookRecents.value = recents
+            persistRecents()
+        }
+        relayCachedIdOnly[deviceId] = idOnly - fileId
+        relayMetaSignatures[deviceId] = relayCachedBooks[deviceId].orEmpty().hashCode()
+        rebuildLibraries()
     }
 
     /** 随机书库“保存到默认书架”：只把文件流到临时文件，交给 EbookStore 收进本地书架。 */
     suspend fun fetchEbookFile(entry: RemoteEbookEntry): File? = withContext(Dispatchers.IO) {
         val lib = _libraries.value.firstOrNull { it.deviceId == entry.deviceId }
             ?: return@withContext null
-        val ext = entry.remotePath.substringAfterLast('.', "epub").lowercase().takeIf {
-            it in setOf("epub", "mobi", "azw", "azw3")
-        } ?: "epub"
+        val ext = remoteEbookExt(entry)
         val tmp = File(
             appContext.cacheDir,
             "shelf_import_${System.currentTimeMillis()}_${sha1(entry.remotePath).take(8)}.$ext",
@@ -1505,6 +1667,169 @@ class RemoteLibraryManager(
     fun relayCached(deviceId: String, kind: String, key: String): Boolean {
         val ids = relayCacheIds[deviceId] ?: return false
         return ids.contains(RelayFileId.hex(RelayFileId.of(kind, key)))
+    }
+
+    /** 兼容真实路径与 `#<fileId>` 伪路径的缓存判断（最近阅读过滤用）。 */
+    fun relayCachedEbookPath(deviceId: String, path: String): Boolean {
+        val ids = relayCacheIds[deviceId] ?: return false
+        if (path.startsWith("#")) return ids.contains(path.substring(1))
+        return ids.contains(ebookFileId(path))
+    }
+
+    private fun ebookFileId(path: String): String =
+        RelayFileId.hex(RelayFileId.of("ebook", path))
+
+    /** 选择本地解析器后缀：优先用中继 stat 的 mime，其次看路径扩展名。 */
+    private fun remoteEbookExt(entry: RemoteEbookEntry): String {
+        val mime = entry.mime.lowercase()
+        when {
+            mime.contains("epub") -> return "epub"
+            mime.contains("mobi") -> return "mobi"
+            mime.contains("amazon") || mime.contains("azw") -> return "azw3"
+            mime.contains("pdf") -> return "pdf"
+            mime.startsWith("text/") -> return "txt"
+        }
+        return entry.remotePath.substringAfterLast('.', "").lowercase()
+            .takeIf { it in setOf("epub", "mobi", "azw", "azw3", "pdf", "txt") } ?: "epub"
+    }
+
+    /**
+     * 用中继返回的缓存书目合成展示条目。
+     * - 有 meta（书名/路径）：直接显示；
+     * - 没有 meta：若客户端通过快照/历史/下载知道路径，就正常显示并可打开；
+     * - 完全不知道路径：只显示 file id（[RemoteEbookWire.idOnly]），不可打开。
+     */
+    private fun buildCachedBookWires(
+        deviceId: String,
+        metas: List<CachedBookMeta>,
+    ): CachedBookBuild {
+        val known = knownEbookWiresById(deviceId)
+        val cacheIds = relayCacheIds[deviceId].orEmpty()
+        val seen = HashSet<String>()
+        val idOnly = HashSet<String>()
+        val out = ArrayList<RemoteEbookWire>(metas.size)
+        for (meta in metas) {
+            if (!seen.add(meta.fileId)) continue
+            val knownWire = known[meta.fileId]
+            out += when {
+                meta.hasMeta -> {
+                    val title = meta.title.ifBlank { knownWire?.title.orEmpty() }
+                    val author = meta.author.ifBlank { knownWire?.author.orEmpty() }
+                    if (meta.path.isNotBlank()) {
+                        RemoteEbookWire(
+                            path = meta.path,
+                            title = title,
+                            author = author,
+                            size = meta.size,
+                            hasCover = meta.hasCover,
+                            metaScanned = true,
+                            mime = meta.mime,
+                        )
+                    } else {
+                        RemoteEbookWire(
+                            path = "#${meta.fileId}",
+                            title = title.ifBlank { meta.fileId },
+                            author = author.ifBlank { "缓存文件（缺少元数据）" },
+                            size = meta.size,
+                            hasCover = meta.hasCover,
+                            metaScanned = true,
+                            mime = meta.mime,
+                            idOnly = true,
+                        )
+                    }
+                }
+                knownWire != null -> {
+                    idOnly += meta.fileId
+                    knownWire.copy(metaScanned = true, mime = meta.mime)
+                }
+                else -> {
+                    idOnly += meta.fileId
+                    RemoteEbookWire(
+                        path = "#${meta.fileId}",
+                        title = meta.fileId,
+                        author = "缓存文件（缺少元数据）",
+                        metaScanned = true,
+                        mime = meta.mime,
+                        idOnly = true,
+                    )
+                }
+            }
+        }
+        // 快照/历史里已知、且确实完整缓存，但 relay 没在 meta 索引里返回的书
+        // （mime 不被识别或旧 host）：仍然显示，并允许打开后回填 meta。
+        known.forEach { (id, wire) ->
+            if (id in cacheIds && seen.add(id)) {
+                idOnly += id
+                out += wire.copy(metaScanned = true)
+            }
+        }
+        return CachedBookBuild(
+            wires = out.sortedWith(
+                compareBy<RemoteEbookWire> { it.idOnly }.thenBy { it.title.lowercase() },
+            ),
+            idOnly = idOnly,
+        )
+    }
+
+    private data class CachedBookBuild(
+        val wires: List<RemoteEbookWire>,
+        val idOnly: Set<String>,
+    )
+
+    /** 所有已知的电子书路径 → file id（用于把 id-only 缓存条目还原成可打开的书）。 */
+    private fun knownEbookWiresById(deviceId: String): Map<String, RemoteEbookWire> {
+        val out = LinkedHashMap<String, RemoteEbookWire>()
+        fun add(wire: RemoteEbookWire) {
+            if (wire.path.isBlank() || wire.path.startsWith("#")) return
+            out.putIfAbsent(ebookFileId(wire.path), wire)
+        }
+        payloads[deviceId]?.payload?.ebooks?.forEach(::add)
+        ebookExtras[deviceId]?.values?.forEach(::add)
+        downloads.downloadedEbooks(deviceId).forEach(::add)
+        _ebookRecents.value.filter { it.deviceId == deviceId }.forEach { entry ->
+            add(
+                RemoteEbookWire(
+                    path = entry.remotePath,
+                    title = entry.title,
+                    author = entry.author,
+                    size = entry.size,
+                    hasCover = entry.coverUrl.isNotBlank(),
+                    metaScanned = true,
+                ),
+            )
+        }
+        _ebookRandoms.value.values.filter { it.deviceId == deviceId }.forEach { state ->
+            state.paths.forEach { add(RemoteEbookWire(path = it, metaScanned = true)) }
+        }
+        _ebookRandomHistory.value.values.flatten()
+            .filter { it.deviceId == deviceId }
+            .forEach { batch ->
+                batch.paths.forEach { add(RemoteEbookWire(path = it, metaScanned = true)) }
+            }
+        _ebookRandomRecents.value.values.flatten()
+            .filter { it.deviceId == deviceId }
+            .forEach { add(RemoteEbookWire(path = it.path, metaScanned = true)) }
+        return out
+    }
+
+    /** 把一台设备的电子书收敛成一个「已缓存的书」根目录（NAS 离线时）。 */
+    private fun mergedCachedEbookLibrary(lib: RemoteDeviceLibrary): RemoteDeviceLibrary {
+        val books = lib.ebooks.map { it.copy(rootKey = CACHED_EBOOK_ROOT_KEY) }
+        return lib.copy(
+            ebooks = books,
+            ebookRoots = if (books.isEmpty()) {
+                emptyList()
+            } else {
+                listOf(
+                    RemoteEbookRootWire(
+                        key = CACHED_EBOOK_ROOT_KEY,
+                        rootPath = "",
+                        displayName = "已缓存的书",
+                        bookCount = books.size,
+                    ),
+                )
+            },
+        )
     }
 
     fun isAudiobookSong(id: String): Boolean = id.startsWith("audiobook:remote:")
@@ -1872,6 +2197,9 @@ class RemoteLibraryManager(
         /** 在线心跳只每小时落一次 meta，避免每 15 秒重写整张曲目表。 */
         const val LAST_SEEN_SAVE_INTERVAL_MS = 60L * 60 * 1000
 
+        /** 缓存书目最多每 5 分钟刷新一次（完整缓存集合变化时立即刷新）。 */
+        const val META_REFRESH_MS = 5L * 60 * 1000
+
         const val DEFAULT_RANDOM_COUNT = 20
         const val MIN_RANDOM_COUNT = 5
         const val MAX_RANDOM_COUNT = 100
@@ -1975,6 +2303,9 @@ class RemoteLibraryManager(
 /** 远程专辑的分组键：与 UI 的专辑聚合规则保持一致。 */
 private fun artGroupKey(t: RemoteTrackWire): String =
     t.albumId.ifBlank { "${t.artist}|${t.album}" }
+
+/** NAS 离线时合并出来的虚拟电子书根目录。 */
+private const val CACHED_EBOOK_ROOT_KEY = "cached"
 
 /**
  * 按中继“完整缓存”清单裁剪资料库快照。

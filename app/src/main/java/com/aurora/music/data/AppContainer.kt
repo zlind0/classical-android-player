@@ -154,6 +154,7 @@ class AppContainer(context: Context) {
         downloads = remoteDownloads,
         relay = relayService,
         networkChanges = networkGeneration,
+        ebookStore = ebookStore,
     )
 
     /** 随机阅读：服务端保持 3 本随机书，客户端按章取正文（只读，不入本地书库）。 */

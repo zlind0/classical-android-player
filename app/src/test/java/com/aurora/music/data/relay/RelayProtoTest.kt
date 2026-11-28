@@ -121,6 +121,28 @@ class RelayProtoTest {
     }
 
     @Test
+    fun metaIndexPageDecodes() {
+        val fileId = ByteArray(16) { 7 }
+        val payload = RelayProto.Writer()
+            .u32(RelayProto.CACHE_INDEX_END)
+            .u32(2)
+            .raw(fileId)
+            .str("application/epub+zip")
+            .bytes(byteArrayOf(1, 2, 3))
+            .raw(ByteArray(16) { 8 })
+            .str("application/pdf")
+            .bytes(ByteArray(0))
+            .build()
+        val msg = RelayMsg.decode(RelayProto.Frame(RelayProto.META_INDEX_OK, 1, payload))
+        val page = msg as RelayMsg.MetaIndexOk
+        assertEquals(2, page.entries.size)
+        assertArrayEquals(fileId, page.entries[0].fileId)
+        assertEquals("application/epub+zip", page.entries[0].mime)
+        assertArrayEquals(byteArrayOf(1, 2, 3), page.entries[0].ct)
+        assertEquals(0, page.entries[1].ct.size)
+    }
+
+    @Test
     fun fileIdsMatchRustVectors() {
         // 与 relay-server/protocol/src/file_id.rs 使用同一算法（固定向量）。
         assertEquals(

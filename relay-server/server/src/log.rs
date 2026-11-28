@@ -50,6 +50,8 @@ pub fn kind_from_mime(mime: &str) -> &'static str {
     } else if mime.contains("epub")
         || mime.contains("pdf")
         || mime.contains("mobi")
+        || mime.contains("amazon")
+        || mime.contains("ebook")
         || mime.starts_with("text/")
     {
         "ebook"
@@ -108,6 +110,8 @@ mod tests {
     fn classifies_mime() {
         assert_eq!(kind_from_mime("audio/mpeg"), "audio");
         assert_eq!(kind_from_mime("application/epub+zip"), "ebook");
+        assert_eq!(kind_from_mime("application/x-mobipocket-ebook"), "ebook");
+        assert_eq!(kind_from_mime("application/vnd.amazon.ebook"), "ebook");
         assert_eq!(kind_from_mime("image/jpeg"), "image");
         assert_eq!(kind_from_mime("application/octet-stream"), "file");
     }

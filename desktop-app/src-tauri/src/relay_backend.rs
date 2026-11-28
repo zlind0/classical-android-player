@@ -10,7 +10,7 @@ use anyhow::{anyhow, Context, Result};
 use axum::body::{to_bytes, Body};
 use axum::http::{header, HeaderMap, Request, StatusCode};
 use axum::Router;
-use pod_relay_agent::{LibraryBackend, LiveRequest, LiveResponse, Stat};
+use pod_relay_agent::{FileMeta, LibraryBackend, LiveRequest, LiveResponse, Stat};
 use std::sync::Arc;
 use tower::ServiceExt;
 
@@ -100,6 +100,21 @@ impl LibraryBackend for HostBackend {
             serde_json::to_vec(&index).context("serialize relay index")
         })
         .await?
+    }
+
+    async fn file_meta(&self, path: &str) -> Result<Option<FileMeta>> {
+        let db = self.state.db.clone();
+        let path = path.to_string();
+        let meta = tauri::async_runtime::spawn_blocking(move || {
+            let conn = db.lock();
+            db::book_meta(&conn, &path)
+        })
+        .await??;
+        Ok(meta.map(|(title, author, has_cover)| FileMeta {
+            title,
+            author,
+            has_cover,
+        }))
     }
 
     async fn stat(&self, path: &str) -> Result<Stat> {

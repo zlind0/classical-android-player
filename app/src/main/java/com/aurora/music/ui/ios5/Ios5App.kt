@@ -385,7 +385,7 @@ fun Ios5App() {
             // 离线设备只在“最近阅读”里保留已下载到本机的书；
             // 中继缓存模式（NAS 离线）只保留云端完整缓存里的书。
             (lib.online && !lib.cacheOnly) ||
-                container.remoteLibrary.relayCached(e.deviceId, "ebook", e.remotePath) ||
+                container.remoteLibrary.relayCachedEbookPath(e.deviceId, e.remotePath) ||
                 container.remoteDownloads.localEbookPath(e.deviceId, e.remotePath) != null
         }
     }
@@ -548,7 +548,7 @@ fun Ios5App() {
             remoteEbookRecents.filter { e ->
                 val lib = byId[e.deviceId] ?: return@filter false
                 lib.cacheOnly != true ||
-                    container.remoteLibrary.relayCached(e.deviceId, "ebook", e.remotePath) ||
+                    container.remoteLibrary.relayCachedEbookPath(e.deviceId, e.remotePath) ||
                     container.remoteDownloads.localEbookPath(e.deviceId, e.remotePath) != null
             }
         } else {

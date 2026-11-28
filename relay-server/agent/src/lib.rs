@@ -9,7 +9,7 @@ pub mod index;
 pub mod push;
 pub mod snapshot;
 
-pub use backend::{LibraryBackend, LiveRequest, LiveResponse, Stat};
+pub use backend::{FileMeta, LibraryBackend, LiveRequest, LiveResponse, Stat};
 pub use config::{generate_media_key, AgentConfig};
 pub use feed_queue::FeedQueues;
 pub use push::StatInfo;
@@ -19,8 +19,8 @@ use client::HostLink;
 use feed_queue::FEED_QUEUE_TARGET;
 use index::Index;
 use pod_relay_protocol::access::{scope_version, AuthorizedDevice, Scope};
-use pod_relay_protocol::crypto::{live_key, live_open, live_seal, FRAGMENT_BYTES};
-use pod_relay_protocol::msg::Msg;
+use pod_relay_protocol::crypto::{live_key, live_open, live_seal, meta_key, FRAGMENT_BYTES};
+use pod_relay_protocol::msg::{Msg, CAP_CACHE_META};
 use pod_relay_server::log as mylog;
 use push::PushState;
 use serde::{Deserialize, Serialize};
@@ -349,6 +349,8 @@ async fn session(
         config.push.max_inflight_reads,
         link.writer.clone(),
         pod_relay_protocol::crypto::media_key(&master),
+        meta_key(&master),
+        link.hello.caps & CAP_CACHE_META != 0,
         key_id,
     );
 

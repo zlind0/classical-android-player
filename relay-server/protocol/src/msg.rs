@@ -16,6 +16,8 @@ pub const MIN_CLIENT_VERSION: u16 = 2;
 /// Relay → peer capability bits carried at the end of `HELLO_OK`. Unknown
 /// trailing bytes are ignored by older peers, so this stays additive.
 pub const CAP_CACHE_INDEX: u32 = 1 << 0;
+/// Relay/host support encrypted per-file metadata and the cached-ebook index.
+pub const CAP_CACHE_META: u32 = 1 << 1;
 
 pub const HELLO: u8 = 0x01;
 pub const HELLO_OK: u8 = 0x02;
@@ -71,6 +73,15 @@ pub const CACHE_INDEX_OK: u8 = 0x5c;
 pub const CACHE_INDEX_PAGE: usize = 4096;
 /// `CACHE_INDEX_OK` cursor value meaning "no more pages".
 pub const CACHE_INDEX_END: u32 = u32::MAX;
+
+/// Host → relay: encrypted metadata for one media file (currently ebooks).
+pub const HOST_FILE_META: u8 = 0x5d;
+/// Client → relay: page through the cached-ebook index (meta + id fallback).
+pub const META_INDEX_REQ: u8 = 0x5e;
+/// Relay → client: one page of cached-ebook entries.
+pub const META_INDEX_OK: u8 = 0x5f;
+/// Number of cached-ebook entries sent in one `META_INDEX_OK` page.
+pub const META_INDEX_PAGE: usize = 256;
 /// Number of `(file_id, root_id)` entries sent in one `ROOT_MAP_CHUNK`.
 pub const ROOT_MAP_CHUNK_ITEMS: usize = 4096;
 
@@ -88,6 +99,18 @@ pub mod err {
     pub const TOKEN_EXPIRED: u16 = 11;
     pub const DEVICE_REVOKED: u16 = 12;
     pub const RATE_LIMITED: u16 = 13;
+}
+
+/// One entry of the relay's cached-ebook index.
+///
+/// `ct` is the host-encrypted metadata blob (empty when the relay only knows
+/// the opaque file id). `mime` is relay-side stat information used to classify
+/// legacy cache entries that predate metadata support.
+#[derive(Debug, Clone)]
+pub struct MetaEntry {
+    pub file_id: FileId,
+    pub mime: String,
+    pub ct: Vec<u8>,
 }
 
 /// A decoded message. `req` is carried by the frame itself.
@@ -295,6 +318,17 @@ pub enum Msg {
     CacheIndexOk {
         next: u32,
         ids: Vec<FileId>,
+    },
+    HostFileMeta {
+        file_id: FileId,
+        ct: Vec<u8>,
+    },
+    MetaIndexReq {
+        after: u32,
+    },
+    MetaIndexOk {
+        next: u32,
+        entries: Vec<MetaEntry>,
     },
     Ack {
         ok: bool,
@@ -754,6 +788,25 @@ impl Msg {
                 }
                 CACHE_INDEX_OK
             }
+            Msg::HostFileMeta { file_id, ct } => {
+                w.raw(file_id);
+                w.bytes(ct);
+                HOST_FILE_META
+            }
+            Msg::MetaIndexReq { after } => {
+                w.u32(*after);
+                META_INDEX_REQ
+            }
+            Msg::MetaIndexOk { next, entries } => {
+                w.u32(*next);
+                w.u32(entries.len() as u32);
+                for entry in entries {
+                    w.raw(&entry.file_id);
+                    w.string(&entry.mime);
+                    w.bytes(&entry.ct);
+                }
+                META_INDEX_OK
+            }
             Msg::Ack { ok } => {
                 w.bool(*ok);
                 ACK
@@ -990,6 +1043,24 @@ impl Msg {
                 }
                 Msg::CacheIndexOk { next, ids }
             }
+            HOST_FILE_META => Msg::HostFileMeta {
+                file_id: r.array::<16>()?,
+                ct: r.bytes()?,
+            },
+            META_INDEX_REQ => Msg::MetaIndexReq { after: r.u32()? },
+            META_INDEX_OK => {
+                let next = r.u32()?;
+                let count = r.u32()? as usize;
+                let mut entries = Vec::with_capacity(count.min(META_INDEX_PAGE));
+                for _ in 0..count {
+                    entries.push(MetaEntry {
+                        file_id: r.array::<16>()?,
+                        mime: r.string()?,
+                        ct: r.bytes()?,
+                    });
+                }
+                Msg::MetaIndexOk { next, entries }
+            }
             ACK => Msg::Ack { ok: r.bool()? },
             other => {
                 return Err(Error::Protocol(format!("unknown message type {other:#04x}")))
@@ -1065,6 +1136,26 @@ mod tests {
         round(Msg::CacheIndexOk {
             next: CACHE_INDEX_END,
             ids: vec![[1u8; 16], [2u8; 16]],
+        });
+        round(Msg::HostFileMeta {
+            file_id: [3u8; 16],
+            ct: vec![1, 2, 3],
+        });
+        round(Msg::MetaIndexReq { after: 0 });
+        round(Msg::MetaIndexOk {
+            next: CACHE_INDEX_END,
+            entries: vec![
+                MetaEntry {
+                    file_id: [4u8; 16],
+                    mime: "application/epub+zip".into(),
+                    ct: vec![9, 9],
+                },
+                MetaEntry {
+                    file_id: [5u8; 16],
+                    mime: "application/pdf".into(),
+                    ct: Vec::new(),
+                },
+            ],
         });
         round(Msg::Ack { ok: true });
         round(Msg::LibVersionOk {

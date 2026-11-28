@@ -27,9 +27,14 @@ object RelayProto {
 
     const val CACHE_INDEX_REQ = 0x5b
     const val CACHE_INDEX_OK = 0x5c
+    const val HOST_FILE_META = 0x5d
+    const val META_INDEX_REQ = 0x5e
+    const val META_INDEX_OK = 0x5f
 
     /** `HelloOk` 末尾的能力位：中继支持 CACHE_INDEX_REQ。 */
     const val CAP_CACHE_INDEX = 1 shl 0
+    /** 中继支持加密 per-file meta 与缓存书目索引。 */
+    const val CAP_CACHE_META = 1 shl 1
 
     /** CACHE_INDEX_OK 的 next 取值：没有下一页。 */
     const val CACHE_INDEX_END = -1
@@ -197,6 +202,17 @@ sealed class RelayMsg {
         val ids: List<ByteArray>,
     ) : RelayMsg()
 
+    data class MetaIndexEntry(
+        val fileId: ByteArray,
+        val mime: String,
+        val ct: ByteArray,
+    )
+
+    data class MetaIndexOk(
+        val next: Int,
+        val entries: List<MetaIndexEntry>,
+    ) : RelayMsg()
+
     data class StatOk(
         val fileId: ByteArray,
         val total: Long,
@@ -254,6 +270,20 @@ sealed class RelayMsg {
                     val ids = ArrayList<ByteArray>(count.coerceIn(0, 4096))
                     for (i in 0 until count) ids += r.array(16)
                     CacheIndexOk(next, ids)
+                }
+
+                RelayProto.META_INDEX_OK -> {
+                    val next = r.u32()
+                    val count = r.u32()
+                    val entries = ArrayList<MetaIndexEntry>(count.coerceIn(0, 512))
+                    for (i in 0 until count) {
+                        entries += MetaIndexEntry(
+                            fileId = r.array(16),
+                            mime = r.str(),
+                            ct = r.bytes(),
+                        )
+                    }
+                    MetaIndexOk(next, entries)
                 }
 
                 RelayProto.STAT_OK -> StatOk(

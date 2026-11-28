@@ -1,6 +1,8 @@
 package com.aurora.music.data.relay
 
 import android.content.Context
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -12,6 +14,20 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+/** 中继上缓存的书目元信息（客户端解密后）。 */
+data class CachedBookMeta(
+    val fileId: String,
+    val path: String,
+    val title: String,
+    val author: String,
+    val size: Long,
+    val hasCover: Boolean,
+    /** 中继侧 stat 的 mime；用于只有 file id 时选择本地解析器后缀。 */
+    val mime: String = "",
+    /** false = 旧缓存只有 file id，没有书名/作者。 */
+    val hasMeta: Boolean,
+)
 
 /**
  * 公网中继的进程内服务：配置、连接、本机代理、快照身份。
@@ -282,6 +298,105 @@ class RelayService(
     suspend fun cachedFileIds(): Set<String>? {
         if (!client.supportsCacheIndex()) return null
         return runCatching { client.cacheIndex() }.getOrNull()
+    }
+
+    /** 中继是否支持加密 per-file meta / 缓存书目索引。 */
+    fun supportsCacheMeta(): Boolean = client.supportsCacheMeta()
+
+    /**
+     * 中继上已缓存的电子书索引：有 meta 的解密后返回书名/作者；
+     * 旧缓存没有 meta 时只返回 file id（[CachedBookMeta.hasMeta] = false）。
+     * 不支持/失败返回 null。
+     */
+    suspend fun cachedBookMetas(): List<CachedBookMeta>? {
+        if (!client.supportsCacheMeta()) return null
+        val master = config.current.masterKey ?: return null
+        return runCatching {
+            client.cacheMetaIndex().mapNotNull { entry ->
+                val hex = RelayFileId.hex(entry.fileId)
+                if (entry.ct.isEmpty()) {
+                    CachedBookMeta(hex, "", "", "", 0L, false, mime = entry.mime, hasMeta = false)
+                } else {
+                    runCatching {
+                        val plain = RelayCrypto.openMeta(master, entry.fileId, entry.ct)
+                        val obj = JsonParser.parseString(String(plain, Charsets.UTF_8)).asJsonObject
+                        if (obj.get("kind")?.asString != "ebook") return@runCatching null
+                        CachedBookMeta(
+                            fileId = hex,
+                            path = obj.get("path")?.asString.orEmpty(),
+                            title = obj.get("title")?.asString.orEmpty(),
+                            author = obj.get("author")?.asString.orEmpty(),
+                            size = obj.get("size")?.asLong ?: 0L,
+                            hasCover = obj.get("hasCover")?.asBoolean ?: false,
+                            mime = entry.mime,
+                            hasMeta = true,
+                        )
+                    }.getOrNull()
+                }
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * 客户端读到一本只有 file id 的缓存书后，把 EPUB 内解析出的书名/作者
+     * 加密回填给中继，下次就能按书名显示。
+     */
+    fun uploadEbookMeta(
+        deviceId: String,
+        path: String,
+        title: String,
+        author: String,
+        size: Long,
+        hasCover: Boolean,
+    ) {
+        if (title.isBlank() || path.isBlank()) return
+        val fileId = RelayFileId.of("ebook", path)
+        uploadMeta(deviceId, fileId, path, title, author, size, hasCover)
+    }
+
+    /** 只有 file id 的缓存书：路径未知，meta 里 path 留空，客户端继续用 `#id` 伪路径打开。 */
+    fun uploadEbookMetaById(
+        deviceId: String,
+        fileIdHex: String,
+        title: String,
+        author: String,
+        size: Long,
+        hasCover: Boolean,
+    ) {
+        if (title.isBlank() || fileIdHex.length != 32) return
+        val fileId = runCatching {
+            ByteArray(16) { index ->
+                fileIdHex.substring(index * 2, index * 2 + 2).toInt(16).toByte()
+            }
+        }.getOrNull() ?: return
+        uploadMeta(deviceId, fileId, "", title, author, size, hasCover)
+    }
+
+    private fun uploadMeta(
+        deviceId: String,
+        fileId: ByteArray,
+        path: String,
+        title: String,
+        author: String,
+        size: Long,
+        hasCover: Boolean,
+    ) {
+        if (!client.supportsCacheMeta()) return
+        val relayDevice = store.deviceId()
+        if (!relayDevice.isNullOrBlank() && deviceId != relayDevice) return
+        val master = config.current.masterKey ?: return
+        val payload = JsonObject().apply {
+            addProperty("kind", "ebook")
+            addProperty("path", path)
+            addProperty("title", title)
+            addProperty("author", author)
+            addProperty("size", size)
+            addProperty("hasCover", hasCover)
+        }
+        val sealed = runCatching {
+            RelayCrypto.sealMeta(master, fileId, payload.toString().toByteArray(Charsets.UTF_8))
+        }.getOrNull() ?: return
+        client.sendFileMeta(fileId, sealed)
     }
 
     fun currentState(): State = _state.value

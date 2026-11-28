@@ -1074,6 +1074,24 @@ pub fn wire_snapshot(
 /// roots are deliberately left out of `/library/all` (they can hold 100k+
 /// books), but the relay still has to map their `/media/ebook?path=…` file ids
 /// back to a root so folder ACLs can authorize downloads.
+/// Metadata used when a cached ebook is listed without the NAS online.
+pub fn book_meta(conn: &Connection, path: &str) -> Result<Option<(String, String, bool)>> {
+    let row = conn
+        .query_row(
+            "SELECT title, author, has_cover FROM books WHERE path = ?1",
+            params![path],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)? != 0,
+                ))
+            },
+        )
+        .optional()?;
+    Ok(row)
+}
+
 pub fn wire_index(conn: &Connection) -> Result<serde_json::Value> {
     let mut music_stmt = conn.prepare("SELECT id, root_id FROM tracks")?;
     let music: Vec<serde_json::Value> = music_stmt

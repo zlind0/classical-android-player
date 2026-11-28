@@ -139,6 +139,31 @@ pub fn live_open(key: &[u8; 32], seq: u32, dir: u8, data: &[u8]) -> Result<Vec<u
     open(key, &nonce, &aad, &data[12..])
 }
 
+/// Per-file metadata (titles, paths, …) stored on the relay. The relay only
+/// sees `file_id` and ciphertext; both the NAS agent and paired clients can
+/// produce these blobs with the media key.
+pub fn meta_seal(key: &[u8; 32], file_id: &FileId, plain: &[u8]) -> Result<Vec<u8>> {
+    let mut nonce = [0u8; 12];
+    rand::thread_rng().fill_bytes(&mut nonce);
+    let mut aad = b"AURMETA1".to_vec();
+    aad.extend_from_slice(file_id);
+    let ct = seal(key, &nonce, &aad, plain)?;
+    let mut out = Vec::with_capacity(12 + ct.len());
+    out.extend_from_slice(&nonce);
+    out.extend_from_slice(&ct);
+    Ok(out)
+}
+
+pub fn meta_open(key: &[u8; 32], file_id: &FileId, data: &[u8]) -> Result<Vec<u8>> {
+    if data.len() < 12 + TAG_BYTES {
+        return Err(Error::Crypto);
+    }
+    let nonce: [u8; 12] = data[0..12].try_into().unwrap();
+    let mut aad = b"AURMETA1".to_vec();
+    aad.extend_from_slice(file_id);
+    open(key, &nonce, &aad, &data[12..])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,5 +190,21 @@ mod tests {
         let master: MediaKey = [1u8; 32];
         assert_eq!(key_id(&master), key_id(&master));
         assert_ne!(key_id(&master), key_id(&[2u8; 32]));
+    }
+
+    #[test]
+    fn file_meta_roundtrip_and_tamper() {
+        let master: MediaKey = [7u8; 32];
+        let key = meta_key(&master);
+        let file_id = [5u8; 16];
+        let blob = meta_seal(&key, &file_id, br#"{"kind":"ebook","title":"santi"}"#).unwrap();
+        assert_eq!(
+            meta_open(&key, &file_id, &blob).unwrap(),
+            br#"{"kind":"ebook","title":"santi"}"#
+        );
+        let mut broken = blob.clone();
+        broken[13] ^= 1;
+        assert!(meta_open(&key, &file_id, &broken).is_err());
+        assert!(meta_open(&key, &[6u8; 16], &blob).is_err());
     }
 }

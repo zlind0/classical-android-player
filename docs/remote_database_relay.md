@@ -198,7 +198,7 @@ pod-relay-agent, pod-relay-protocol, tower = { features = ["util"] }   # oneshot
 | `0x03 PING` / `0x04 PONG` | 双向 | `nonce:u64` |
 | `0x7F ERROR` | 双向 | `code:u16`，`msg:utf8` |
 
-- `HELLO_OK.caps` 是按位能力标记：`1 CAP_CACHE_INDEX` 表示支持 `0x5B/0x5C` 完整缓存清单。字段追加在末尾，旧客户端/旧 agent 会忽略；旧中继不发该字段，新客户端按 0 处理，不会发送它不认识的消息。
+- `HELLO_OK.caps` 是按位能力标记：`1 CAP_CACHE_INDEX` 表示支持 `0x5B/0x5C` 完整缓存清单；`2 CAP_CACHE_META` 表示支持 `0x5D–0x5F` 加密缓存书目。字段追加在末尾，旧客户端/旧 agent 会忽略；旧中继不发该字段，新客户端按 0 处理，不会发送它不认识的消息。NAS 也会在 `HELLO.caps` 里带 `CAP_CACHE_META`，但中继只依据自己的 `HELLO_OK.caps` 决定是否推送。
 
 - TLS 仍是双向认证：两端都必须出示证书；但**证书只在客户端缓存其指纹，授权判定在 `HELLO` 之后完成**（TLS 握手阶段 relay 还拿不到角色与 token）。
 - 授权规则：
@@ -251,12 +251,27 @@ pod-relay-agent, pod-relay-protocol, tower = { features = ["util"] }   # oneshot
 | `0x39 EVICT_NOTICE` | R→N | `file_id[16]`（仅日志用） |
 | `0x5B CACHE_INDEX_REQ` | C→R | `after:u32`（上一页返回的 `next`，首页为 0） |
 | `0x5C CACHE_INDEX_OK` | R→C | `next:u32`（`0xFFFFFFFF` = 没有下一页），`count:u32`，`file_id[16] × count` |
+| `0x5D HOST_FILE_META` | N→R / C→R | `file_id[16]`，`ct`（加密 meta；NAS 首次推送文件时发，客户端读到旧缓存书后可补发） |
+| `0x5E META_INDEX_REQ` | C→R | `after:u32`（分页游标，首页为 0） |
+| `0x5F META_INDEX_OK` | R→C | `next:u32`，`count:u32`，每项 `file_id[16]`，`mime:utf8`，`ct`（空 = 只有 file id 的旧缓存） |
 
 `STAT_OK` 是代理生成 `Content-Length` 与 `Content-Type` 的唯一来源；缺失时客户端无法回 HTTP 响应。
 
 `HOST_PUSH_BEGIN` 是幂等的：中继收到同一 `file_id` 且 `total/count` 未变时，保留已缓存分片，只更新 mime/salt/key_id；只有布局变化才重建容器。因此 NAS 可以按窗口多次推送同一文件，客户端拖动进度条时不会丢已缓存的分片。
 
 `CACHE_INDEX_REQ/OK` 返回中继上**所有分片都已落盘**（`.bits` 全 1）的 `file_id`，按设备授权过滤、字典序分页（每页 4096 条）。客户端只在 `HELLO_OK.caps` 带 `CAP_CACHE_INDEX` 时才会请求；NAS 离线时用它把资料库裁剪成“云端完整缓存 + 本地下载”，避免展示点了就失败或播到缺口才断的条目。中继自身看不到路径，清单里的 id 只能与客户端已同步的快照条目对上。受限设备在 relay 重启、`ROOT_MAP_*` 尚未重建时会拿到空清单（失败关闭）；全库授权设备不受影响。
+
+**缓存书目 meta（`0x5D` / `0x5E` / `0x5F`）**：中继只存密文，NAS 和已配对客户端都持有 media key，可以生成/解密。
+
+- NAS 首次为某个文件推送分片时（`push_window`，只针对 `/media/ebook`），用 **meta key** 加密一段 JSON：`{"kind":"ebook","path":...,"title":...,"author":...,"size":...,"hasCover":...}`，nonce 随机 12 字节前置，AAD = `AURMETA1` + `file_id`；通过 `HOST_FILE_META` 发给中继。
+- 中继把它保存成分片同目录的 `<hex>.user` sidecar；文件被淘汰/清空时一起删除。中继只能看到 `file_id`、密文长度和 `mime`（来自 `HOST_PUSH_BEGIN`）。
+- 客户端只在 `HELLO_OK.caps` 带 `CAP_CACHE_META` 且 **NAS 离线**时请求 `META_INDEX_REQ`。中继返回：
+  - 有 `.user` 的完整文件 → 密文 meta；
+  - 没有 `.user` 但 `mime` 属于电子书（epub/pdf/mobi/azw/txt）→ 只有 `file_id` 的降级条目；
+  - 其余（音乐/有声书/封面/视频）不返回。
+- 客户端解密后合成单一「已缓存的书」书库：有 meta 的直接显示；没有 meta 但客户端从快照/随机历史/最近阅读/下载知道路径的，正常显示并可读；完全未知的按 file id 显示，客户端用 `#<hex>` 伪路径让本机代理按 id 直接取分片（仍可打开阅读）。
+- 客户端打开一本只有 file id 的缓存书后，会把 EPUB 内解析出的书名/作者用同一 meta key 加密，通过 `HOST_FILE_META` 回填给中继（meta 的 `path` 留空，客户端继续用 `#<hex>` 打开）；下次 `META_INDEX` 就能按书名显示。中继对客户端写入同样只做授权（`file_allowed`）和落盘，不校验明文。
+- 旧 relay/旧 NAS 不会发送或请求这些消息（caps 缺失），行为退回改造前。
 
 ### 5.5 直通请求（懒解析）
 
@@ -800,7 +815,7 @@ Range → 分片：
 
 | 场景 | 行为 |
 |---|---|
-| NAS 关机 / 中继看不到 NAS | 中继仍可下发快照；客户端拉 `CACHE_INDEX`，资料库只展示中继**完整缓存**与本地下载的条目，其余全部隐藏（旧中继无该能力时退回“整份列表，未缓存不可播”） |
+| NAS 关机 / 中继看不到 NAS | 中继仍可下发快照；客户端拉 `CACHE_INDEX` + `META_INDEX`，电子书合并成单一「已缓存的书」：有 meta 的按书名/作者显示，只有 file id 的旧缓存按 id 显示（不可打开），已知路径的旧缓存可正常阅读；其余资源仍按完整缓存裁剪（旧中继无该能力时退回“整份列表，未缓存不可播”） |
 | 中继服务器宕机 | 代理 503 → 同步失败 → 设备离线，本地缓存保留 |
 | 客户端无公网 | 同上；局域网端点优先，不受影响 |
 | NAS 上行带宽受限 | 按窗口流式推送；中继 `pressure` 抑制预读，保障当前播放 |

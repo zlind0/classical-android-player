@@ -299,7 +299,8 @@ class RelayProxy(
             sendText(output, 404, "Not Found", "missing key")
             return
         }
-        val fileId = RelayFileId.of(kind, key)
+        // 只有 file id 的缓存书用 `#<hex>` 作为伪路径；直接按 id 取分片。
+        val fileId = rawFileId(key) ?: RelayFileId.of(kind, key)
         val stat = when (val reply = runCatching { client.stat(fileId) }.getOrNull()) {
             is RelayMsg.StatOk -> reply
             is RelayMsg.StatErr -> {
@@ -457,6 +458,17 @@ class RelayProxy(
         }
         output.write(header.toByteArray(Charsets.ISO_8859_1))
     }
+}
+
+private fun rawFileId(key: String): ByteArray? {
+    if (!key.startsWith("#") || key.length != 33) return null
+    val hex = key.substring(1)
+    val out = ByteArray(16)
+    for (index in 0 until 16) {
+        val value = hex.substring(index * 2, index * 2 + 2).toIntOrNull(16) ?: return null
+        out[index] = value.toByte()
+    }
+    return out
 }
 
 /** 客户端与 NAS 端共用的不可逆文件标识。 */

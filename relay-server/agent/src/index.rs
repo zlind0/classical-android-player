@@ -14,6 +14,9 @@ use std::collections::HashMap;
 pub struct IndexEntry {
     pub route: String,
     pub root_id: i64,
+    /// Raw client-side key when it is cheap to keep: ebook path today, used to
+    /// look up host metadata when pushing the file to the relay.
+    pub key: Option<String>,
 }
 
 #[derive(Default, Clone)]
@@ -28,6 +31,10 @@ impl Index {
 
     pub fn root_id(&self, id: &FileId) -> Option<i64> {
         self.entries.get(id).map(|entry| entry.root_id)
+    }
+
+    pub fn key(&self, id: &FileId) -> Option<&str> {
+        self.entries.get(id).and_then(|entry| entry.key.as_deref())
     }
 
     /// Compact `(file_id, root_id)` list pushed to the relay so it can enforce
@@ -48,6 +55,16 @@ impl Index {
     }
 
     fn insert(&mut self, id: FileId, route: String, root_id: i64) {
+        self.insert_keyed(id, route, root_id, None);
+    }
+
+    fn insert_keyed(
+        &mut self,
+        id: FileId,
+        route: String,
+        root_id: i64,
+        key: Option<String>,
+    ) {
         if root_id <= 0 {
             return;
         }
@@ -56,6 +73,7 @@ impl Index {
             IndexEntry {
                 route,
                 root_id,
+                key,
             },
         );
     }
@@ -101,10 +119,11 @@ impl Index {
                     continue;
                 };
                 let encoded = encode_query(path);
-                index.insert(
+                index.insert_keyed(
                     file_id(KIND_EBOOK, path),
                     format!("/media/ebook?path={encoded}"),
                     root_id,
+                    Some(path.to_string()),
                 );
                 index.insert(
                     file_id(KIND_COVER, &format!("ebook\x1f{path}")),

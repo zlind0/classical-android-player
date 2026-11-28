@@ -348,6 +348,33 @@ class RelayClient(private val config: RelayConfig) {
     fun supportsCacheIndex(): Boolean =
         connected && (_status.value.caps and RelayProto.CAP_CACHE_INDEX) != 0
 
+    /** 中继是否支持加密 per-file meta / 缓存书目索引。 */
+    fun supportsCacheMeta(): Boolean =
+        connected && (_status.value.caps and RelayProto.CAP_CACHE_META) != 0
+
+    /** 拉取中继上缓存的电子书索引（分页）。 */
+    suspend fun cacheMetaIndex(timeoutMs: Long = 10_000): List<RelayMsg.MetaIndexEntry> {
+        val out = ArrayList<RelayMsg.MetaIndexEntry>()
+        var after = 0
+        var pages = 0
+        while (pages < MAX_CACHE_INDEX_PAGES) {
+            val payload = RelayProto.Writer().u32(after).build()
+            val reply = call(RelayProto.META_INDEX_REQ, payload, timeoutMs)
+            val page = reply as? RelayMsg.MetaIndexOk
+                ?: throw IllegalStateException("unexpected meta index reply: $reply")
+            out += page.entries
+            if (page.next == RelayProto.CACHE_INDEX_END || page.next <= after) break
+            after = page.next
+            pages += 1
+        }
+        return out
+    }
+
+    /** 把客户端解析出来的书名等信息回填到中继（密文）。 */
+    fun sendFileMeta(fileId: ByteArray, ct: ByteArray) {
+        sendNoWait(RelayProto.HOST_FILE_META, RelayProto.Writer().raw(fileId).bytes(ct).build())
+    }
+
     /**
      * 拉取中继上**完整缓存**（所有分片都在盘上）的 file_id 集合，返回小写 hex。
      * 只用于 NAS 离线时的“可获取资源”裁剪；旧中继没有该能力，调用方应先查

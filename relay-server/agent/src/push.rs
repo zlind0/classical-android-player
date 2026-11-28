@@ -33,11 +33,16 @@ pub struct PushState {
     stats: Mutex<HashMap<FileId, StatInfo>>,
     sent: Mutex<HashMap<(FileId, u32), i64>>,
     inflight: Mutex<HashSet<(FileId, u32)>>,
+    meta_sent: Mutex<HashSet<FileId>>,
     pressure: AtomicU8,
     readahead: u32,
     sem: Arc<Semaphore>,
     writer: Arc<tokio::sync::Mutex<tokio::io::WriteHalf<TlsStream>>>,
     key: [u8; 32],
+    meta_key: [u8; 32],
+    /// Relay advertised `CAP_CACHE_META`; older relays must not receive the
+    /// new message or they would drop the host session.
+    cache_meta: bool,
     pub key_id: u64,
 }
 
@@ -49,6 +54,8 @@ impl PushState {
         max_inflight: usize,
         writer: Arc<tokio::sync::Mutex<tokio::io::WriteHalf<TlsStream>>>,
         key: [u8; 32],
+        meta_key: [u8; 32],
+        cache_meta: bool,
         key_id: u64,
     ) -> Arc<PushState> {
         Arc::new(PushState {
@@ -57,11 +64,14 @@ impl PushState {
             stats: Mutex::new(HashMap::new()),
             sent: Mutex::new(HashMap::new()),
             inflight: Mutex::new(HashSet::new()),
+            meta_sent: Mutex::new(HashSet::new()),
             pressure: AtomicU8::new(0),
             readahead: readahead.max(1),
             sem: Arc::new(Semaphore::new(max_inflight.max(1))),
             writer,
             key,
+            meta_key,
+            cache_meta,
             key_id,
         })
     }
@@ -174,6 +184,69 @@ impl PushState {
         Ok(())
     }
 
+    /// Sends the encrypted display metadata once per file and host session.
+    /// The relay stores it next to the fragments and serves it to clients that
+    /// need to list cached ebooks while the NAS is offline.
+    async fn send_file_meta(&self, file_id: FileId, stat: &StatInfo) {
+        if !self.cache_meta {
+            return;
+        }
+        {
+            let Ok(mut sent) = self.meta_sent.lock() else {
+                return;
+            };
+            if !sent.insert(file_id) {
+                return;
+            }
+        }
+        let key = self
+            .index
+            .read()
+            .ok()
+            .and_then(|index| index.key(&file_id).map(|s| s.to_string()));
+        let meta = match key.as_deref() {
+            Some(path) => self.backend.file_meta(path).await.ok().flatten(),
+            None => None,
+        };
+        let payload = serde_json::json!({
+            "kind": "ebook",
+            "path": key.clone().unwrap_or_default(),
+            "title": meta.as_ref().map(|m| m.title.clone()).unwrap_or_default(),
+            "author": meta.as_ref().map(|m| m.author.clone()).unwrap_or_default(),
+            "size": stat.total,
+            "hasCover": meta.as_ref().map(|m| m.has_cover).unwrap_or(false),
+        });
+        let plain = match serde_json::to_vec(&payload) {
+            Ok(plain) => plain,
+            Err(_) => return,
+        };
+        let sealed = match pod_relay_protocol::crypto::meta_seal(&self.meta_key, &file_id, &plain) {
+            Ok(sealed) => sealed,
+            Err(err) => {
+                eprintln!(
+                    "[pod-relay] meta seal failed for {}: {err}",
+                    file_short(&file_id)
+                );
+                return;
+            }
+        };
+        if let Err(err) = self
+            .send_msg(Msg::HostFileMeta {
+                file_id,
+                ct: sealed,
+            })
+            .await
+        {
+            eprintln!(
+                "[pod-relay] meta send failed for {}: {err}",
+                file_short(&file_id)
+            );
+            if let Ok(mut sent) = self.meta_sent.lock() {
+                sent.remove(&file_id);
+            }
+        }
+    }
+
     pub fn spawn_want(self: &Arc<Self>, file_id: FileId, index: u32, priority: u8) {
         let key = (file_id, index);
         {
@@ -245,6 +318,9 @@ impl PushState {
             .route(&file_id)
             .ok_or_else(|| anyhow!("unknown file id"))?;
         let kind = kind_from_route(&route);
+        if kind == "ebook" {
+            self.send_file_meta(file_id, &stat).await;
+        }
         let data = self
             .backend
             .fetch_range(&route, start_byte, end_byte - 1)

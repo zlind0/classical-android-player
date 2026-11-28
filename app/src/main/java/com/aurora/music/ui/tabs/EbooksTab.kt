@@ -204,6 +204,7 @@ fun EbooksTab(
                             subtitle = when {
                                 r.shelf -> "外部打开的电子书都存在这里"
                                 r.fastScan -> "快速扫描 · 随机取书 · ${r.rootPath}"
+                                r.rootPath.isBlank() -> "${r.bookCount} 本 · 仅显示已缓存的书"
                                 else -> r.rootPath
                             },
                             showChevron = false,

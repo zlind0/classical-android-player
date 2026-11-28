@@ -141,6 +141,10 @@ data class RemoteEbookWire(
     /** 发送端是否已经解析过这本书；false = 快速扫描占位，需要按需解析。 */
     val metaScanned: Boolean = false,
     val rootKey: String = "",
+    /** 中继 stat 的 mime；只有 `#id` 伪路径时用于选择解析器后缀。 */
+    val mime: String = "",
+    /** 中继只有 file id、没有路径/书名时的降级条目：按 id 显示，可用 `#id` 伪路径打开。 */
+    val idOnly: Boolean = false,
 )
 
 data class RemoteChapterWire(
@@ -286,6 +290,7 @@ data class RemoteEbookEntry(
     val size: Long,
     val localPath: String = "",
     val lastReadAt: Long = 0L,
+    val mime: String = "",
 ) {
     val key: String get() = "$deviceId|$remotePath"
     val displayTitle: String get() = title.ifBlank { remotePath.substringAfterLast('/').substringBeforeLast('.') }
