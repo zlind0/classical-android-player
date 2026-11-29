@@ -708,6 +708,10 @@ class AppContainer(context: Context) {
             runCatching { settingsStore.migrateEbookTts(ebookPrefs.snapshotTts(), ebookPrefs.isTtsCustomized()) }
         }
         scope.launch {
+            // 字幕识别线程默认值 2 → 4（只搬一次，用户改过的不动）。
+            runCatching { settingsStore.migrateSubtitleThreads() }
+        }
+        scope.launch {
             // 有声书跳过关键字变化只重过滤，不碰 DB
             settingsStore.audiobookPrefs.collect { runCatching { audiobookStore.setSkipKeywords(it.skipKeywords) } }
         }

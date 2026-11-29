@@ -493,6 +493,8 @@ class SettingsStore(private val context: Context) {
         val SUB_MODEL_ID = stringPreferencesKey("sub_model_id")
         val SUB_LOOKAHEAD_SEC = intPreferencesKey("sub_lookahead_sec")
         val SUB_THREADS = intPreferencesKey("sub_threads")
+        /** 线程数默认值从 2 提到 4 的一次性迁移标记。 */
+        val SUB_THREADS_V2 = booleanPreferencesKey("sub_threads_v2")
         val SUB_SOURCE = stringPreferencesKey("sub_source")
         // 有声书多模态翻译（Gemma 4 / LiteRT-LM）
         val LLM_MODEL_ID = stringPreferencesKey("llm_model_id")
@@ -1165,7 +1167,7 @@ class SettingsStore(private val context: Context) {
         /** 提前识别量（秒）：字幕始终领先播放位置这么多 */
         val lookAheadSec: Int = 60,
         /** 推理线程数 */
-        val threads: Int = 2,
+        val threads: Int = 4,
         /** 下载源（mirror / hf） */
         val source: String = "mirror",
     )
@@ -1175,7 +1177,7 @@ class SettingsStore(private val context: Context) {
             enabled = p[Keys.SUB_ENABLED] ?: true,
             modelId = p[Keys.SUB_MODEL_ID] ?: "",
             lookAheadSec = (p[Keys.SUB_LOOKAHEAD_SEC] ?: 60).coerceIn(20, 300),
-            threads = (p[Keys.SUB_THREADS] ?: 2).coerceIn(1, 6),
+            threads = (p[Keys.SUB_THREADS] ?: 4).coerceIn(1, 6),
             source = p[Keys.SUB_SOURCE] ?: "mirror",
         )
     }.distinctUntilChanged()
@@ -1184,6 +1186,23 @@ class SettingsStore(private val context: Context) {
     suspend fun setSubtitleModelId(v: String) = context.dataStore.edit { it[Keys.SUB_MODEL_ID] = v.trim() }
     suspend fun setSubtitleLookAhead(v: Int) = context.dataStore.edit { it[Keys.SUB_LOOKAHEAD_SEC] = v.coerceIn(20, 300) }
     suspend fun setSubtitleThreads(v: Int) = context.dataStore.edit { it[Keys.SUB_THREADS] = v.coerceIn(1, 6) }
+
+    /**
+     * 识别线程默认值 2 → 4。只在用户没主动改过（存的还是旧默认 2）时搬一次，
+     * 同时把 AI 任务 JSON 里那份一起改掉，否则 applyTaskDto 会用旧值盖回去。
+     */
+    suspend fun migrateSubtitleThreads() {
+        val p = context.dataStore.data.first()
+        if (p[Keys.SUB_THREADS_V2] == true) return
+        if (p[Keys.SUB_THREADS] == 2) {
+            context.dataStore.edit { it[Keys.SUB_THREADS] = 4 }
+        }
+        val task = aiTasks.first()[AiTaskId.AUDIOBOOK_SUBTITLE]
+        if (task != null && task.threads == 2) {
+            setAiTask(AiTaskId.AUDIOBOOK_SUBTITLE, task.copy(threads = 4))
+        }
+        context.dataStore.edit { it[Keys.SUB_THREADS_V2] = true }
+    }
     suspend fun setSubtitleSource(v: String) = context.dataStore.edit { it[Keys.SUB_SOURCE] = v.trim() }
 
     // ---- 有声书多模态翻译（Gemma 4 音频输入） ----
@@ -1348,7 +1367,7 @@ class SettingsStore(private val context: Context) {
             maxTokens = 1024,
             temperature = 0f,
             lookAheadSec = (p[Keys.SUB_LOOKAHEAD_SEC] ?: 60).coerceIn(20, 300),
-            threads = (p[Keys.SUB_THREADS] ?: 2).coerceIn(1, 6),
+            threads = (p[Keys.SUB_THREADS] ?: 4).coerceIn(1, 6),
         )
         AiTaskId.AUDIOBOOK_TRANSLATION -> AiTaskPrefs(
             localEnabled = true,

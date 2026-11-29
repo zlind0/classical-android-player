@@ -35,6 +35,11 @@ class SubtitleEngine(
     private val modelDir = modelDir
     private val vadModel = vadModel
 
+    // 累计速度统计：每 10 段打一条 summary，用来判断当前模型跟不跟得上播放。
+    private var totalAudioSec = 0.0
+    private var totalDecodeMs = 0.0
+    private var segments = 0
+
     /** 引擎创建 + 首次 VAD 构造；返回是否成功。 */
     fun prepare(): Boolean {
         if (recognizer != null) return true
@@ -63,9 +68,10 @@ class SubtitleEngine(
             }
             recognizer = OfflineRecognizer(null, cfg)
             reset(0.0)
+            android.util.Log.i(TAG, "prepare ok model=${spec.id} threads=$threads")
             true
         } catch (t: Throwable) {
-            android.util.Log.w("SubtitleEngine", "prepare failed", t)
+            android.util.Log.w(TAG, "prepare failed", t)
             close()
             false
         }
@@ -126,20 +132,42 @@ class SubtitleEngine(
         while (!detector.empty()) {
             val seg = detector.front()
             detector.pop()
+            val segSec = seg.samples.size / 16000.0
+            val t0 = System.nanoTime()
             val text = try {
                 val stream = rec.createStream()
                 stream.acceptWaveform(seg.samples, 16000)
                 rec.decode(stream)
                 rec.getResult(stream).text.trim()
             } catch (t: Throwable) {
-                android.util.Log.w("SubtitleEngine", "decode failed", t)
+                android.util.Log.w(TAG, "decode failed", t)
                 ""
             }
+            val ms = (System.nanoTime() - t0) / 1_000_000.0
+            // 逐段的速度：RTF = 解码耗时 / 音频时长（越小越快）。
+            totalAudioSec += segSec
+            totalDecodeMs += ms
+            segments++
+            android.util.Log.i(
+                TAG,
+                "asr audio=${fmt(segSec)}s took=${ms.toInt()}ms rtf=${fmt(ms / 1000.0 / segSec)} chars=${text.length}",
+            )
+            if (segments % 10 == 0) {
+                android.util.Log.i(
+                    TAG,
+                    "asr summary segments=$segments audio=${fmt(totalAudioSec)}s " +
+                        "decode=${fmt(totalDecodeMs / 1000.0)}s " +
+                        "rtf=${fmt(totalDecodeMs / 1000.0 / totalAudioSec)} " +
+                        "(${fmt(totalAudioSec / (totalDecodeMs / 1000.0))}x realtime)",
+                )
+            }
             val start = epochBaseSec + seg.start / 16000.0
-            out += SubtitleSegment(start, start + seg.samples.size / 16000.0, text)
+            out += SubtitleSegment(start, start + segSec, text)
         }
         return out
     }
+
+    private fun fmt(v: Double) = String.format("%.2f", v)
 
     override fun close() {
         runCatching { vad?.release() }
@@ -149,6 +177,8 @@ class SubtitleEngine(
     }
 
     private companion object {
+        const val TAG = "SubtitleEngine"
+
         /** Silero VAD 的窗口：512 采样 = 32 ms @16 kHz。 */
         const val WINDOW = 512
     }

@@ -135,12 +135,17 @@ fun Ios5AudiobookPlayerPage(
     val abookPrefs by container.settingsStore.audiobookPrefs.collectAsStateWithLifecycle(
         initialValue = com.aurora.music.data.SettingsStore.AudiobookPrefs(),
     )
-    val subPrefs by container.settingsStore.subtitlePrefs.collectAsStateWithLifecycle(
-        initialValue = com.aurora.music.data.SettingsStore.SubtitlePrefs(),
+    // 用 null 表示「DataStore 还没吐出第一份设置」：这时不要建会话。
+    // 之前用 SubtitlePrefs() 当 initialValue，modelId 是空串，pickUsable("") 会退到
+    // 目录里第一个已安装模型（SenseVoice），于是每次进播放页都白加载一次 239 MB 的
+    // 模型，等真正的 modelId（比如 whisper-small）到了再销毁重建。
+    val subPrefsState by container.settingsStore.subtitlePrefs.collectAsStateWithLifecycle(
+        initialValue = null,
     )
+    val subPrefs = subPrefsState ?: com.aurora.music.data.SettingsStore.SubtitlePrefs()
     val modelStates by container.asrModels.states.collectAsStateWithLifecycle()
-    val activeSubModel = remember(subPrefs.modelId, modelStates) {
-        container.asrModels.pickUsable(subPrefs.modelId)
+    val activeSubModel = remember(subPrefsState?.modelId, modelStates) {
+        subPrefsState?.let { container.asrModels.pickUsable(it.modelId) }
     }
     var showSubs by rememberSaveable {
         mutableStateOf(com.aurora.music.data.subtitle.SubtitleUiMemory.overlayOpen)

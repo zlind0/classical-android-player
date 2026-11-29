@@ -222,7 +222,11 @@ class SubtitleSession(
         decodedUntil += n / 16000.0
         addSpan(anchor, decodedUntil)
         persist()
-        dbg("step n=$n decoded=$decodedUntil got=${got.size} segs=${segments.size} cues=${uiCues.size}")
+        // 逐段速度由 SubtitleEngine 打（asr ... rtf=）；这里只在出字时记一条进度，
+        // 否则 46 ms 一步的日志会把缓冲区刷满。
+        if (got.isNotEmpty()) {
+            dbg("step decoded=$decodedUntil got=${got.size} segs=${segments.size} cues=${uiCues.size}")
+        }
         publish(Status.GENERATING, "")
     }
 
@@ -249,6 +253,7 @@ class SubtitleSession(
             return null
         }
         engine = e
+        dbg("engine ready model=${spec.id} threads=$threads")
         return e
     }
 

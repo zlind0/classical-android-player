@@ -143,7 +143,7 @@ data class AiTaskPrefs(
     /** 有声书字幕：提前识别量（秒）。 */
     val lookAheadSec: Int = 60,
     /** 有声书字幕：识别线程数。 */
-    val threads: Int = 2,
+    val threads: Int = 4,
 ) {
     fun resolveOnline(configs: List<OnlineLlmConfig>): OnlineLlmConfig? =
         configs.firstOrNull { it.id == onlineConfigId }?.takeIf { it.configured }
