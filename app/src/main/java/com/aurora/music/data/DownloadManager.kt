@@ -85,14 +85,32 @@ class DownloadManager(
     private val gson = Gson()
     private val http = OkHttpClient()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val loaded = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    private val _downloads = MutableStateFlow(loadIndex())
+    // 启动时后台解析下载索引/合集，不占 Application.onCreate 主线程。
+    private val _downloads = MutableStateFlow<Map<String, DownloadedSong>>(emptyMap())
     val downloads: StateFlow<Map<String, DownloadedSong>> = _downloads.asStateFlow()
 
-    private val _collections = MutableStateFlow(loadCollections())
+    private val _collections = MutableStateFlow<List<DownloadedCollection>>(emptyList())
     val collections: StateFlow<List<DownloadedCollection>> = _collections.asStateFlow()
 
+    init {
+        scope.launch { ensureLoaded() }
+    }
+
+    /** 后台还没读完就被访问时，在调用线程同步补读一次。 */
+    private fun ensureLoaded() {
+        if (loaded.get()) return
+        synchronized(this) {
+            if (loaded.get()) return
+            _downloads.value = loadIndex()
+            _collections.value = loadCollections()
+            loaded.set(true)
+        }
+    }
+
     fun downloadCollection(id: String, kind: String, title: String, subtitle: String, coverUrl: String, songs: List<Song>) {
+        ensureLoaded()
         scope.launch {
             val coverFile = File(dir, "col_$id.jpg")
             runCatching { if (coverUrl.isNotBlank()) downloadTo(coverUrl, coverFile) {} }
@@ -104,6 +122,7 @@ class DownloadManager(
     }
 
     fun removeCollection(id: String) {
+        ensureLoaded()
         val col = _collections.value.firstOrNull { it.id == id } ?: return
         col.trackIds.forEach { removeDownload(it) }
         runCatching { if (col.coverPath.isNotBlank()) File(col.coverPath).delete() }
@@ -114,13 +133,14 @@ class DownloadManager(
     private val _states = MutableStateFlow<Map<String, DownloadState>>(emptyMap())
     val states: StateFlow<Map<String, DownloadState>> = _states.asStateFlow()
 
-    fun isDownloaded(id: String): Boolean = _downloads.value.containsKey(id)
-    fun get(id: String): DownloadedSong? = _downloads.value[id]
+    fun isDownloaded(id: String): Boolean { ensureLoaded(); return _downloads.value.containsKey(id) }
+    fun get(id: String): DownloadedSong? { ensureLoaded(); return _downloads.value[id] }
 
     // local-only: single library, ids are never namespaced
-    fun getByOriginalId(originalId: String): DownloadedSong? = _downloads.value[originalId]
+    fun getByOriginalId(originalId: String): DownloadedSong? { ensureLoaded(); return _downloads.value[originalId] }
 
     fun downloadSong(song: Song) {
+        ensureLoaded()
         if (isDownloaded(song.id) || _states.value[song.id] is DownloadState.Downloading) return
         setState(song.id, DownloadState.Queued)
         scope.launch { doDownload(song) }
@@ -129,6 +149,7 @@ class DownloadManager(
     fun downloadAll(songs: List<Song>) = songs.forEach { downloadSong(it) }
 
     fun removeDownload(id: String) {
+        ensureLoaded()
         val d = _downloads.value[id] ?: return
         runCatching { File(d.audioPath).delete() }
         runCatching { if (d.coverPath.isNotBlank()) File(d.coverPath).delete() }
@@ -141,9 +162,9 @@ class DownloadManager(
         _downloads.value.keys.toList().forEach { removeDownload(it) }
     }
 
-    fun totalBytes(): Long = _downloads.value.values.sumOf {
+    fun totalBytes(): Long { ensureLoaded(); return _downloads.value.values.sumOf {
         runCatching { File(it.audioPath).length() + (if (it.coverPath.isNotBlank()) File(it.coverPath).length() else 0L) }.getOrDefault(0L)
-    }
+    } }
 
     private suspend fun doDownload(song: Song) {
         try {

@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class PlayEvent(
     val songId: String,
@@ -67,12 +68,30 @@ class PlayHistoryStore(context: Context) {
     private val file = File(context.filesDir, "play_history.json")
     private val gson = Gson()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lock = Any()
+    private val loaded = AtomicBoolean(false)
 
-    private val _history = MutableStateFlow(load())
+    // 启动时后台解析（最多 3000 条），不要在 Application.onCreate 主线程上做。
+    private val _history = MutableStateFlow<List<PlayEvent>>(emptyList())
     val history: StateFlow<List<PlayEvent>> = _history.asStateFlow()
+
+    init {
+        scope.launch { ensureLoaded() }
+    }
+
+    /** 后台还没读完就被访问时，在调用线程同步补读一次（语义与以前一致）。 */
+    private fun ensureLoaded() {
+        if (loaded.get()) return
+        synchronized(lock) {
+            if (loaded.get()) return
+            _history.value = load()
+            loaded.set(true)
+        }
+    }
 
     fun record(song: Song, timestamp: Long) {
         if (song.id.isEmpty()) return
+        ensureLoaded()
         val event = PlayEvent(song.id, song.title, song.artist, song.album, song.albumId, song.artistId, song.artworkUrl, song.durationSec, timestamp)
         // drop immediate duplicate re-fire within 10s
         val last = _history.value.firstOrNull()
@@ -82,26 +101,28 @@ class PlayHistoryStore(context: Context) {
     }
 
     fun clear() {
+        ensureLoaded()
         _history.value = emptyList()
         scope.launch { runCatching { file.delete() } }
     }
 
-    fun snapshot(): List<PlayEvent> = _history.value
+    fun snapshot(): List<PlayEvent> { ensureLoaded(); return _history.value }
     fun restore(events: List<PlayEvent>) {
+        ensureLoaded()
         _history.value = events.take(MAX)
         scope.launch { save() }
     }
 
-    fun totalPlays(): Int = _history.value.size
-    fun totalMinutes(): Long = _history.value.sumOf { it.durationSec.toLong() } / 60
+    fun totalPlays(): Int { ensureLoaded(); return _history.value.size }
+    fun totalMinutes(): Long { ensureLoaded(); return _history.value.sumOf { it.durationSec.toLong() } / 60 }
 
     /** 按最后一次播放倒序的专辑（首页“最近听过”用）。 */
-    fun recentAlbums(limit: Int = 10): List<Album> = recentAlbumsFromHistory(_history.value, limit)
+    fun recentAlbums(limit: Int = 10): List<Album> { ensureLoaded(); return recentAlbumsFromHistory(_history.value, limit) }
 
     /** 按最后一次播放倒序的艺人（首页“推荐艺人”用）。 */
-    fun recentArtists(limit: Int = 5): List<Artist> = recentArtistsFromHistory(_history.value, limit)
+    fun recentArtists(limit: Int = 5): List<Artist> { ensureLoaded(); return recentArtistsFromHistory(_history.value, limit) }
 
-    fun since(millis: Long): List<PlayEvent> = _history.value.filter { it.timestamp >= millis }
+    fun since(millis: Long): List<PlayEvent> { ensureLoaded(); return _history.value.filter { it.timestamp >= millis } }
 
     fun topArtists(events: List<PlayEvent>, limit: Int = 20): List<RankedItem> =
         events.filter { it.artistId.isNotBlank() || it.artist.isNotBlank() }
@@ -128,6 +149,7 @@ class PlayHistoryStore(context: Context) {
     }
 
     fun streak(): Pair<Int, Int> {
+        ensureLoaded()
         val days = _history.value.map { localDay(it.timestamp) }.toSortedSet().toList()
         if (days.isEmpty()) return 0 to 0
         var longest = 1; var run = 1

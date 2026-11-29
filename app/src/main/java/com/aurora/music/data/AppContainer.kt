@@ -25,7 +25,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.io.File
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 // v0.6 gain-reduction meters (plan §36) + v0.8 driving boost meter, polled from the DSP each tick
 data class DspMeters(
@@ -137,7 +139,10 @@ class AppContainer(context: Context) {
 
     // 远程资料库：发现常驻（不再只在投屏选择页开），启动即开始同步别的设备元信息。
     // 远程音乐/有声书的边播边缓存也在这里初始化（播放器数据源共用同一个 SimpleCache）。
-    val remoteMediaCache = com.aurora.music.data.cast.RemoteMediaCache.also { it.init(appContext) }
+    // 远程音乐/有声书的边播边缓存。SimpleCache 建索引要读盘，放后台初始化。
+    val remoteMediaCache = com.aurora.music.data.cast.RemoteMediaCache.also {
+        scope.launch(Dispatchers.IO) { it.init(appContext) }
+    }
     // 用户显式“下载”的远程条目：独立于边播边缓存，永不被播放窗口清理。
     val remoteDownloads = com.aurora.music.data.cast.RemoteDownloadManager(appContext)
     // 公网中继（PodRelay）：本机回环 HTTP 代理 + 加密分片解密；
@@ -162,6 +167,13 @@ class AppContainer(context: Context) {
 
     /** 全应用缓存管理（LRU + TTL + 手动清理）。 */
     val cacheManager = CacheManager(appContext, remoteLibrary, randomFeed)
+
+    /**
+     * Coil 磁盘缓存上限（字节）。
+     * 启动时后台读一次缓存策略并缓存在这里，`newImageLoader()` 直接读，
+     * 不再在主线程 `runBlocking` 等 DataStore 首次读盘。
+     */
+    @Volatile var imageCacheMaxBytes: Long = 256L * 1024L * 1024L
 
     /** 短视频：libVLC 内核 + 播放现场（旋转/切页都不丢状态）。 */
     val videoEngine = com.aurora.music.data.video.VideoEngine(appContext)
@@ -252,11 +264,22 @@ class AppContainer(context: Context) {
         }
     }
 
+    @Volatile private var loadedSource: LibrarySource? = null
+    private val sourceMutex = Mutex()
+
     private suspend fun switchToSource(v: LibrarySource) {
-        if (_librarySource.value != v) _librarySource.value = v
-        backend = if (v == LibrarySource.FILE) fileBackend else mediaBackend
-        loadActiveSource()
-        _libraryReload.value++
+        sourceMutex.withLock {
+            val changed = _librarySource.value != v
+            if (changed) _librarySource.value = v
+            backend = if (v == LibrarySource.FILE) fileBackend else mediaBackend
+            // 同一个源已经加载过就不再重复全量重建
+            // （启动预加载和 DataStore 首次 collect 会同时走到这里）
+            if (!changed && loadedSource == v) return@withLock
+            withContext(Dispatchers.IO) { loadActiveSource() }
+            loadedSource = v
+            // 首次加载由各 VM 的 init 自己读；只有真正切源才广播重查
+            if (changed) _libraryReload.value++
+        }
     }
 
     /**
@@ -267,27 +290,16 @@ class AppContainer(context: Context) {
         if (_librarySource.value == LibrarySource.FILE) {
             runCatching { musicRoots.loadFromDb() }
             scope.launch(Dispatchers.IO) {
-                val gone = runCatching {
-                    musicRoots.allRows()
-                        .filter { it.available && !File(it.path).exists() }
-                        .map { it.path }
-                }.getOrDefault(emptyList())
-                // 整 root 基目录消失（外接拔掉）→ 整 root 标 unavailable，不删行
-                val deadRoots = musicRoots.roots.value
-                    .filter { root -> runCatching { !File(root.rootPath).exists() }.getOrDefault(false) }
-                    .flatMap { root -> musicRoots.readIndex(root.id).filter { it.available }.map { it.path } }
-                val all = (gone + deadRoots).distinct()
-                var changed = 0
-                all.chunked(500).forEach { chunk ->
-                    runCatching { musicRoots.markUnavailable(chunk) }
-                    changed += chunk.size
-                }
+                // 首屏稳定后再校验：目录树快照一致时只 stat 目录，不逐首 exists
+                delay(5_000)
+                val changed = runCatching { musicRoots.pruneMissingBySnapshot() }.getOrDefault(0)
                 if (changed > 0) _libraryReload.value++
             }
         } else {
             runCatching { localLibrary.loadFromDb() }
-            _libraryReload.value++
             scope.launch(Dispatchers.IO) {
+                // 同上：先让首屏渲染完，再做目录树校验
+                delay(5_000)
                 val changed = runCatching { localLibrary.pruneMissing() }.getOrDefault(0)
                 if (changed > 0) _libraryReload.value++
             }
@@ -552,7 +564,7 @@ class AppContainer(context: Context) {
     /** 统一控制层状态（音乐 + 听书两个通道），悬浮窗/UI 读这一份。 */
     val unifiedState = MutableStateFlow(com.aurora.music.playback.UnifiedState())
 
-    private val _sessionReady = MutableStateFlow<Boolean?>(null)
+    private val _sessionReady = MutableStateFlow<Boolean?>(true)
     val sessionReady: StateFlow<Boolean?> = _sessionReady.asStateFlow()
 
     // reloads home/library without playback-stopping semantics
@@ -629,7 +641,14 @@ class AppContainer(context: Context) {
             }
         }
         scope.launch {
+            // 先把当前源的曲库读进内存（放在这里而不是第一个 init：此时所有字段已初始化）。
+            // 重复调用由 switchToSource 内部的锁去重。
+            val src = runCatching { settingsStore.librarySource.first() }.getOrDefault(LibrarySource.MEDIastore)
+            switchToSource(src)
+        }
+        scope.launch {
             // 开关是唯一真相源：collect 首个值即当前开关，按源加载对应栈；切换同样走这里
+            // （启动预加载可能已经加载过同一个源，switchToSource 会直接跳过）
             settingsStore.librarySource.collect { switchToSource(it) }
         }
         scope.launch {
@@ -639,16 +658,17 @@ class AppContainer(context: Context) {
             }
         }
         // scan() is idempotent only processes tracks not already in the vector store
+        // 启动 30 秒后再自动分析：别和首屏、曲库加载抢 CPU
         scope.launch {
+            kotlinx.coroutines.delay(30_000)
             if (runCatching { settingsStore.sonicAutoAnalyze.first() }.getOrDefault(false)) sonicEngine.scan()
         }
         scope.launch {
-            // local-only bootstrap: stamp the on-device session once so sessionReady gates open
+            // local-only bootstrap: stamp the on-device session once (no auth gate needed)
             val existing = runCatching { settingsStore.session.first() }.getOrNull()
             if (existing == null) settingsStore.saveSession(localSession)
             activeSession = runCatching { settingsStore.session.first() }.getOrNull() ?: localSession
             backend = if (_librarySource.value == LibrarySource.FILE) fileBackend else mediaBackend
-            _sessionReady.value = true
         }
         scope.launch {
             settingsStore.lrclibEnabled.collect { lrclibEnabled = it }
@@ -683,8 +703,8 @@ class AppContainer(context: Context) {
         }
         scope.launch(Dispatchers.IO) {
             // 断点续扫：上次没扫完（每 200 个已暂存）的接着扫，已暂存的不重扫。
-            // loadFromDb 之后调用，保证 roots/内存快照就绪；串行逐个续扫。
-            runCatching { musicRoots.ensureLoaded() }
+            // 只读 roots 存档，不加载 FILE 曲库本体（那是切到 FILE 源时才做的事）。
+            runCatching { musicRoots.ensureRootsLoaded() }
             runCatching { scanManager.resumePending() }
         }
         // 远程缓存维护放在第二个 init：musicState 等字段在上面的文本顺序里
@@ -699,6 +719,15 @@ class AppContainer(context: Context) {
         }
         scope.launch {
             ebookPrefs.recentLimit.collect { remoteLibrary.trimEbookCache() }
+        }
+        scope.launch {
+            // Coil 磁盘缓存上限：后台读一次缓存策略，newImageLoader 直接读字段，
+            // 不再在主线程 runBlocking 等 DataStore。
+            settingsStore.cachePolicies.collect { policies ->
+                val mb = (policies[CacheCategory.IMAGE_AND_ART] ?: CacheCategory.IMAGE_AND_ART.defaultPolicy()).maxMb
+                imageCacheMaxBytes = if (mb <= 0) 512L * 1024L * 1024L
+                else (mb.toLong() * 1024L * 1024L / 2L).coerceAtLeast(32L * 1024L * 1024L)
+            }
         }
         scope.launch(Dispatchers.IO) {
             kotlinx.coroutines.delay(3_000)

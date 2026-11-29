@@ -16,12 +16,21 @@ import com.aurora.music.util.accentFor
 import com.aurora.titlemerge.MergedRow
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 private val Context.musicRootsDataStore by preferencesDataStore(name = "music_roots")
 
@@ -39,14 +48,25 @@ class MusicRootsStore(
 
     @Volatile private var loaded = false
 
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val rootsLock = Any()
+    private val rootsLoaded = AtomicBoolean(false)
+    private val loadMutex = Mutex()
+    private val mergeMutex = Mutex()
+    @Volatile private var mergeJob: Job? = null
+
     override val songs: List<Song> get() = allSongs()
 
     override suspend fun ensureLoaded() {
-        if (!loaded) { loadFromDb(); loaded = true }
+        if (loaded) return
+        loadFromDb()
     }
 
     override suspend fun refresh() {
-        loadFromDb(); loaded = true
+        loadMutex.withLock {
+            loadLocked()
+            loaded = true
+        }
     }
 
     private val gson = Gson()
@@ -80,22 +100,48 @@ class MusicRootsStore(
     val progress = MutableStateFlow(ScanProgress())
 
     init {
-        _roots.value = readRoots()
+        // roots 存档很小，但也没必要在 Application.onCreate 主线程上读盘。
+        scope.launch { ensureRootsLoaded() }
+    }
+
+    /** 确保 roots 存档已进内存；首次访问时在调用线程补读一次。 */
+    fun ensureRootsLoaded() {
+        if (rootsLoaded.get()) return
+        synchronized(rootsLock) {
+            if (rootsLoaded.get()) return
+            _roots.value = readRoots()
+            rootsLoaded.set(true)
+        }
     }
 
     /** 启动时调一次：DB 快照进内存 + JSON 一次性迁移。IO 线程调用。 */
     suspend fun loadFromDb() {
+        loadMutex.withLock {
+            if (loaded) return@withLock
+            loadLocked()
+            loaded = true
+        }
+    }
+
+    private suspend fun loadLocked() = withContext(Dispatchers.IO) {
+        ensureRootsLoaded()
         migrateJsonIfNeeded()
         val rows = filesDao.allTrackRows()
         _trackRows.value = rows.groupBy({ it.rootId }, { it.toScanned() })
         rebuildCache()
         // merges 为空（升级重建表/新库）或残留旧版“每首未知专辑独立 key”时，
-        // 纯内存全量重算一次，让未知专辑的合并表与新归一键对齐
-        val stored = filesDao.allMerges()
-        if ((stored.isEmpty() && rows.isNotEmpty()) || stored.any { isLegacyUnknownAlbumKey(it.albumId) }) {
-            recomputeMerges()
-        } else {
-            _fileMerges.value = stored.associate { it.albumId to parseMergeJson(it.rowsJson) }
+        // 纯内存全量重算一次，让未知专辑的合并表与新归一键对齐。
+        // 合并表只有专辑详情/播放页用到，放后台补算，不阻塞首屏。
+        mergeJob?.cancel()
+        mergeJob = scope.launch {
+            mergeMutex.withLock {
+                val stored = filesDao.allMerges()
+                if ((stored.isEmpty() && rows.isNotEmpty()) || stored.any { isLegacyUnknownAlbumKey(it.albumId) }) {
+                    recomputeMergesLocked()
+                } else {
+                    _fileMerges.value = stored.associate { it.albumId to parseMergeJson(it.rowsJson) }
+                }
+            }
         }
         refreshCounts()
     }
@@ -166,6 +212,7 @@ class MusicRootsStore(
         rebuildCache()
         recomputeMerges()
         refreshCounts()
+        saveTreeSnapshot(rootId, tracks)
     }
 
     /** 后台存在性检查：消失的标 unavailable（沉底灰色，不删行）。分片调用。 */
@@ -216,6 +263,50 @@ class MusicRootsStore(
 
     /** 全量行（含 unavailable），供后台存在性检查。 */
     fun allRows(): List<ScannedTrack> = _trackRows.value.values.flatten()
+
+    /**
+     * 启动时的存在性检查：目录树快照一致就跳过；
+     * 不一致时只检查变化目录里的曲目，不再全库逐首 exists()。
+     * 返回新标记为 unavailable 的曲目数。
+     */
+    suspend fun pruneMissingBySnapshot(): Int = withContext(Dispatchers.IO) {
+        var changedTotal = 0
+        for (root in _roots.value) {
+            val rows = readIndex(root.id)
+            if (rows.isEmpty()) continue
+            // 整个 root 基目录消失（外接拔掉）→ 整 root 标 unavailable，不删行，
+            // 也不逐首 exists（快照保留，等 root 回来后再按 mtime 重新校验）
+            val rootGone = runCatching { !File(root.rootPath).exists() }.getOrDefault(false)
+            if (rootGone) {
+                val all = rows.filter { it.available }.map { it.path }
+                if (all.isNotEmpty()) {
+                    all.chunked(500).forEach { runCatching { markUnavailable(it) } }
+                    changedTotal += all.size
+                }
+                continue
+            }
+            val snapFile = File(context.filesDir, "scan_tree_${root.id}.json")
+            val snap = FileTreeSnapshot(snapFile).load()
+            val changed: Set<String>? = if (snap.isEmpty()) null else FileTreeSnapshot.changedDirs(snap)
+            if (changed != null && changed.isEmpty()) continue
+            val gone = rows.filter { r ->
+                r.available && r.path.isNotBlank() &&
+                    (changed == null || FileTreeSnapshot.dirOf(r.path) in changed) &&
+                    !File(r.path).exists()
+            }.map { it.path }
+            if (gone.isNotEmpty()) {
+                gone.chunked(500).forEach { runCatching { markUnavailable(it) } }
+                changedTotal += gone.size
+            }
+            saveTreeSnapshot(root.id, rows)
+        }
+        changedTotal
+    }
+
+    private fun saveTreeSnapshot(rootId: Long, rows: List<ScannedTrack>) {
+        FileTreeSnapshot(File(context.filesDir, "scan_tree_$rootId.json"))
+            .save(FileTreeSnapshot.build(rows.map { it.path }))
+    }
 
     fun songsOf(rootId: Long): List<Song> {
         val rows = readIndex(rootId)
@@ -317,7 +408,9 @@ class MusicRootsStore(
      * 路径序与展示 albumTracksSorted 完全一致，序号对齐。成员变化时调用
      * （深扫/删库/清理/开关/改标签）；仅 available 翻转时不需调用（顺序不变）。
      */
-    private suspend fun recomputeMerges() {
+    private suspend fun recomputeMerges() = mergeMutex.withLock { recomputeMergesLocked() }
+
+    private suspend fun recomputeMergesLocked() {
         val enabled = _roots.value.filter { it.enabled }.map { it.id }.toSet()
         val rows = _trackRows.value.filterKeys { it in enabled }.values.flatten()
         val merges = rows.sortedBy { it.path.lowercase() }

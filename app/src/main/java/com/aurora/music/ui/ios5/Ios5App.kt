@@ -1092,9 +1092,10 @@ fun Ios5App() {
                                     )
                                 }
                                 Ios5Routes.MORE_SONGS -> {
+                                    LaunchedEffect(Unit) { browseVM.ensureSongsLoaded() }
                                     Ios5SongsBrowse(
                                         songs = browseState.songs,
-                                        loading = browseState.loading,
+                                        loading = browseState.songsLoading,
                                         player = playerState,
                                         onBack = { tabNav.pop() },
                                         onSearch = { tabNav.push(Ios5Routes.search("songs")) },
@@ -1176,10 +1177,11 @@ fun Ios5App() {
                                     }
                                 }
                                 Ios5Routes.MORE_GENRES -> {
+                                    LaunchedEffect(Unit) { browseVM.ensureSongsLoaded() }
                                     Ios5GroupsBrowse(
                                         title = "风格",
                                         groups = browseState.genres,
-                                        loading = browseState.loading,
+                                        loading = browseState.songsLoading,
                                         searchScope = "all",
                                         onBack = { tabNav.pop() },
                                         onSearch = { tabNav.push(Ios5Routes.search("all")) },
@@ -1187,10 +1189,11 @@ fun Ios5App() {
                                     )
                                 }
                                 Ios5Routes.MORE_COMPOSERS -> {
+                                    LaunchedEffect(Unit) { browseVM.ensureSongsLoaded() }
                                     Ios5GroupsBrowse(
                                         title = "作曲家",
                                         groups = browseState.composers,
-                                        loading = browseState.loading,
+                                        loading = browseState.songsLoading,
                                         searchScope = "all",
                                         onBack = { tabNav.pop() },
                                         onSearch = { tabNav.push(Ios5Routes.search("all")) },
@@ -1223,6 +1226,10 @@ fun Ios5App() {
                                     val kind = parsed.pathSegments.getOrNull(1).orEmpty()
                                     val id = parsed.pathSegments.getOrNull(2).orEmpty()
                                     val title = parsed.pathSegments.getOrNull(3).orEmpty()
+                                    // 直接恢复/深链到风格、作曲家详情时，分组数据可能还没算过
+                                    LaunchedEffect(kind) {
+                                        if (kind == "genre" || kind == "composer") browseVM.ensureSongsLoaded()
+                                    }
                                     when (kind) {
                                         "genre" -> {
                                             val songs = browseState.genres.firstOrNull { it.name == id }?.songs.orEmpty()

@@ -20,6 +20,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -69,6 +73,9 @@ class LocalLibrary(
     @Volatile private var loaded = false
     private val mutex = Mutex()
 
+    // 目录树快照：启动时只 stat 目录判断是否有文件增删，避免逐首 exists。
+    private val treeSnapshot = FileTreeSnapshot(File(context.filesDir, "mediastore_tree.json"))
+
     override var songs: List<Song> = emptyList(); private set
     @Volatile var albums: List<Album> = emptyList(); private set
     @Volatile var artists: List<Artist> = emptyList(); private set
@@ -81,12 +88,18 @@ class LocalLibrary(
     private val _albumMerges = MutableStateFlow<Map<String, List<MergedRow>>>(emptyMap())
     val albumMerges: StateFlow<Map<String, List<MergedRow>>> = _albumMerges.asStateFlow()
 
+    // 合并表只在专辑详情/播放页用到：库重建完成后在后台补算，
+    // 不占首屏时间（原来是同步读第二张全表 + 每专辑一次 Gson 解析）。
+    private val mergeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mergeMutex = Mutex()
+    @Volatile private var mergeJob: Job? = null
+
     @Volatile private var dirOf: Map<String, String> = emptyMap()
 
     @Volatile var folderRoot: String = ""; private set
 
     /** 启动路径：只读 DB，不碰 MediaStore；DB 为空则是首次进此模式，一次全量同步落盘。 */
-    suspend fun loadFromDb() {
+    suspend fun loadFromDb() = withContext(Dispatchers.IO) {
         mutex.withLock {
             val rows = dao.allTracks()
             if (rows.isEmpty()) syncLocked() else rebuildFromRows(rows)
@@ -94,8 +107,8 @@ class LocalLibrary(
         }
     }
 
-    override suspend fun ensureLoaded() {
-        if (loaded) return
+    override suspend fun ensureLoaded() = withContext(Dispatchers.IO) {
+        if (loaded) return@withContext
         mutex.withLock {
             if (!loaded) {
                 val rows = dao.allTracks()
@@ -111,7 +124,7 @@ class LocalLibrary(
     }
 
     /** 手动“重同步系统曲库”：全量 MediaStore 查询 + 落盘。 */
-    override suspend fun refresh() {
+    override suspend fun refresh() = withContext(Dispatchers.IO) {
         mutex.withLock { syncLocked(); loaded = true }
     }
 
@@ -121,13 +134,28 @@ class LocalLibrary(
      */
     suspend fun pruneMissing(): Int = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val gone = songs.filter { it.path.isNotBlank() && !File(it.path).exists() }
-            if (gone.isEmpty()) return@withLock 0
-            val ids = gone.map { it.id }
-            ids.chunked(500).forEach { dao.markUnavailable(it) }
-            rebuildFromRows(dao.allTracks())
+            val snapshot = treeSnapshot.load()
+            // 目录树快照一致 = 没有新增/删除/改名，直接跳过（不再逐首 exists）
+            val changed: Set<String>? = if (snapshot.isEmpty()) null else FileTreeSnapshot.changedDirs(snapshot)
+            if (changed != null && changed.isEmpty()) return@withLock 0
+            val gone = songs.filter { s ->
+                s.path.isNotBlank() &&
+                    (changed == null || FileTreeSnapshot.dirOf(s.path) in changed) &&
+                    !File(s.path).exists()
+            }
+            if (gone.isNotEmpty()) {
+                val ids = gone.map { it.id }
+                ids.chunked(500).forEach { dao.markUnavailable(it) }
+                rebuildFromRows(dao.allTracks())
+            }
+            saveTreeSnapshot()
             gone.size
         }
+    }
+
+    /** 记录当前曲库的目录树状态，下次启动据此判断是否需要检查文件存在性。 */
+    private fun saveTreeSnapshot() {
+        treeSnapshot.save(FileTreeSnapshot.build(songs.map { it.path }))
     }
 
     /** 播放报错纠正：单曲/批量标 unavailable（重建内存，不删行）。 */
@@ -260,19 +288,34 @@ class LocalLibrary(
                 )
             }
             .sortedBy { it.name.lowercase() }
-        val storedMerges = dao.allMerges()
-        _albumMerges.value = if (storedMerges.any { isLegacyUnknownAlbumKey(it.albumKey) }) {
-            // 旧未知专辑 key 已失效：按新归一键重建合并表并落盘，避免每次重建都重算
-            val merges = albums.map { a ->
-                val ordered = availSongs.filter { it.albumId == a.id }
-                    .sortedWith(albumTrackComparator(pathFirst = false))
-                MsMerge(a.id, buildMergeJson(ordered))
+        scheduleMergeRebuild(albums, availSongs)
+    }
+
+    /** 后台补算专辑标题合并表；重建库时取消上一次未完成的补算。 */
+    private fun scheduleMergeRebuild(
+        albums: List<Album>,
+        availSongs: List<Song>,
+    ) {
+        mergeJob?.cancel()
+        mergeJob = mergeScope.launch {
+            mergeMutex.withLock {
+                runCatching {
+                    val storedMerges = dao.allMerges()
+                    _albumMerges.value = if (storedMerges.any { isLegacyUnknownAlbumKey(it.albumKey) }) {
+                        // 旧未知专辑 key 已失效：按新归一键重建合并表并落盘，避免每次重建都重算
+                        val merges = albums.map { a ->
+                            val ordered = availSongs.filter { it.albumId == a.id }
+                                .sortedWith(albumTrackComparator(pathFirst = false))
+                            MsMerge(a.id, buildMergeJson(ordered))
+                        }
+                        dao.clearMerges()
+                        dao.upsertMerges(merges)
+                        merges.associate { it.albumKey to parseMergeJson(it.rowsJson) }
+                    } else {
+                        storedMerges.associate { it.albumKey to parseMergeJson(it.rowsJson) }
+                    }
+                }
             }
-            dao.clearMerges()
-            dao.upsertMerges(merges)
-            merges.associate { it.albumKey to parseMergeJson(it.rowsJson) }
-        } else {
-            storedMerges.associate { it.albumKey to parseMergeJson(it.rowsJson) }
         }
     }
 
@@ -464,7 +507,7 @@ class LocalLibrary(
         }
         dao.replaceAll(rows, albums, merges)
         rebuildFromRows(rows)
-        _albumMerges.value = merges.associate { it.albumKey to parseMergeJson(it.rowsJson) }
+        saveTreeSnapshot()
     }
 
     private companion object {

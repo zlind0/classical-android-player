@@ -15,6 +15,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** 列表滚动位置：与 Compose 的 LazyListState 对齐。 */
 data class SavedScroll(val index: Int = 0, val offset: Int = 0)
@@ -189,13 +190,13 @@ class UiStateStore internal constructor(
     /** 串行化落盘：避免旧快照的写线程晚于新快照落地，把新状态覆盖回旧值。 */
     private val ioLock = Any()
 
-    private var state: SavedUiState
+    private var state: SavedUiState = SavedUiState()
     @Volatile private var dirty = false
+    private val loaded = AtomicBoolean(false)
 
     init {
-        val (normalized, changed) = normalizeUiState(loadRaw())
-        state = normalized
-        dirty = changed
+        // 启动时后台解析导航现场；第一次访问前没读完就在调用线程补读。
+        scope.launch { ensureLoaded() }
         if (autoFlush) {
             scope.launch {
                 while (isActive) {
@@ -206,21 +207,35 @@ class UiStateStore internal constructor(
         }
     }
 
+    private fun ensureLoaded() {
+        if (loaded.get()) return
+        synchronized(lock) {
+            if (loaded.get()) return
+            val (normalized, changed) = normalizeUiState(loadRaw())
+            state = normalized
+            if (changed) dirty = true
+            loaded.set(true)
+        }
+    }
+
     private fun loadRaw(): SavedUiState = runCatching {
         if (!file.exists()) SavedUiState()
         else gson.fromJson(file.readText(), SavedUiState::class.java) ?: SavedUiState()
     }.getOrDefault(SavedUiState())
 
     fun activeTab(): String = synchronized(lock) {
+        ensureLoaded()
         state.activeTab.orEmpty().ifBlank { Ios5Routes.HOME }
     }
 
     fun tabStacks(): Map<String, List<SavedStackEntry>> = synchronized(lock) {
+        ensureLoaded()
         state.tabStacks.orEmpty().mapValues { (_, list) -> list.toList() }
     }
 
     fun saveNavigation(activeTab: String, tabStacks: Map<String, List<SavedStackEntry>>) {
         synchronized(lock) {
+            ensureLoaded()
             if (state.activeTab == activeTab && state.tabStacks == tabStacks) return
             state = state.copy(
                 activeTab = activeTab,
@@ -241,6 +256,7 @@ class UiStateStore internal constructor(
     }
 
     fun scrollOf(tabRoute: String, entryId: String, key: String): SavedScroll = synchronized(lock) {
+        ensureLoaded()
         findEntry(tabRoute, entryId)?.scroll?.get(key) ?: SavedScroll()
     }
 
@@ -255,6 +271,7 @@ class UiStateStore internal constructor(
     }
 
     fun expandedOf(tabRoute: String, entryId: String, key: String): Set<String> = synchronized(lock) {
+        ensureLoaded()
         findEntry(tabRoute, entryId)?.expanded?.get(key)?.toSet() ?: emptySet()
     }
 
@@ -270,6 +287,7 @@ class UiStateStore internal constructor(
     }
 
     fun extraOf(tabRoute: String, entryId: String, key: String): String? = synchronized(lock) {
+        ensureLoaded()
         findEntry(tabRoute, entryId)?.extras?.get(key)
     }
 
@@ -293,6 +311,7 @@ class UiStateStore internal constructor(
         entryId: String,
         transform: (SavedStackEntry) -> SavedStackEntry?,
     ): Boolean = synchronized(lock) {
+        ensureLoaded()
         val allStacks = state.tabStacks ?: return@synchronized false
         val stack = allStacks[tabRoute] ?: return@synchronized false
         val idx = stack.indexOfFirst { it.id == entryId }
@@ -307,12 +326,13 @@ class UiStateStore internal constructor(
         true
     }
 
-    fun playerExpanded(): Boolean = synchronized(lock) { state.playerExpanded }
+    fun playerExpanded(): Boolean = synchronized(lock) { ensureLoaded(); state.playerExpanded }
 
-    fun readerPath(): String = synchronized(lock) { state.readerPath.orEmpty() }
+    fun readerPath(): String = synchronized(lock) { ensureLoaded(); state.readerPath.orEmpty() }
 
     fun saveReaderPath(path: String) {
         synchronized(lock) {
+            ensureLoaded()
             if (state.readerPath.orEmpty() == path) return
             state = state.copy(readerPath = path)
             dirty = true
@@ -320,10 +340,11 @@ class UiStateStore internal constructor(
         requestFlush()
     }
 
-    fun remoteBrowsing(): Boolean = synchronized(lock) { state.remoteBrowsing == true }
+    fun remoteBrowsing(): Boolean = synchronized(lock) { ensureLoaded(); state.remoteBrowsing == true }
 
     fun saveRemoteBrowsing(active: Boolean) {
         synchronized(lock) {
+            ensureLoaded()
             if ((state.remoteBrowsing == true) == active) return
             state = state.copy(remoteBrowsing = active)
             dirty = true
@@ -333,6 +354,7 @@ class UiStateStore internal constructor(
 
     fun savePlayerExpanded(expanded: Boolean) {
         synchronized(lock) {
+            ensureLoaded()
             if (state.playerExpanded == expanded) return
             state = state.copy(playerExpanded = expanded)
             dirty = true
@@ -347,6 +369,7 @@ class UiStateStore internal constructor(
     /** 滑掉任务且正在播放：打一个一次性标记，下次冷启动恢复播放。 */
     fun markResumeOnLaunch() {
         synchronized(lock) {
+            ensureLoaded()
             if (state.resumeOnLaunch) return
             state = state.copy(resumeOnLaunch = true)
             dirty = true
@@ -357,6 +380,7 @@ class UiStateStore internal constructor(
     /** 读取并清掉一次续播标记（只生效一次，之后手动暂停不会被重新拉起）。 */
     fun consumeResumeOnLaunch(): Boolean {
         val value = synchronized(lock) {
+            ensureLoaded()
             val v = state.resumeOnLaunch
             if (v) {
                 state = state.copy(resumeOnLaunch = false)
@@ -371,6 +395,7 @@ class UiStateStore internal constructor(
     fun flushNow() {
         synchronized(ioLock) {
             val snapshot = synchronized(lock) {
+                ensureLoaded()
                 if (!dirty && file.exists()) return
                 dirty = false
                 state

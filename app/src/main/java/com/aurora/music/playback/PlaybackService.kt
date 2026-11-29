@@ -160,6 +160,10 @@ class PlaybackService : MediaLibraryService() {
     @Volatile private var currentClipStartMs: Long = 0L
     private var driveMapJob: kotlinx.coroutines.Job? = null
     private var driveMapMediaId: String? = null
+    // 冷启动前 10 秒不做驾驶响度扫描：恢复播放/设置下发都会触发，
+    // 整首解码会和首屏、曲库加载抢 CPU。过了宽限期自动补扫一次。
+    @Volatile private var loudnessGraceUntil: Long = 0L
+    private var loudnessGraceJob: kotlinx.coroutines.Job? = null
     // v0.7: whole-chain bypass flag for the signal-path readout (see applyAudioEngine)
     @Volatile private var dspBypassed: Boolean = true
 
@@ -1056,6 +1060,8 @@ class PlaybackService : MediaLibraryService() {
         if (!driveOn) {
             driveMapJob?.cancel()
             driveMapJob = null
+            loudnessGraceJob?.cancel()
+            loudnessGraceJob = null
             driveMapMediaId = null
             auroraDsp.setDrivingLoudnessMap(null)
             return
@@ -1065,6 +1071,21 @@ class PlaybackService : MediaLibraryService() {
         val extras = item.mediaMetadata.extras
         currentClipStartMs = extras?.getLong("clipStartMs", 0L) ?: 0L
         if (!force && mediaId == driveMapMediaId) return
+
+        // 启动宽限期：先让首屏和曲库加载跑完，再回来扫这一首。
+        if (loudnessGraceUntil == 0L) {
+            loudnessGraceUntil = android.os.SystemClock.elapsedRealtime() + 10_000L
+        }
+        val graceLeft = loudnessGraceUntil - android.os.SystemClock.elapsedRealtime()
+        if (graceLeft > 0L) {
+            if (loudnessGraceJob?.isActive != true) {
+                loudnessGraceJob = scope.launch {
+                    kotlinx.coroutines.delay(graceLeft)
+                    withContext(Dispatchers.Main) { syncDrivingLoudnessMap() }
+                }
+            }
+            return
+        }
 
         driveMapJob?.cancel()
         driveMapMediaId = mediaId

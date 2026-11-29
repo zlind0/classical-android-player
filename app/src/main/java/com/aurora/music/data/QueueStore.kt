@@ -11,6 +11,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 // no compose color gson cant round-trip it strings nullable per gson rule
 data class SavedTrack(
@@ -77,10 +78,13 @@ class QueueStore(context: Context) {
     /** 串行化落盘：避免旧快照的写线程晚于新快照落地。 */
     private val ioLock = Any()
 
-    private val map: MutableMap<String, SavedQueue> = load()
+    private val map: MutableMap<String, SavedQueue> = HashMap()
     @Volatile private var dirty = false
+    private val loaded = AtomicBoolean(false)
 
     init {
+        // 启动时后台解析队列存档；第一次访问前没读完就在调用线程补读。
+        scope.launch { ensureLoaded() }
         scope.launch {
             while (isActive) {
                 kotlinx.coroutines.delay(3000)
@@ -89,20 +93,31 @@ class QueueStore(context: Context) {
         }
     }
 
+    private fun ensureLoaded() {
+        if (loaded.get()) return
+        synchronized(lock) {
+            if (loaded.get()) return
+            map.putAll(load())
+            loaded.set(true)
+        }
+    }
+
     private fun load(): MutableMap<String, SavedQueue> = runCatching {
         if (!file.exists()) HashMap()
         else gson.fromJson<MutableMap<String, SavedQueue>>(file.readText(), object : TypeToken<MutableMap<String, SavedQueue>>() {}.type) ?: HashMap()
     }.getOrDefault(HashMap())
 
-    fun get(accountKey: String): SavedQueue? = synchronized(lock) { map[accountKey] }
+    fun get(accountKey: String): SavedQueue? { ensureLoaded(); return synchronized(lock) { map[accountKey] } }
 
     fun save(accountKey: String, queue: SavedQueue) {
         if (accountKey.isBlank()) return
+        ensureLoaded()
         synchronized(lock) { map[accountKey] = queue; dirty = true }
     }
 
     fun clear(accountKey: String) {
         if (accountKey.isBlank()) return
+        ensureLoaded()
         synchronized(lock) { if (map.remove(accountKey) != null) dirty = true }
     }
 
