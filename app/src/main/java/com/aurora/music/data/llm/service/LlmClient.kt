@@ -324,6 +324,56 @@ class LlmClient(private val context: Context) {
         }
     }
 
+    /**
+     * 纯文字生成：歌曲介绍、字幕文字翻译等。模型没加载时服务会先加载再推理。
+     */
+    suspend fun generate(
+        spec: LlmModelSpec,
+        prefs: LlmGenerationPrefs,
+        system: String,
+        user: String,
+        onReady: () -> Unit = {},
+        onToken: (String) -> Unit,
+    ): String {
+        if (!supported) {
+            throw UnsupportedOperationException(
+                com.aurora.music.data.llm.LlmCapability.unsupportedReason ?: "本机不支持本地大模型",
+            )
+        }
+        lastSpec = spec
+        lastPrefs = prefs
+        val requestId = nextId.getAndIncrement()
+        val deferred = CompletableDeferred<String>()
+        val request = Request(deferred, onReady, onToken)
+        requests[requestId] = request
+        val msg = Message.obtain(null, LlmProtocol.MSG_GENERATE).apply {
+            replyTo = replyMessenger
+            data = prefsBundle(spec, prefs).apply {
+                putLong(LlmProtocol.KEY_REQUEST_ID, requestId)
+                putString(LlmProtocol.KEY_SYSTEM, system)
+                putString(LlmProtocol.KEY_PROMPT, user)
+            }
+        }
+        val job = kotlinx.coroutines.currentCoroutineContext()[Job]
+        val cancelHandle = job?.invokeOnCompletion { cause ->
+            if (cause is CancellationException) {
+                requests.remove(requestId)
+                send(Message.obtain(null, LlmProtocol.MSG_CANCEL).apply {
+                    data = Bundle().apply {
+                        putLong(LlmProtocol.KEY_REQUEST_ID, requestId)
+                    }
+                })
+            }
+        }
+        try {
+            send(msg)
+            return deferred.await()
+        } finally {
+            cancelHandle?.dispose()
+            requests.remove(requestId)
+        }
+    }
+
     private fun prefsBundle(spec: LlmModelSpec, prefs: LlmGenerationPrefs): Bundle =
         Bundle().apply {
             putString(LlmProtocol.KEY_MODEL_ID, spec.id)

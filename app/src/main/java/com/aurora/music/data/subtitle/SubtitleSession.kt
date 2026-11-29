@@ -232,7 +232,7 @@ class SubtitleSession(
         if (vadFile == null || !vadFile.isFile) {
             fatal = true
             dbg("vad missing path=${vadFile?.absolutePath}")
-            publish(Status.ERROR, "无法下载语音切句模型（VAD），请检查网络后重试")
+            publish(Status.ERROR, "语音切句模型（VAD）准备失败，请重装应用")
             return null
         }
         val e = SubtitleEngine(spec, asrModelDir(context, spec), vadFile, threads)

@@ -509,6 +509,10 @@ class SettingsStore(private val context: Context) {
         val LLM_PRE_TRANSLATE_SEC = intPreferencesKey("llm_pre_translate_sec")
         /** 点开翻译时暂停播放，直到当前一句翻译完成。 */
         val LLM_PAUSE_UNTIL_FIRST = booleanPreferencesKey("llm_pause_until_first")
+        // AI 智能：在线模型配置、任务配置、本地模型 context 覆盖
+        val AI_ONLINE_CONFIGS = stringPreferencesKey("ai_online_configs")
+        val AI_TASKS = stringPreferencesKey("ai_tasks")
+        val AI_LOCAL_CONTEXT = stringPreferencesKey("ai_local_context_tokens")
         val EEXPORT_USE_INTERNAL = booleanPreferencesKey("eexport_use_internal")
         val EEXPORT_INTERNAL_CODE = stringPreferencesKey("eexport_internal_code")
         val EEXPORT_ENGINE = stringPreferencesKey("eexport_engine")
@@ -1255,6 +1259,283 @@ class SettingsStore(private val context: Context) {
     }
     suspend fun setMultimodalPauseUntilFirst(v: Boolean) = context.dataStore.edit {
         it[Keys.LLM_PAUSE_UNTIL_FIRST] = v
+    }
+
+    // ---- AI 智能：模型管理与任务配置 ----
+
+    private data class OnlineLlmConfigDto(
+        var id: String = "",
+        var name: String = "",
+        var endpoint: String = "",
+        var apiKey: String = "",
+        var model: String = "",
+        var parentId: String = "",
+    )
+
+    private data class AiTaskDto(
+        var localEnabled: Boolean? = null,
+        var onlineEnabled: Boolean? = null,
+        var preferOnline: Boolean? = null,
+        var onlineConfigId: String? = null,
+        var maxTokens: Int? = null,
+        var temperature: Float? = null,
+        var translationMode: String? = null,
+        var targetLanguage: String? = null,
+        var targetAudioSec: Int? = null,
+        var preTranslateSec: Int? = null,
+        var pauseUntilFirst: Boolean? = null,
+        var lookAheadSec: Int? = null,
+        var threads: Int? = null,
+    )
+
+    private fun parseOnlineConfigs(
+        raw: String?,
+        fallback: OnlineLlmConfig,
+    ): List<OnlineLlmConfig> {
+        val parsed = if (raw.isNullOrBlank()) {
+            emptyList()
+        } else {
+            runCatching {
+                val type = object : TypeToken<List<OnlineLlmConfigDto>>() {}.type
+                gson.fromJson<List<OnlineLlmConfigDto>>(raw, type).orEmpty()
+            }.getOrDefault(emptyList())
+        }
+        val default = parsed.firstOrNull { it.id == OnlineLlmConfig.DEFAULT_ID }?.let {
+            OnlineLlmConfig(
+                id = OnlineLlmConfig.DEFAULT_ID,
+                name = OnlineLlmConfig.DEFAULT_NAME,
+                endpoint = it.endpoint,
+                apiKey = it.apiKey,
+                model = it.model,
+            )
+        } ?: fallback
+        val derived = parsed
+            .filter { it.id.isNotBlank() && it.id != OnlineLlmConfig.DEFAULT_ID }
+            .distinctBy { it.id }
+            .map {
+                OnlineLlmConfig(
+                    id = it.id,
+                    name = it.name.ifBlank { "配置" },
+                    endpoint = it.endpoint,
+                    apiKey = it.apiKey,
+                    model = it.model,
+                    parentId = it.parentId.ifBlank { OnlineLlmConfig.DEFAULT_ID },
+                )
+            }
+        return listOf(default) + derived
+    }
+
+    /**
+     * 在线配置：第一次读取时用旧「歌曲介绍」的 endpoint / key / model 作为默认配置，
+     * 老用户升级后不需要重新填一遍。
+     */
+    val onlineLlmConfigs: Flow<List<OnlineLlmConfig>> = context.dataStore.data.map { p ->
+        parseOnlineConfigs(
+            raw = p[Keys.AI_ONLINE_CONFIGS],
+            fallback = OnlineLlmConfig.default(
+                endpoint = p[Keys.INTRO_ENDPOINT].orEmpty(),
+                apiKey = p[Keys.INTRO_API_KEY].orEmpty(),
+                model = p[Keys.INTRO_MODEL].orEmpty(),
+            ),
+        )
+    }.distinctUntilChanged()
+
+    private fun defaultAiTask(p: Preferences, taskId: String): AiTaskPrefs = when (taskId) {
+        AiTaskId.AUDIOBOOK_SUBTITLE -> AiTaskPrefs(
+            localEnabled = true,
+            onlineEnabled = false,
+            preferOnline = false,
+            maxTokens = 1024,
+            temperature = 0f,
+            lookAheadSec = (p[Keys.SUB_LOOKAHEAD_SEC] ?: 60).coerceIn(20, 300),
+            threads = (p[Keys.SUB_THREADS] ?: 2).coerceIn(1, 6),
+        )
+        AiTaskId.AUDIOBOOK_TRANSLATION -> AiTaskPrefs(
+            localEnabled = true,
+            onlineEnabled = false,
+            preferOnline = false,
+            maxTokens = (p[Keys.LLM_MAX_OUTPUT_TOKENS] ?: 1024).coerceIn(128, 8192),
+            temperature = (p[Keys.LLM_TEMPERATURE] ?: 0.3f).coerceIn(0f, 2f),
+            translationMode = AiTranslationMode.DIRECT_AUDIO,
+            targetLanguage = p[Keys.LLM_TARGET_LANGUAGE] ?: "简体中文",
+            targetAudioSec = (p[Keys.LLM_TARGET_AUDIO_SEC] ?: 30).coerceIn(5, 30),
+            preTranslateSec = (p[Keys.LLM_PRE_TRANSLATE_SEC] ?: 40).coerceIn(20, 120),
+            pauseUntilFirst = p[Keys.LLM_PAUSE_UNTIL_FIRST] ?: true,
+        )
+        AiTaskId.SONG_INTRO -> {
+            val endpoint = p[Keys.INTRO_ENDPOINT].orEmpty()
+            AiTaskPrefs(
+                localEnabled = true,
+                onlineEnabled = endpoint.isNotBlank(),
+                preferOnline = endpoint.isNotBlank(),
+                maxTokens = 4000,
+                temperature = 0.7f,
+            )
+        }
+        AiTaskId.EBOOK_TRANSLATION -> AiTaskPrefs(
+            localEnabled = true,
+            onlineEnabled = false,
+            preferOnline = false,
+            maxTokens = 2048,
+            temperature = 0.3f,
+        )
+        AiTaskId.SONG_NAME_TRANSLATION -> AiTaskPrefs(
+            localEnabled = true,
+            onlineEnabled = false,
+            preferOnline = false,
+            maxTokens = 256,
+            temperature = 0.2f,
+        )
+        else -> AiTaskPrefs()
+    }
+
+    private fun applyTaskDto(base: AiTaskPrefs, dto: AiTaskDto?): AiTaskPrefs {
+        if (dto == null) return base
+        return base.copy(
+            localEnabled = dto.localEnabled ?: base.localEnabled,
+            onlineEnabled = dto.onlineEnabled ?: base.onlineEnabled,
+            preferOnline = dto.preferOnline ?: base.preferOnline,
+            onlineConfigId = dto.onlineConfigId?.ifBlank { base.onlineConfigId } ?: base.onlineConfigId,
+            maxTokens = (dto.maxTokens ?: base.maxTokens).coerceIn(64, 32768),
+            temperature = (dto.temperature ?: base.temperature).coerceIn(0f, 2f),
+            translationMode = dto.translationMode?.takeIf {
+                it == AiTranslationMode.ASR_TEXT || it == AiTranslationMode.DIRECT_AUDIO
+            } ?: base.translationMode,
+            targetLanguage = dto.targetLanguage?.ifBlank { base.targetLanguage } ?: base.targetLanguage,
+            targetAudioSec = (dto.targetAudioSec ?: base.targetAudioSec).coerceIn(5, 30),
+            preTranslateSec = (dto.preTranslateSec ?: base.preTranslateSec).coerceIn(20, 120),
+            pauseUntilFirst = dto.pauseUntilFirst ?: base.pauseUntilFirst,
+            lookAheadSec = (dto.lookAheadSec ?: base.lookAheadSec).coerceIn(20, 300),
+            threads = (dto.threads ?: base.threads).coerceIn(1, 6),
+        )
+    }
+
+    val aiTasks: Flow<Map<String, AiTaskPrefs>> = context.dataStore.data.map { p ->
+        val stored = if (p[Keys.AI_TASKS].isNullOrBlank()) {
+            emptyMap()
+        } else {
+            runCatching {
+                val type = object : TypeToken<Map<String, AiTaskDto>>() {}.type
+                gson.fromJson<Map<String, AiTaskDto>>(p[Keys.AI_TASKS].orEmpty(), type).orEmpty()
+            }.getOrDefault(emptyMap())
+        }
+        AiTaskId.all.associateWith { id -> applyTaskDto(defaultAiTask(p, id), stored[id]) }
+    }.distinctUntilChanged()
+
+    fun aiTaskPrefs(taskId: String): Flow<AiTaskPrefs> =
+        aiTasks.map { it[taskId] ?: AiTaskPrefs() }.distinctUntilChanged()
+
+    suspend fun setAiTask(taskId: String, prefs: AiTaskPrefs) = context.dataStore.edit { p ->
+        val type = object : TypeToken<MutableMap<String, AiTaskDto>>() {}.type
+        val map: MutableMap<String, AiTaskDto> = if (p[Keys.AI_TASKS].isNullOrBlank()) {
+            mutableMapOf()
+        } else {
+            runCatching {
+                gson.fromJson<MutableMap<String, AiTaskDto>>(p[Keys.AI_TASKS].orEmpty(), type)
+            }.getOrNull() ?: mutableMapOf()
+        }
+        map[taskId] = AiTaskDto(
+            localEnabled = prefs.localEnabled,
+            onlineEnabled = prefs.onlineEnabled,
+            preferOnline = prefs.preferOnline,
+            onlineConfigId = prefs.onlineConfigId,
+            maxTokens = prefs.maxTokens,
+            temperature = prefs.temperature,
+            translationMode = prefs.translationMode,
+            targetLanguage = prefs.targetLanguage,
+            targetAudioSec = prefs.targetAudioSec,
+            preTranslateSec = prefs.preTranslateSec,
+            pauseUntilFirst = prefs.pauseUntilFirst,
+            lookAheadSec = prefs.lookAheadSec,
+            threads = prefs.threads,
+        )
+        p[Keys.AI_TASKS] = gson.toJson(map)
+    }
+
+    private fun onlineConfigsJson(configs: List<OnlineLlmConfig>): String {
+        val default = configs.firstOrNull { it.isDefault } ?: OnlineLlmConfig.default()
+        val ordered = listOf(default) + configs.filterNot { it.isDefault }
+        return gson.toJson(ordered.map {
+            OnlineLlmConfigDto(
+                id = it.id,
+                name = if (it.isDefault) OnlineLlmConfig.DEFAULT_NAME else it.name,
+                endpoint = it.endpoint.trim().trimEnd('/'),
+                apiKey = it.apiKey.trim(),
+                model = it.model.trim(),
+                parentId = it.parentId,
+            )
+        })
+    }
+
+    suspend fun setOnlineLlmConfigs(configs: List<OnlineLlmConfig>) = context.dataStore.edit { p ->
+        p[Keys.AI_ONLINE_CONFIGS] = onlineConfigsJson(configs)
+    }
+
+    /** 原子更新一条配置，避免连续输入时用旧的列表覆盖别的字段。 */
+    suspend fun updateOnlineLlmConfig(
+        id: String,
+        transform: (OnlineLlmConfig) -> OnlineLlmConfig,
+    ) = context.dataStore.edit { p ->
+        val current = parseOnlineConfigs(
+            raw = p[Keys.AI_ONLINE_CONFIGS],
+            fallback = OnlineLlmConfig.default(
+                endpoint = p[Keys.INTRO_ENDPOINT].orEmpty(),
+                apiKey = p[Keys.INTRO_API_KEY].orEmpty(),
+                model = p[Keys.INTRO_MODEL].orEmpty(),
+            ),
+        )
+        p[Keys.AI_ONLINE_CONFIGS] = onlineConfigsJson(
+            current.map { if (it.id == id) transform(it) else it },
+        )
+    }
+
+    /** 从 [parentId] 复制一份配置；返回新配置 id。 */
+    suspend fun addOnlineLlmConfig(parentId: String, name: String): String {
+        val current = onlineLlmConfigs.first()
+        val parent = current.firstOrNull { it.id == parentId } ?: current.first()
+        val id = "cfg_${System.currentTimeMillis().toString(36)}"
+        val created = OnlineLlmConfig(
+            id = id,
+            name = name.ifBlank { "配置 ${current.size}" },
+            endpoint = parent.endpoint,
+            apiKey = parent.apiKey,
+            model = parent.model,
+            parentId = parent.id,
+        )
+        setOnlineLlmConfigs(current + created)
+        return id
+    }
+
+    suspend fun deleteOnlineLlmConfig(id: String) {
+        if (id == OnlineLlmConfig.DEFAULT_ID) return
+        setOnlineLlmConfigs(onlineLlmConfigs.first().filterNot { it.id == id })
+    }
+
+    /** 本地多模态模型单独覆盖 context 大小（key = 模型 id，value = tokens）。 */
+    val localLlmContextTokens: Flow<Map<String, Int>> = context.dataStore.data.map { p ->
+        val raw = p[Keys.AI_LOCAL_CONTEXT]
+        val parsed = if (raw.isNullOrBlank()) {
+            emptyMap<String, Int>()
+        } else {
+            runCatching {
+                val type = object : TypeToken<Map<String, Int>>() {}.type
+                gson.fromJson<Map<String, Int>>(raw, type).orEmpty()
+            }.getOrDefault(emptyMap())
+        }
+        parsed.mapValues { (_, v) -> v.coerceIn(2048, 32768) }
+    }.distinctUntilChanged()
+
+    suspend fun setLocalLlmContextTokens(modelId: String, tokens: Int) = context.dataStore.edit { p ->
+        val type = object : TypeToken<MutableMap<String, Int>>() {}.type
+        val map: MutableMap<String, Int> = if (p[Keys.AI_LOCAL_CONTEXT].isNullOrBlank()) {
+            mutableMapOf()
+        } else {
+            runCatching {
+                gson.fromJson<MutableMap<String, Int>>(p[Keys.AI_LOCAL_CONTEXT].orEmpty(), type)
+            }.getOrNull() ?: mutableMapOf()
+        }
+        map[modelId] = tokens.coerceIn(2048, 32768)
+        p[Keys.AI_LOCAL_CONTEXT] = gson.toJson(map)
     }
 
     // ---- 电子书转有声书设置（转换页，默认语速 1.1x，默认不覆盖） ----

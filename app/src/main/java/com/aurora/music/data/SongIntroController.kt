@@ -1,6 +1,9 @@
 package com.aurora.music.data
 
 import android.content.Context
+import com.aurora.music.data.llm.LlmGenerationPrefs
+import com.aurora.music.data.llm.LlmModelStore
+import com.aurora.music.data.llm.service.LlmClient as LocalLlmClient
 import com.aurora.music.data.remote.LlmClient
 import com.aurora.music.model.Song
 import com.aurora.music.tts.MsVoices
@@ -68,10 +71,13 @@ class SongIntroController(
     context: Context,
     private val store: SettingsStore,
     private val log: SongIntroLogStore? = null,
+    private val llmModels: LlmModelStore,
+    private val localLlm: LocalLlmClient,
+    private val onlineLlm: LlmClient,
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    val llm = LlmClient()
+    val llm = onlineLlm
 
     private val _state = MutableStateFlow(SongIntroState())
     val state: StateFlow<SongIntroState> = _state.asStateFlow()
@@ -116,9 +122,25 @@ class SongIntroController(
 
     private suspend fun CoroutineScope.runIntro(song: Song) {
         val prefs = store.songIntroPrefs.first()
-        if (prefs.llmEndpoint.isBlank() || prefs.llmModel.isBlank()) {
-            _events.emit("请先到 设置 → 歌曲介绍 填写接口地址与模型")
+        val task = store.aiTaskPrefs(AiTaskId.SONG_INTRO).first()
+        val configs = store.onlineLlmConfigs.first()
+        val mm = store.multimodalPrefs.first()
+        val contexts = store.localLlmContextTokens.first()
+        val online = task.resolveOnline(configs)
+        val spec = llmModels.pickUsable(mm.modelId)
+        val localEnabled = task.localEnabled && spec != null
+        val onlineEnabled = task.onlineEnabled && online != null
+        if (!localEnabled && !onlineEnabled) {
+            _events.emit("请先到 设置 → AI智能 → 模型配置 → 歌曲介绍 配置本地或在线模型")
             return
+        }
+        val localPrefs = spec?.let {
+            LlmGenerationPrefs(
+                maxOutputTokens = task.maxTokens,
+                contextTokens = contexts[it.id] ?: mm.contextTokens,
+                temperature = task.temperature,
+                useGpu = mm.useGpu,
+            )
         }
         activeSongId = song.id
         _state.value = SongIntroState(active = true, speaking = false)
@@ -138,23 +160,100 @@ class SongIntroController(
         var lastInput = ""
         var lastPartial = ""
         try {
-            // TTS 四项走统一设置（降级提示由 worker 经 notice 透出）；LLM 三件套仍走 songIntroPrefs
+            // TTS 四项走统一设置（降级提示由 worker 经 notice 透出）；LLM 走 AI 任务配置。
             val (ttsPrefs, _) = tts.resolvePrefs()
             val userText = buildUserText(song)
-            lastModel = prefs.llmModel
+            lastModel = when {
+                task.preferOnline && onlineEnabled -> "${online!!.name} · ${online.model}"
+                localEnabled -> spec!!.shortTitle
+                else -> "${online!!.name} · ${online.model}"
+            }
             lastInput = userText
             val buf = StringBuilder()
             val sentences = Channel<String>(Channel.UNLIMITED)
+            fun onDelta(delta: String) {
+                ensureActive()
+                buf.append(delta)
+                drainSentences(buf, sentences)
+            }
+            suspend fun streamOnline(sink: (String) -> Unit) {
+                val cfg = online ?: throw IllegalStateException("在线模型未配置")
+                onlineLlm.chatStream(
+                    endpoint = cfg.endpoint,
+                    apiKey = cfg.apiKey,
+                    model = cfg.model,
+                    system = prefs.systemPrompt,
+                    user = userText,
+                    maxTokens = task.maxTokens,
+                    temperature = task.temperature,
+                ) { delta ->
+                    sink(delta)
+                    true
+                }
+            }
+            suspend fun streamLocal(sink: (String) -> Unit) {
+                val model = spec ?: throw IllegalStateException("本地模型未下载")
+                localLlm.generate(
+                    spec = model,
+                    prefs = localPrefs ?: throw IllegalStateException("本地推理参数缺失"),
+                    system = prefs.systemPrompt,
+                    user = userText,
+                    onToken = sink,
+                )
+            }
+            // 首个 token 到达前失败（断网 / 连接超时）才降级；一旦开始出字就保持流式，
+            // 避免把半截主结果和新后端的全文混在一起。
+            suspend fun streamWithFallback(
+                primary: suspend ((String) -> Unit) -> Unit,
+                fallback: suspend ((String) -> Unit) -> Unit,
+            ) {
+                var started = false
+                val pre = StringBuilder()
+                try {
+                    primary { delta ->
+                        if (!started) {
+                            pre.append(delta)
+                            if (pre.isNotEmpty()) {
+                                onDelta(pre.toString())
+                                pre.clear()
+                                started = true
+                            }
+                        } else {
+                            onDelta(delta)
+                        }
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    if (started) throw t
+                    fallback { onDelta(it) }
+                }
+            }
             // producer 绝不对外抛错（取消除外）：网络异常转存，由消费者统一报提示；
             // 否则 async 的失败会绕过 await 直接按 uncaught 打死进程
             val streamError = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
             val producer = async(Dispatchers.IO) {
                 try {
-                    llm.chatStream(prefs.llmEndpoint, prefs.llmApiKey, prefs.llmModel, prefs.systemPrompt, userText) { delta ->
-                        ensureActive()
-                        buf.append(delta)
-                        drainSentences(buf, sentences)
-                        true
+                    if (task.preferOnline && onlineEnabled) {
+                        if (!localEnabled) {
+                            streamOnline { onDelta(it) }
+                        } else {
+                            streamWithFallback(
+                                primary = { sink -> streamOnline(sink) },
+                                fallback = { sink -> streamLocal(sink) },
+                            )
+                        }
+                    } else if (localEnabled) {
+                        if (!onlineEnabled) {
+                            streamLocal { onDelta(it) }
+                        } else {
+                            streamWithFallback(
+                                primary = { sink -> streamLocal(sink) },
+                                fallback = { sink -> streamOnline(sink) },
+                            )
+                        }
+                    } else {
+                        streamOnline { onDelta(it) }
                     }
                     val tail = buf.toString().trim()
                     if (tail.isNotEmpty()) sentences.trySend(sanitize(tail))
@@ -196,7 +295,7 @@ class SongIntroController(
                     log?.add(
                         SongIntroLogEntry(
                             timeMs = System.currentTimeMillis(),
-                            model = prefs.llmModel,
+                            model = lastModel,
                             input = userText,
                             result = fullText.toString(),
                         )
@@ -262,17 +361,17 @@ class SongIntroController(
     }
 
     suspend fun fetchModels(): Result<List<String>> {
-        val p = store.songIntroPrefs.first()
-        if (p.llmEndpoint.isBlank()) return Result.failure(IllegalStateException("请先填写接口地址"))
-        return llm.models(p.llmEndpoint, p.llmApiKey)
+        val cfg = store.onlineLlmConfigs.first().first()
+        if (cfg.endpoint.isBlank()) return Result.failure(IllegalStateException("请先填写接口地址"))
+        return llm.models(cfg.endpoint, cfg.apiKey)
     }
 
     suspend fun testConnection(): Result<String> {
-        val p = store.songIntroPrefs.first()
-        if (p.llmEndpoint.isBlank() || p.llmModel.isBlank()) {
+        val cfg = store.onlineLlmConfigs.first().first()
+        if (cfg.endpoint.isBlank() || cfg.model.isBlank()) {
             return Result.failure(IllegalStateException("请先填写接口地址与模型"))
         }
-        return llm.ping(p.llmEndpoint, p.llmApiKey, p.llmModel)
+        return llm.ping(cfg.endpoint, cfg.apiKey, cfg.model)
     }
 
     suspend fun refreshVoices() {

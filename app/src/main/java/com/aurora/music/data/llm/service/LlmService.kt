@@ -111,6 +111,10 @@ class LlmService : Service() {
                 lastActivityMs = SystemClock.elapsedRealtime()
                 handleTranslate(data, reply)
             }
+            LlmProtocol.MSG_GENERATE -> {
+                lastActivityMs = SystemClock.elapsedRealtime()
+                handleGenerate(data, reply)
+            }
             LlmProtocol.MSG_CANCEL -> {
                 jobs.remove(data.getLong(LlmProtocol.KEY_REQUEST_ID))?.cancel()
             }
@@ -219,6 +223,56 @@ class LlmService : Service() {
                 lastActivityMs = SystemClock.elapsedRealtime()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) runCatching { shm?.close() }
                 runCatching { pipe?.close() }
+            }
+        }
+    }
+
+    private fun handleGenerate(data: Bundle, reply: Messenger?) {
+        if (reply == null) return
+        val requestId = data.getLong(LlmProtocol.KEY_REQUEST_ID)
+        val spec = LlmModelCatalog.byId(data.getString(LlmProtocol.KEY_MODEL_ID).orEmpty())
+        val prompt = data.getString(LlmProtocol.KEY_PROMPT).orEmpty()
+        if (spec == null || prompt.isBlank()) {
+            sendError(reply, requestId, "生成请求参数不完整")
+            return
+        }
+        val prefs = prefsFrom(data)
+        jobs[requestId] = scope.launch {
+            try {
+                if (!runtime.isLoaded(spec, prefs)) {
+                    broadcast(LlmProtocol.STATE_LOADING, "正在加载模型…")
+                }
+                val result = runtime.generate(
+                    spec = spec,
+                    prefs = prefs,
+                    system = data.getString(LlmProtocol.KEY_SYSTEM).orEmpty(),
+                    user = prompt,
+                    onModelReady = {
+                        broadcast(LlmProtocol.STATE_READY, "")
+                        send(reply, LlmProtocol.CB_READY) {
+                            putLong(LlmProtocol.KEY_REQUEST_ID, requestId)
+                        }
+                    },
+                    onToken = { delta ->
+                        send(reply, LlmProtocol.CB_TOKEN) {
+                            putLong(LlmProtocol.KEY_REQUEST_ID, requestId)
+                            putString(LlmProtocol.KEY_TOKEN, delta)
+                        }
+                    },
+                )
+                send(reply, LlmProtocol.CB_DONE) {
+                    putLong(LlmProtocol.KEY_REQUEST_ID, requestId)
+                    putString(LlmProtocol.KEY_TEXT, result)
+                }
+            } catch (c: CancellationException) {
+                sendError(reply, requestId, "生成已中断（模型已卸载）")
+                throw c
+            } catch (t: Throwable) {
+                Log.w(TAG, "generate failed", t)
+                sendError(reply, requestId, t.message ?: "生成失败")
+            } finally {
+                jobs.remove(requestId)
+                lastActivityMs = SystemClock.elapsedRealtime()
             }
         }
     }

@@ -3,8 +3,6 @@ package com.aurora.music.ui.screens.settings
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -14,22 +12,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aurora.music.AuroraApplication
 import com.aurora.music.data.SongIntroPrefs
 import com.aurora.music.ui.ios5.Ios5ActionRow
-import com.aurora.music.ui.ios5.Ios5Cell
 import com.aurora.music.ui.ios5.Ios5CellDivider
-import com.aurora.music.ui.ios5.Ios5Colors
-import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.Ios5SettingsPage
 import com.aurora.music.ui.ios5.Ios5StaticText
 import com.aurora.music.ui.ios5.Ios5TextRow
 import com.aurora.music.ui.ios5.ios5FootNote
-import com.aurora.music.ui.ios5.ios5Rows
 import com.aurora.music.ui.ios5.ios5Section
 import kotlinx.coroutines.launch
 
@@ -87,10 +78,6 @@ fun SongIntroModelScreen(
         }
     }
 
-    val rows = remember(models, expandedGroups) {
-        buildModelRows(models.orEmpty(), expandedGroups)
-    }
-
     Ios5SettingsPage("选择模型", onBack) {
         ios5Section("当前模型") {
             Ios5StaticText(prefs.llmModel.ifBlank { "未选择" })
@@ -118,109 +105,26 @@ fun SongIntroModelScreen(
 
         val list = models
         if (list != null && list.isNotEmpty()) {
-            item { Ios5SectionTitle("可用模型（${list.size}）") }
-            ios5Rows(rows, key = { it.key }) { _, row ->
-                when (row) {
-                    is ModelRow.Group -> {
-                        val open = row.name in expandedGroups
-                        val selectedInGroup = prefs.llmModel in row.models
-                        Ios5Cell(
-                            title = row.name,
-                            count = row.models.size.toString(),
-                            showChevron = false,
-                            onClick = {
-                                expandedGroups = if (open) {
-                                    expandedGroups - row.name
-                                } else {
-                                    expandedGroups + row.name
-                                }
-                            },
-                            leading = {
-                                Text(
-                                    if (open) "▼" else "▶",
-                                    color = Ios5Colors.TextSecondary,
-                                    fontSize = 10.sp,
-                                )
-                            },
-                            trailing = {
-                                if (selectedInGroup) {
-                                    Text(
-                                        "✓",
-                                        color = Ios5Colors.IosBlue,
-                                        fontSize = 20.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                }
-                            },
-                        )
+            onlineModelPickerSection(
+                models = list,
+                selected = prefs.llmModel,
+                expandedGroups = expandedGroups,
+                onToggleGroup = { name ->
+                    expandedGroups = if (name in expandedGroups) {
+                        expandedGroups - name
+                    } else {
+                        expandedGroups + name
                     }
-
-                    is ModelRow.Leaf -> {
-                        val checked = row.model == prefs.llmModel
-                        Ios5Cell(
-                            title = row.model,
-                            showChevron = false,
-                            onClick = {
-                                scope.launch {
-                                    store.setIntroModel(row.model)
-                                    onBack()
-                                }
-                            },
-                            leading = if (row.indented) {
-                                { Spacer(Modifier.width(22.dp)) }
-                            } else {
-                                null
-                            },
-                            trailing = {
-                                if (checked) {
-                                    Text(
-                                        "✓",
-                                        color = Ios5Colors.IosBlue,
-                                        fontSize = 20.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                }
-                            },
-                        )
+                },
+                onSelect = { id ->
+                    scope.launch {
+                        store.setIntroModel(id)
+                        onBack()
                     }
-                }
-            }
-            ios5FootNote("点击带 ▶ 的分组展开，再点一次收起。")
+                },
+            )
         }
 
         item { Spacer(Modifier.height(contentPadding.calculateBottomPadding())) }
-    }
-}
-
-private sealed interface ModelRow {
-    val key: String
-
-    data class Group(val name: String, val models: List<String>) : ModelRow {
-        override val key: String = "g:$name"
-    }
-
-    data class Leaf(val model: String, val indented: Boolean) : ModelRow {
-        override val key: String = "m:$model"
-    }
-}
-
-/**
- * OpenRouter 等端点的模型 ID 形如 `vendor/model`。以第一个 `/` 前的前缀
- * 作为资源管理器式的分组；没有 `/` 的模型保持平铺在最前面。
- */
-private fun buildModelRows(models: List<String>, expandedGroups: Set<String>): List<ModelRow> {
-    val grouped = models.filter { it.contains('/') }
-        .groupBy { it.substringBefore('/') }
-        .toSortedMap()
-    val flat = models.filterNot { it.contains('/') }
-
-    return buildList {
-        flat.forEach { add(ModelRow.Leaf(model = it, indented = false)) }
-        grouped.forEach { (name, members) ->
-            add(ModelRow.Group(name = name, models = members))
-            if (name in expandedGroups) {
-                members.forEach { add(ModelRow.Leaf(model = it, indented = true)) }
-            }
-        }
     }
 }

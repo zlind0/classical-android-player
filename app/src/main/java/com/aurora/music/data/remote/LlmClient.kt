@@ -80,16 +80,19 @@ class LlmClient {
         model: String,
         system: String,
         user: String,
+        maxTokens: Int = 4000,
+        temperature: Float = 0.7f,
         onDelta: (String) -> Boolean,
     ) = withContext(Dispatchers.IO) {
+        val messages = buildList {
+            if (system.isNotBlank()) add(mapOf("role" to "system", "content" to system))
+            add(mapOf("role" to "user", "content" to user))
+        }
         val payload = mapOf(
             "model" to model,
-            "messages" to listOf(
-                mapOf("role" to "system", "content" to system),
-                mapOf("role" to "user", "content" to user),
-            ),
-            "max_tokens" to 4000,
-            "temperature" to 0.7,
+            "messages" to messages,
+            "max_tokens" to maxTokens,
+            "temperature" to temperature,
             "stream" to true,
         )
         val req = Request.Builder()
@@ -131,6 +134,68 @@ class LlmClient {
                 if (delta.isNotEmpty() && !onDelta(delta)) done = true
             }
         }
+    }
+
+    suspend fun translateAudio(
+        endpoint: String,
+        apiKey: String,
+        model: String,
+        prompt: String,
+        wavBytes: ByteArray,
+        maxTokens: Int = 1024,
+        temperature: Float = 0.3f,
+        onToken: (String) -> Unit,
+    ): String = withContext(Dispatchers.IO) {
+        val audio = android.util.Base64.encodeToString(wavBytes, android.util.Base64.NO_WRAP)
+        val payload = buildAudioPayload(model, prompt, audio, maxTokens, temperature)
+        val text = postChatPayload(endpoint, apiKey, payload)
+        if (text.isNotEmpty()) onToken(text)
+        text
+    }
+
+    private fun postChatPayload(
+        endpoint: String,
+        apiKey: String,
+        payload: Map<String, Any?>,
+    ): String {
+        val req = Request.Builder()
+            .url(normalize(endpoint) + "/chat/completions")
+            .header("User-Agent", USER_AGENT)
+            .apply { if (apiKey.isNotBlank()) header("Authorization", "Bearer $apiKey") }
+            .post(gson.toJson(payload).toRequestBody("application/json".toMediaType()))
+            .build()
+        // 非流式请求必须有读超时：端点连上但不返回时要能降级到本地模型。
+        http.newBuilder().readTimeout(90, TimeUnit.SECONDS).build().newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}：${body.take(200)}")
+            val root = runCatching { JsonParser.parseString(body).asJsonObject }.getOrNull()
+                ?: throw IllegalStateException("响应解析失败")
+            return root.getAsJsonArray("choices")?.firstOrNull()?.asJsonObject
+                ?.getAsJsonObject("message")?.get("content")?.asString?.trim().orEmpty()
+        }
+    }
+
+    private fun buildAudioPayload(
+        model: String,
+        prompt: String,
+        audioBase64: String,
+        maxTokens: Int,
+        temperature: Float,
+    ): Map<String, Any?> {
+        val content = listOf(
+            mapOf("type" to "text", "text" to prompt),
+            mapOf(
+                "type" to "input_audio",
+                "input_audio" to mapOf("data" to audioBase64, "format" to "wav"),
+            ),
+        )
+        return mapOf(
+            "model" to model,
+            "messages" to listOf(mapOf("role" to "user", "content" to content)),
+            "max_tokens" to maxTokens,
+            "temperature" to temperature,
+            "stream" to false,
+        )
     }
 
     private companion object {

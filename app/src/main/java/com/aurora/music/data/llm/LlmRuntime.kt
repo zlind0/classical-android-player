@@ -147,6 +147,93 @@ class LlmRuntime(private val context: Context) {
         }
     }
 
+    /**
+     * 纯文字生成（歌曲介绍、文字翻译等任务）。
+     *
+     * 和 [translate] 共用同一个常驻引擎；每次请求仍然新建 Conversation，
+     * 请求之间不保留上下文。system 与 user 直接拼成一段文本发给模型，
+     * 避免依赖不同 LiteRT-LM 版本的 system instruction API。
+     */
+    @OptIn(ExperimentalApi::class)
+    suspend fun generate(
+        spec: LlmModelSpec,
+        prefs: LlmGenerationPrefs,
+        system: String,
+        user: String,
+        onModelReady: () -> Unit = {},
+        onToken: (String) -> Unit,
+    ): String = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val engine = ensureEngine(spec, prefs)
+            val conversation = engine.createConversation(
+                ConversationConfig(
+                    samplerConfig = SamplerConfig(
+                        topK = prefs.topK,
+                        topP = prefs.topP.toDouble(),
+                        temperature = prefs.temperature.toDouble(),
+                    ),
+                    maxOutputToken = prefs.maxOutputTokens
+                        .coerceAtMost((prefs.contextTokens - 1024).coerceAtLeast(128)),
+                    extraContext = mapOf("enable_thinking" to false),
+                ),
+            )
+            onModelReady()
+
+            val prompt = buildString {
+                if (system.isNotBlank()) {
+                    append(system.trim())
+                    append("\n\n")
+                }
+                append(user.trim())
+            }
+            val finished = AtomicBoolean(false)
+            val settled = CompletableDeferred<Unit>()
+            val acc = StringBuilder()
+            try {
+                suspendCancellableCoroutine { cont ->
+                    cont.invokeOnCancellation {
+                        runCatching { conversation.cancelProcess() }
+                    }
+                    conversation.sendMessageAsync(
+                        Contents.of(listOf(Content.Text(prompt))),
+                        object : MessageCallback {
+                            override fun onMessage(message: Message) {
+                                val delta = message.toString()
+                                if (delta.isEmpty()) return
+                                acc.append(delta)
+                                if (!cont.isCancelled) onToken(delta)
+                            }
+
+                            override fun onDone() {
+                                if (!finished.compareAndSet(false, true)) return
+                                settled.complete(Unit)
+                                if (cont.isActive) cont.resume(acc.toString().trim())
+                            }
+
+                            override fun onError(error: Throwable) {
+                                if (!finished.compareAndSet(false, true)) return
+                                settled.complete(Unit)
+                                if (cont.isActive) cont.resumeWithException(error)
+                            }
+                        },
+                    )
+                }
+            } finally {
+                withContext(NonCancellable) {
+                    if (!finished.get()) {
+                        runCatching { conversation.cancelProcess() }
+                        withTimeoutOrNull(3_000) { settled.await() }
+                    }
+                    delay(150)
+                    runCatching { conversation.close() }
+                }
+            }
+            if (loaded?.gpu == true) runCatching { llmGpuCrashMarker(context).delete() }
+            LlmDebug.i(TAG, "generate model=${spec.id} out=${acc.length}字")
+            acc.toString().trim()
+        }
+    }
+
     /** 当前常驻的引擎是否正好是这套配置（模型 + 上下文长度 + 后端）。 */
     suspend fun isLoaded(spec: LlmModelSpec, prefs: LlmGenerationPrefs): Boolean =
         mutex.withLock { loaded?.key == keyOf(spec, prefs) }

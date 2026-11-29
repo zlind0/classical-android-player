@@ -57,13 +57,6 @@ fun AudiobookSettingsScreen(
 
     val bottomPad = contentPadding.calculateBottomPadding()
     Ios5SettingsPage(title = "有声书设置", onBack = onBack) {
-        ios5Section("离线字幕") {
-            Ios5NavRow(
-                title = "字幕与模型",
-                subtitle = "SenseVoice / Whisper，按需下载；播放页封面处显示上句 / 本句 / 下句",
-                onClick = onOpenSubtitles,
-            )
-        }
         ios5Section("与其他应用") {
             Ios5SwitchRow(
                 title = "音乐共存",

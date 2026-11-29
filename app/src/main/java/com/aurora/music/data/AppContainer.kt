@@ -253,6 +253,9 @@ class AppContainer(context: Context) {
     val llmModels = com.aurora.music.data.llm.LlmModelStore(appContext)
     val llmClient = com.aurora.music.data.llm.service.LlmClient(appContext)
 
+    // AI 智能：OpenAI 兼容在线端点（设置页测试 / 拉模型列表 / 任务调用共用）。
+    val onlineLlm = com.aurora.music.data.remote.LlmClient()
+
     // 曲库来源开关（默认 MEDIastore）。两个栈各自独立，切换 = 换 backend + 按源加载。
     private val _librarySource = MutableStateFlow(LibrarySource.MEDIastore)
     val librarySource: StateFlow<LibrarySource> = _librarySource.asStateFlow()
@@ -350,7 +353,14 @@ class AppContainer(context: Context) {
     val artistInfoStore = ArtistInfoStore(appContext)
 
     val songIntroLog = SongIntroLogStore(appContext)
-    val songIntro = SongIntroController(appContext, settingsStore, songIntroLog)
+    val songIntro = SongIntroController(
+        context = appContext,
+        store = settingsStore,
+        log = songIntroLog,
+        llmModels = llmModels,
+        localLlm = llmClient,
+        onlineLlm = onlineLlm,
+    )
 
     // 有声书会话态：VM 写当前书/增益，PlaybackService 读（音量乘子/混音焦点）
     val abookSession = com.aurora.music.data.audiobook.AudiobookSession()

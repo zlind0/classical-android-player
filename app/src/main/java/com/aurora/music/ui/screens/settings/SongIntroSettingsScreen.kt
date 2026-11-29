@@ -45,44 +45,10 @@ fun SongIntroSettingsScreen(
     val logCount by container.songIntroLog.entries.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
-    var endpoint by remember(prefs) { mutableStateOf(prefs.llmEndpoint) }
-    var apiKey by remember(prefs) { mutableStateOf(prefs.llmApiKey) }
-    var testing by remember { mutableStateOf(false) }
-
     Ios5SettingsPage("歌曲介绍", onBack) {
-        ios5Section("解说接口（OpenAI 兼容）") {
-            Ios5TextRow(
-                title = "接口地址",
-                value = endpoint,
-                placeholder = "https://api.openai.com/v1",
-                onValueChange = { endpoint = it; scope.launch { store.setIntroEndpoint(it) } },
-            )
-            Ios5CellDivider()
-            Ios5TextRow(
-                title = "API Key",
-                value = apiKey,
-                placeholder = "sk-…（本地无鉴权可留空）",
-                onValueChange = { apiKey = it; scope.launch { store.setIntroApiKey(it) } },
-            )
-            Ios5CellDivider()
-            Ios5NavRow(
-                title = "模型",
-                subtitle = prefs.llmModel.ifBlank { "未选择" },
-                onClick = onOpenModel,
-            )
-            Ios5CellDivider()
-            Ios5ActionRow(
-                title = if (testing) "正在测试连接…" else "测试连接",
-                onClick = {
-                    if (testing) return@Ios5ActionRow
-                    testing = true
-                    scope.launch {
-                        intro.testConnection()
-                            .onSuccess { confirm("连接正常：$it") }
-                            .onFailure { confirm("连接失败：${it.message}") }
-                        testing = false
-                    }
-                },
+        ios5Section("模型") {
+            com.aurora.music.ui.ios5.Ios5StaticText(
+                "本地 / 在线模型与推理参数在「设置 → AI智能 → 模型配置 → 歌曲介绍」里调整。",
             )
         }
 

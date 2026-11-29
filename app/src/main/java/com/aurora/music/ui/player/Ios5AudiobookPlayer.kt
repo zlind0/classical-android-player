@@ -64,7 +64,17 @@ import androidx.compose.ui.unit.sp
 import com.aurora.music.AuroraApplication
 import com.aurora.music.R
 import com.aurora.music.data.audiobook.AudiobookBook
+import com.aurora.music.data.AiTaskId
+import com.aurora.music.data.AiTaskPrefs
+import com.aurora.music.data.AiTranslationMode
+import com.aurora.music.data.OnlineLlmConfig
+import com.aurora.music.data.llm.FallbackBackend
 import com.aurora.music.data.llm.LlmGenerationPrefs
+import com.aurora.music.data.llm.LocalAudioBackend
+import com.aurora.music.data.llm.LocalTextBackend
+import com.aurora.music.data.llm.OnlineAudioBackend
+import com.aurora.music.data.llm.OnlineTextBackend
+import com.aurora.music.data.llm.TranslationBackend
 import com.aurora.music.data.llm.TranslationSession
 import com.aurora.music.data.llm.TranslationUiMemory
 import com.aurora.music.ui.components.MarqueeText
@@ -139,7 +149,7 @@ fun Ios5AudiobookPlayerPage(
     // 隐藏翻译入口，避免点开后拉起 :llm 进程直接崩掉。
     val llmSupported = com.aurora.music.data.llm.LlmCapability.isSupported
     var showTranslate by rememberSaveable {
-        mutableStateOf(TranslationUiMemory.open && llmSupported)
+        mutableStateOf(TranslationUiMemory.open)
     }
     // 「暂停直到第一句翻译完毕」：点开翻译后暂停播放，等当前块翻译完再自动继续。
     // 不放进 rememberSaveable：页面重建时不自动恢复播放，避免状态对不上。
@@ -156,6 +166,14 @@ fun Ios5AudiobookPlayerPage(
     val activeLlm = remember(llmPrefs.modelId, llmStates) {
         container.llmModels.pickUsable(llmPrefs.modelId)
     }
+    val translateTask by container.settingsStore.aiTaskPrefs(AiTaskId.AUDIOBOOK_TRANSLATION)
+        .collectAsStateWithLifecycle(initialValue = AiTaskPrefs())
+    val subtitleTask by container.settingsStore.aiTaskPrefs(AiTaskId.AUDIOBOOK_SUBTITLE)
+        .collectAsStateWithLifecycle(initialValue = AiTaskPrefs())
+    val onlineConfigs by container.settingsStore.onlineLlmConfigs
+        .collectAsStateWithLifecycle(initialValue = listOf(OnlineLlmConfig.default()))
+    val localContexts by container.settingsStore.localLlmContextTokens
+        .collectAsStateWithLifecycle(initialValue = emptyMap())
     // 「调试信息」是进程级开关：诊断日志和翻译层底部的模型 / 切片信息都由它控制。
     LaunchedEffect(llmPrefs.debugInfo) {
         com.aurora.music.data.llm.LlmDebug.enabled = llmPrefs.debugInfo
@@ -177,16 +195,16 @@ fun Ios5AudiobookPlayerPage(
     }
 
     // 翻译需要 ASR 给出的句级边界；字幕层没开也照样在后台转写。
-    val captionsOn = showSubs || showTranslate
+    val captionsOn = (showSubs || showTranslate) && subtitleTask.localEnabled
     // 翻译只能在 ASR 已经识别出来的句子范围内提前翻，所以开着翻译时让字幕的
     // 提前识别量至少追上「提前翻译时间」（多留 30 秒给 VAD 收尾和句子闭合）。
     val asrLookAhead = if (showTranslate) {
-        maxOf(subPrefs.lookAheadSec, llmPrefs.preTranslateSec + 30)
+        maxOf(subtitleTask.lookAheadSec, translateTask.preTranslateSec + 30)
     } else {
-        subPrefs.lookAheadSec
+        subtitleTask.lookAheadSec
     }
     val subSession = remember(
-        book.id, chapter?.key, captionsOn, activeSubModel?.id, asrLookAhead, subPrefs.threads,
+        book.id, chapter?.key, captionsOn, activeSubModel?.id, asrLookAhead, subtitleTask.threads,
     ) {
         if (!captionsOn || activeSubModel == null || chapter == null) null
         else com.aurora.music.data.subtitle.SubtitleSession(
@@ -197,7 +215,7 @@ fun Ios5AudiobookPlayerPage(
             bookId = book.id,
             chapter = chapter,
             lookAheadSec = asrLookAhead,
-            threads = subPrefs.threads,
+            threads = subtitleTask.threads,
             pcmWindow = pcmWindow,
         )
     }
@@ -214,28 +232,58 @@ fun Ios5AudiobookPlayerPage(
     )
 
     val subStateRef = rememberUpdatedState(subState)
-    val translationSession = remember(
-        book.id, chapter?.key, showTranslate, activeLlm?.id, activeSubModel?.id,
-        llmPrefs.targetAudioSec, llmPrefs.targetLanguage, llmPrefs.maxOutputTokens,
-        llmPrefs.contextTokens, llmPrefs.temperature, llmPrefs.useGpu,
-        llmPrefs.preTranslateSec,
+    val translationBackend = remember(
+        showTranslate, activeLlm?.id, translateTask, onlineConfigs, localContexts,
+        llmPrefs.contextTokens, llmPrefs.useGpu,
     ) {
-        if (!showTranslate || !llmSupported || activeLlm == null || activeSubModel == null || chapter == null) null
+        if (!showTranslate) null else {
+            val spec = activeLlm
+            val localPrefs = spec?.let {
+                LlmGenerationPrefs(
+                    maxOutputTokens = translateTask.maxTokens,
+                    contextTokens = localContexts[it.id] ?: llmPrefs.contextTokens,
+                    temperature = translateTask.temperature,
+                    useGpu = llmPrefs.useGpu,
+                )
+            }
+            val online = translateTask.resolveOnline(onlineConfigs)
+            val local = if (translateTask.localEnabled && spec != null && localPrefs != null) {
+                if (translateTask.effectiveMode == AiTranslationMode.ASR_TEXT) {
+                    LocalTextBackend(container.llmClient, spec, localPrefs)
+                } else {
+                    LocalAudioBackend(container.llmClient, spec, localPrefs)
+                }
+            } else null
+            val remote = if (translateTask.onlineEnabled && online != null) {
+                if (translateTask.effectiveMode == AiTranslationMode.ASR_TEXT) {
+                    OnlineTextBackend(appCtx, container.onlineLlm, online, translateTask.maxTokens, translateTask.temperature)
+                } else {
+                    OnlineAudioBackend(appCtx, container.onlineLlm, online, translateTask.maxTokens, translateTask.temperature)
+                }
+            } else null
+            when {
+                translateTask.preferOnline && remote != null ->
+                    if (local != null) FallbackBackend(remote, local) else remote
+                local != null -> if (remote != null) FallbackBackend(local, remote) else local
+                remote != null -> remote
+                else -> null
+            }
+        }
+    }
+    val translationSession = remember(
+        translationBackend, book.id, chapter?.key, activeSubModel?.id,
+        translateTask.targetAudioSec, translateTask.targetLanguage, translateTask.preTranslateSec,
+        translateTask.pauseUntilFirst,
+    ) {
+        if (translationBackend == null || activeSubModel == null || chapter == null) null
         else TranslationSession(
             cuesProvider = { subStateRef.value.cues },
-            client = container.llmClient,
-            spec = activeLlm,
-            prefs = LlmGenerationPrefs(
-                maxOutputTokens = llmPrefs.maxOutputTokens,
-                contextTokens = llmPrefs.contextTokens,
-                temperature = llmPrefs.temperature,
-                useGpu = llmPrefs.useGpu,
-            ),
-            targetAudioSec = llmPrefs.targetAudioSec,
-            targetLanguage = llmPrefs.targetLanguage,
-            preTranslateSec = llmPrefs.preTranslateSec,
+            backend = translationBackend,
+            targetAudioSec = translateTask.targetAudioSec,
+            targetLanguage = translateTask.targetLanguage,
+            preTranslateSec = translateTask.preTranslateSec,
             // 打开翻译层时如果已经进入「暂停等第一句」，落地块要直接开翻而不是跳过。
-            translateCurrentOnStart = pauseGate && llmPrefs.pauseUntilFirst,
+            translateCurrentOnStart = pauseGate && translateTask.pauseUntilFirst,
             slices = sliceStore!!,
             pcmWindow = pcmWindow,
             processedUntilProvider = { subStateRef.value.processedUntil },
@@ -249,7 +297,7 @@ fun Ios5AudiobookPlayerPage(
     }
     // 翻译层留在界面上时模型常驻内存（翻译请求之间不卸载）；
     // 只有关掉翻译层或切出 App 满 30 秒，LlmClient 才释放引擎。
-    val translationActive = translationSession != null
+    val translationActive = translationSession != null && translationBackend?.usesLocalModel == true
     DisposableEffect(translationActive) {
         container.llmClient.setTranslationActive(translationActive)
         onDispose { container.llmClient.setTranslationActive(false) }
@@ -444,7 +492,7 @@ fun Ios5AudiobookPlayerPage(
                     }
                     // 翻译（多模态大模型）：字幕右侧的「文A」，点开在封面区显示译文。
                     // 低版本 / 32 位设备没有 LiteRT-LM，占位保证图标排列不变。
-                    if (llmSupported) {
+                    if (llmSupported || translateTask.onlineEnabled) {
                         Icon(
                             Icons.Filled.Translate,
                             "翻译",

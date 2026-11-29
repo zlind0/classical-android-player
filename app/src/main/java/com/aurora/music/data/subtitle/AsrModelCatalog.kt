@@ -158,16 +158,11 @@ fun asrVadModelFile(context: Context): File =
 fun asrModelDir(context: Context, spec: AsrModelSpec): File = asrModelDir(context, spec.id)
 
 /**
- * Silero VAD（语音切句，629 KB）也不进安装包，和权重一样按需下载。
- * sherpa-onnx 只吃文件路径，所以落到 filesDir/asr-models/vad/。
+ * Silero VAD（语音切句，629 KB）在构建时下载、打包进 assets/asr-models/vad/，
+ * 首次用到时拷到 filesDir/asr-models/vad/ —— sherpa-onnx 只吃文件路径。
+ * 换版本只改 app/build.gradle.kts 里的 vadUrl / vadSha256。
  */
 object VadModelSpec {
     const val fileName = "silero_vad.onnx"
-    const val bytes = 643_854L
-
-    /**
-     * 这个文件没有 HF 仓库（只有 GitHub release 的 asr-models 标签下有一份），
-     * 和模型下载源无关，固定走 GitHub（支持 Range 续传）。
-     */
-    const val url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx"
+    const val assetPath = "asr-models/vad/silero_vad.onnx"
 }

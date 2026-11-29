@@ -3,6 +3,7 @@ package com.aurora.music.data.subtitle
 import android.content.Context
 import android.util.Log
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
 import kotlinx.coroutines.CoroutineScope
@@ -126,7 +127,7 @@ class AsrModelStore(private val context: Context) {
                         done = achievedBytes(spec)
                     }
                 }
-                // 顺手把 0.6 MB 的 VAD 也准备好，开字幕时不用再等网络
+                // 顺手把 VAD 从 assets 铺到模型目录（629 KB，一瞬）
                 runCatching { ensureVadModel() }
                 if (isInstalled(spec)) {
                     _states.value += spec.id to ModelState.Installed
@@ -209,17 +210,39 @@ class AsrModelStore(private val context: Context) {
         _states.value += spec.id to ModelState.NotInstalled
     }
 
+    /** VAD 只有 629 KB，但可能被多个会话同时要；串行化，避免两个句柄写同一个 .part。 */
+    private val vadLock = Mutex()
+
     /**
-     * VAD（语音切句）模型也不进安装包：首次用到时下载（629 KB），
-     * 下载失败返回目标路径，由调用方判断文件是否存在并提示。
+     * VAD（语音切句）模型随 APK 打包（构建时下载，见 app/build.gradle.kts），
+     * 首次用到时铺到模型目录。大小和 APK 里那份不一致（旧版本留下的半截文件，
+     * 或者以后换了新模型）就重新铺——坏文件交给 sherpa-onnx 会直接 abort 进程
+     * （Protobuf parsing failed），没有任何机会提示。
      */
     suspend fun ensureVadModel(): File = withContext(Dispatchers.IO) {
-        val f = asrVadModelFile(context)
-        if (f.isFile && f.length() > 0) return@withContext f
-        f.parentFile?.mkdirs()
-        runCatching {
-            fetchFile(VadModelSpec.url, f) { /* 0.6 MB，进度可以忽略 */ }
-        }.onFailure { Log.w(TAG, "download vad failed", it) }
-        f
+        vadLock.withLock {
+            val f = asrVadModelFile(context)
+            val expected = vadAssetBytes()
+            if (f.isFile && (expected <= 0 || f.length() == expected)) return@withLock f
+            f.parentFile?.mkdirs()
+            val tmp = File(f.parentFile, f.name + ".part")
+            runCatching {
+                context.assets.open(VadModelSpec.assetPath).use { input ->
+                    FileOutputStream(tmp).use { output -> input.copyTo(output) }
+                }
+                if (expected > 0 && tmp.length() != expected) {
+                    throw IOException("vad asset truncated: ${tmp.length()}/$expected")
+                }
+                if (!tmp.renameTo(f)) {
+                    f.delete()
+                    if (!tmp.renameTo(f)) throw IOException("无法写入 ${f.name}")
+                }
+            }.onFailure { Log.w(TAG, "install vad from assets failed", it) }
+            f
+        }
     }
+
+    /** APK 里那份 VAD 的确切大小（onnx 不压缩，可以直接问 asset 要长度）。 */
+    private fun vadAssetBytes(): Long =
+        runCatching { context.assets.openFd(VadModelSpec.assetPath).use { it.length } }.getOrDefault(-1L)
 }

@@ -1452,6 +1452,52 @@ fun Ios5App() {
                                         confirm = { confirm(it) },
                                     )
                                 }
+                                Ios5Routes.SETTINGS_AI -> {
+                                    com.aurora.music.ui.screens.settings.AiSettingsScreen(
+                                        contentPadding = PaddingValues(0.dp),
+                                        onBack = { tabNav.pop() },
+                                        onOpenLocal = { tabNav.push(Ios5Routes.SETTINGS_AI_LOCAL) },
+                                        onOpenOnline = { tabNav.push(Ios5Routes.SETTINGS_AI_ONLINE) },
+                                        onOpenAsr = { tabNav.push(Ios5Routes.SETTINGS_AI_ASR) },
+                                        onOpenTask = { id -> tabNav.push(Ios5Routes.aiTask(id)) },
+                                    )
+                                }
+                                Ios5Routes.SETTINGS_AI_LOCAL -> {
+                                    com.aurora.music.ui.screens.settings.LocalLlmSettingsScreen(
+                                        contentPadding = PaddingValues(0.dp),
+                                        onBack = { tabNav.pop() },
+                                    )
+                                }
+                                Ios5Routes.SETTINGS_AI_ONLINE -> {
+                                    com.aurora.music.ui.screens.settings.OnlineLlmSettingsScreen(
+                                        contentPadding = PaddingValues(0.dp),
+                                        onBack = { tabNav.pop() },
+                                        onEdit = { id -> tabNav.push(Ios5Routes.aiOnlineEdit(id)) },
+                                    )
+                                }
+                                Ios5Routes.SETTINGS_AI_ONLINE_EDIT -> {
+                                    com.aurora.music.ui.screens.settings.OnlineLlmEditScreen(
+                                        contentPadding = PaddingValues(0.dp),
+                                        onBack = { tabNav.pop() },
+                                        configId = parsed.query["configId"].orEmpty(),
+                                    )
+                                }
+                                Ios5Routes.SETTINGS_AI_ASR -> {
+                                    com.aurora.music.ui.screens.settings.AsrModelSettingsScreen(
+                                        contentPadding = PaddingValues(0.dp),
+                                        onBack = { tabNav.pop() },
+                                    )
+                                }
+                                Ios5Routes.SETTINGS_AI_TASK -> {
+                                    com.aurora.music.ui.screens.settings.AiTaskSettingsScreen(
+                                        contentPadding = PaddingValues(0.dp),
+                                        onBack = { tabNav.pop() },
+                                        taskId = parsed.query["task"].orEmpty(),
+                                        onOpenPrompt = { tabNav.push(Ios5Routes.SETTINGS_INTRO_PROMPT) },
+                                        onOpenVoice = { tabNav.push(Ios5Routes.SETTINGS_INTRO_VOICE) },
+                                        onOpenLog = { tabNav.push(Ios5Routes.SETTINGS_INTRO_LOG) },
+                                    )
+                                }
                                 Ios5Routes.HISTORY -> {
                                     com.aurora.music.ui.screens.stats.ListeningHistoryScreen(
                                         contentPadding = PaddingValues(0.dp),

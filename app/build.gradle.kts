@@ -133,12 +133,17 @@ android {
         named("main") {
             // Offline AutoEq database, regenerated from third_party/AutoEq on every build.
             assets.srcDir(layout.buildDirectory.dir("generated/autoeq"))
+            // Silero VAD（629 KB），构建时下载，不进 git。
+            assets.srcDir(layout.buildDirectory.dir("generated/vad-assets"))
         }
     }
     androidResources {
         // The AutoEq blobs asset is read on demand with positioned reads straight
         // from the APK, which requires it to be stored uncompressed.
         noCompress += "aeq"
+        // VAD 需要 openFd().length 拿到确切大小（判断私有目录里那份是不是旧的），
+        // 压缩过的 asset 只能顺序读。
+        noCompress += "onnx"
     }
     packaging {
         resources {
@@ -230,6 +235,49 @@ val fetchSherpaAar by tasks.registering {
 tasks.matching {
     it.name == "preBuild" || it.name.matches(Regex("check.*AarMetadata"))
 }.configureEach { dependsOn(fetchSherpaAar) }
+
+// ---- Silero VAD (629 KB): downloaded at build time, not stored in git ----
+// 字幕切句用的 VAD 只有一个文件，但它是 native 直接加载的，坏文件会让进程 abort，
+// 所以干脆打进 APK。仓库里只留 URL 和 SHA-256：换版本改这两行即可，
+// 国内镜像可用 -PvadUrl=... 覆盖（例如 ghproxy 前缀）。
+val vadSha256 = "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"
+val vadUrl = (findProperty("vadUrl") as String?)
+    ?: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx"
+val vadAssetFile = layout.buildDirectory.dir("generated/vad-assets")
+    .get().asFile.resolve("asr-models/vad/silero_vad.onnx")
+
+val fetchVadModel by tasks.registering {
+    description = "Downloads and verifies the Silero VAD model bundled with offline subtitles."
+    group = "build"
+    outputs.file(vadAssetFile)
+    outputs.upToDateWhen { vadAssetFile.isFile && sha256Of(vadAssetFile) == vadSha256 }
+    doLast {
+        if (vadAssetFile.isFile && sha256Of(vadAssetFile) == vadSha256) return@doLast
+        vadAssetFile.parentFile.mkdirs()
+        val part = File(temporaryDir, vadAssetFile.name + ".part")
+        part.parentFile?.mkdirs()
+        logger.lifecycle("Downloading Silero VAD (629 KB): $vadUrl")
+        val conn = URI(vadUrl).toURL().openConnection().apply {
+            connectTimeout = 30_000
+            readTimeout = 120_000
+            setRequestProperty("User-Agent", "nostalgiaPod-build")
+        }
+        conn.getInputStream().use { input ->
+            part.outputStream().use { out -> input.copyTo(out) }
+        }
+        val actual = sha256Of(part)
+        if (actual != vadSha256) {
+            throw GradleException(
+                "Silero VAD checksum mismatch: expected $vadSha256, got $actual. " +
+                    "Delete ${part.absolutePath} and retry (or pass -PvadUrl=<mirror>)."
+            )
+        }
+        Files.move(part.toPath(), vadAssetFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        logger.lifecycle("Silero VAD ready: ${vadAssetFile.absolutePath}")
+    }
+}
+
+tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(fetchVadModel) }
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")

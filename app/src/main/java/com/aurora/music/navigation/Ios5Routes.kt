@@ -103,6 +103,16 @@ object Ios5Routes {
     const val SETTINGS_INTRO_VOICE = "settings_intro_voice"
     const val SETTINGS_INTRO_LOG = "settings_intro_log"
 
+    // ---- AI 智能 ----
+    const val SETTINGS_AI = "settings_ai"
+    const val SETTINGS_AI_LOCAL = "settings_ai_local"
+    const val SETTINGS_AI_ONLINE = "settings_ai_online"
+    const val SETTINGS_AI_ONLINE_EDIT = "settings_ai_online_edit"
+    fun aiOnlineEdit(id: String) = "$SETTINGS_AI_ONLINE_EDIT?configId=${Uri.encode(id)}"
+    const val SETTINGS_AI_ASR = "settings_ai_asr"
+    const val SETTINGS_AI_TASK = "settings_ai_task"
+    fun aiTask(taskId: String) = "$SETTINGS_AI_TASK?task=${Uri.encode(taskId)}"
+
     // ---- library tools (folded into Settings, were drawer/top-level entries) ----
     const val HISTORY = "history"
     const val STATS = "stats"

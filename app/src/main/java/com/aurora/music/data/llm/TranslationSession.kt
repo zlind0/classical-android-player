@@ -2,7 +2,6 @@ package com.aurora.music.data.llm
 
 import android.os.SystemClock
 import android.util.Log
-import com.aurora.music.data.llm.service.LlmClient
 import com.aurora.music.data.llm.service.LlmLoadStatus
 import com.aurora.music.data.subtitle.DecodedPcmWindow
 import com.aurora.music.data.subtitle.SubtitleCue
@@ -52,9 +51,7 @@ object TranslationUiMemory {
  */
 class TranslationSession(
     private val cuesProvider: () -> List<SubtitleCue>,
-    private val client: LlmClient,
-    private val spec: LlmModelSpec,
-    private val prefs: LlmGenerationPrefs,
+    private val backend: TranslationBackend,
     private val targetAudioSec: Int,
     private val targetLanguage: String,
     /** 提前翻译时间（秒）：后台预翻至少覆盖当前位置之后这么久，且至少一句。 */
@@ -109,7 +106,7 @@ class TranslationSession(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val position = MutableStateFlow(0f)
-    private val _state = MutableStateFlow(UiState(modelTitle = spec.shortTitle))
+    private val _state = MutableStateFlow(UiState(modelTitle = backend.modelTitle))
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     private val cache = LinkedHashMap<String, String>()
@@ -166,7 +163,7 @@ class TranslationSession(
     fun start() {
         if (loopJob != null) return
         // 点开翻译就开始在 :llm 进程里加载模型，不用等第一句字幕出来。
-        client.load(spec, prefs)
+        backend.prepare()
         loopJob = scope.launch {
             loadPersistedPlan()
             runLoop()
@@ -191,13 +188,13 @@ class TranslationSession(
             val chunk = Chunk(e.startMs, e.endMs, "", -1, -1)
             plan[e.startMs] = chunk
             lastEnd = e.endMs
-            if (e.modelId == spec.id && e.lang == language) cache[chunk.key] = e.text
+            if (e.modelId == backend.modelId && e.lang == language) cache[chunk.key] = e.text
             seeded++
         }
         LlmDebug.i(
             TAG,
             "loaded $seeded/${entries.size} persisted chunks " +
-                "model=${spec.id} lang=$language",
+                "model=${backend.modelId} lang=$language",
         )
     }
 
@@ -229,7 +226,7 @@ class TranslationSession(
         while (scope.isActive) {
             // 切后台后不再提交新请求，心跳也停了，服务端 30 秒后就能卸载模型；
             // 回到前台（30 秒内引擎还在）时会从这里继续。
-            if (!client.isActive) {
+            if (!backend.isActive) {
                 delay(500)
                 continue
             }
@@ -259,14 +256,14 @@ class TranslationSession(
                 activeKey = null
                 nextSlice = null
                 skipKey = null
-                val load = client.state.value
+                val load = backend.loadStatus
                 when {
-                    load.load == LlmLoadStatus.ERROR -> publish(
+                    load == LlmLoadStatus.ERROR -> publish(
                         Status.ERROR,
                         "",
-                        load.message.ifBlank { "模型加载失败" },
+                        backend.loadMessage.ifBlank { "模型加载失败" },
                     )
-                    load.load == LlmLoadStatus.LOADING -> publish(
+                    load == LlmLoadStatus.LOADING -> publish(
                         Status.LOADING,
                         "",
                         "正在加载模型…",
@@ -383,7 +380,7 @@ class TranslationSession(
         failed.remove(key)
         if (visible && activeKey == key) {
             // 模型通常已经常驻，别把每个新块的准备阶段都显示成「加载模型」。
-            val loadingModel = client.state.value.load != LlmLoadStatus.READY
+            val loadingModel = backend.loadStatus != LlmLoadStatus.READY
             publish(Status.LOADING, "", if (loadingModel) "正在加载模型…" else "正在准备这一段…")
         }
         // 诊断用：把「准备这一段」拆成 切片 / 等上一段收尾+建会话 / 音频编码+首个 token。
@@ -395,14 +392,17 @@ class TranslationSession(
         val job = scope.launch {
             try {
                 // 优先从字幕管线已解码的 PCM 窗口里切出内存 WAV，不落盘；窗口未覆盖时再局部解码这一段。
-                val wavBytes = slices.sliceWav(key, chunk.start, chunk.end, pcmWindow)
-                    ?: throw IllegalStateException("这一段没有可读取的音频")
+                val wavBytes = if (backend.requiresAudio) {
+                    slices.sliceWav(key, chunk.start, chunk.end, pcmWindow)
+                        ?: throw IllegalStateException("这一段没有可读取的音频")
+                } else {
+                    null
+                }
                 tSlice.set(SystemClock.elapsedRealtime())
                 val prompt = buildPrompt()
-                val result = client.translate(
-                    spec = spec,
-                    prefs = prefs,
+                val result = backend.translate(
                     wavBytes = wavBytes,
+                    sourceText = sourceTextFor(chunk),
                     prompt = prompt,
                     onReady = {
                         tReady.compareAndSet(0, SystemClock.elapsedRealtime())
@@ -424,7 +424,7 @@ class TranslationSession(
                 // 写在 publish 之前，几毫秒的 IO 换「一完成就是永久事实」。
                 store?.let { s ->
                     runCatching {
-                        s.put(chunk.startMs, chunk.endMs, result, spec.id, language)
+                        s.put(chunk.startMs, chunk.endMs, result, backend.modelId, language)
                     }.onFailure {
                         Log.w(TAG, "persist chunk $key failed", it)
                     }
@@ -498,7 +498,7 @@ class TranslationSession(
             status = lastStatus,
             text = lastText,
             message = lastMessage,
-            modelTitle = spec.shortTitle,
+            modelTitle = backend.modelTitle,
             currentSlice = if (debug) {
                 activeChunk?.let { SliceInfo(it.start, it.end, sliceState(it)) }
             } else {
@@ -525,7 +525,19 @@ class TranslationSession(
     private val language: String get() = targetLanguage.ifBlank { "简体中文" }
 
     private fun buildPrompt(): String {
-        return "请把这段有声书语音翻译成$language。只输出译文，不要原文、不要解释、不要加引号。"
+        return if (backend.requiresAudio) {
+            "请把这段有声书语音翻译成$language。只输出译文，不要原文、不要解释、不要加引号。"
+        } else {
+            "请把下面这段有声书字幕翻译成$language。只输出译文，不要原文、不要解释、不要加引号。"
+        }
+    }
+
+    /** 文字翻译模式用；从缓存恢复的块没有 sourceText，需要按区间从当前字幕里取。 */
+    private fun sourceTextFor(chunk: Chunk): String {
+        if (chunk.sourceText.isNotBlank()) return chunk.sourceText
+        return normalizeCues(cuesProvider())
+            .filter { it.end > chunk.start && it.start < chunk.end }
+            .joinToString(" ") { it.text }
     }
 
     /**

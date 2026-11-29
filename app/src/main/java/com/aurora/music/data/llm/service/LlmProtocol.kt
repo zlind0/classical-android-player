@@ -11,6 +11,9 @@ object LlmProtocol {
     /** 心跳：翻译界面在前台时每 5 秒一次，服务端 30 秒收不到就自动卸载模型。 */
     const val MSG_PING = 5
 
+    /** 纯文字生成：歌曲介绍 / 文字翻译，不带音频。 */
+    const val MSG_GENERATE = 6
+
     // service -> client
     const val CB_STATE = 10
     const val CB_READY = 11
@@ -39,6 +42,7 @@ object LlmProtocol {
     const val KEY_AUDIO_SHM = "audio_shm"
     const val KEY_AUDIO_PIPE = "audio_pipe"
     const val KEY_PROMPT = "prompt"
+    const val KEY_SYSTEM = "system"
     const val KEY_STATE = "state"
     const val KEY_MESSAGE = "message"
     const val KEY_TOKEN = "token"

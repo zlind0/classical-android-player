@@ -457,15 +457,6 @@ fun SettingsTab(
     val context = androidx.compose.ui.platform.LocalContext.current
     val container = (context.applicationContext as AuroraApplication).container
     val session by container.settingsStore.session.collectAsStateWithLifecycle(initialValue = null)
-    // 多模态大模型一行的灰色副标题：显示当前实际在用的模型名字。
-    val llmPrefs by container.settingsStore.multimodalPrefs.collectAsStateWithLifecycle(
-        initialValue = com.aurora.music.data.SettingsStore.MultimodalPrefs(),
-    )
-    val llmStates by container.llmModels.states.collectAsStateWithLifecycle()
-    val activeLlm = remember(llmPrefs.modelId, llmStates) {
-        container.llmModels.pickUsable(llmPrefs.modelId)
-    }
-    val llmSubtitle = activeLlm?.let { "采用 ${it.shortTitle}" } ?: "尚未下载模型"
     Column(Modifier.fillMaxSize()) {
         Ios5NavBar(title = "设置")
         LazyColumn(
@@ -527,11 +518,16 @@ fun SettingsTab(
                     Ios5Cell(title = "有声书来源", subtitle = "目录 / 扫描", onClick = { onOpen(Ios5Routes.SETTINGS_AUDIOBOOK_SOURCES) })
                     Ios5CellDivider()
                     Ios5Cell(title = "有声书设置", subtitle = "共存 / 步长 / 跳过", onClick = { onOpen(Ios5Routes.SETTINGS_AUDIOBOOK) })
-                    // 本地大模型需要 API 24+ 且 64 位设备，老机型直接不显示入口。
-                    if (com.aurora.music.data.llm.LlmCapability.isSupported) {
-                        Ios5CellDivider()
-                        Ios5Cell(title = "多模态大模型", subtitle = llmSubtitle, onClick = { onOpen(Ios5Routes.SETTINGS_MULTIMODAL) })
-                    }
+                }
+            }
+            item {
+                Ios5SectionTitle("智能")
+                Ios5Group(Modifier.padding(horizontal = 12.dp)) {
+                    Ios5Cell(
+                        title = "AI智能",
+                        subtitle = "模型管理 / 任务配置",
+                        onClick = { onOpen(Ios5Routes.SETTINGS_AI) },
+                    )
                 }
             }
             item {
@@ -544,8 +540,6 @@ fun SettingsTab(
                     Ios5Cell(title = "Sonic", onClick = { onOpen(Ios5Routes.SETTINGS_SONIC) })
                     Ios5CellDivider()
                     Ios5Cell(title = "可视化", onClick = { onOpen(Ios5Routes.SETTINGS_VISUALIZER) })
-                    Ios5CellDivider()
-                    Ios5Cell(title = "歌曲介绍", subtitle = "电台式解说", onClick = { onOpen(Ios5Routes.SETTINGS_INTRO) })
                 }
             }
             item {
