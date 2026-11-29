@@ -139,6 +139,9 @@ class RemoteLibraryManager(
     /** 每一台设备的最近一次快照（含 offline），UI 直接读。 */
     private val payloads = ConcurrentHashMap<String, RemoteLibrarySnapshot>()
 
+    /** 冷启动时先不做昂贵的 toLibrary 重建，等本机曲库加载完再打开。 */
+    @Volatile private var rebuildAllowed = false
+
     /**
      * 端点连续失败次数。
      * 切换传输方式时旧端点会先失败一次，如果立刻判离线，资料库会整段消失再出现；
@@ -263,10 +266,17 @@ class RemoteLibraryManager(
             loadCachedPayloads()
             loadRecents()
             loadRandomStore()
+            // 远程资料库是次要内容：先让本机曲库和首屏跑完，再做整份目录的 toLibrary 映射
+            //（每台设备都要重建歌曲/专辑/艺人/封面，冷启动时非常吃 CPU）。
+            delay(2_500)
+            rebuildAllowed = true
+            rebuildLibraries()
+            delay(1_000)
             syncLoop()
         }
         // 用户下载/删除后，资料库里“只存在于本地”的条目要立刻出现在原设备页面下。
-        scope.launch { downloads.records.collect { rebuildLibraries() } }
+        // 启动阶段先不重建：延后的那次 rebuildLibraries 会读取最新的下载记录。
+        scope.launch { downloads.records.collect { if (rebuildAllowed) rebuildLibraries() } }
     }
 
     // ---- 同步 ----
@@ -686,11 +696,7 @@ class RemoteLibraryManager(
 
     private fun rebuildLibraries() {
         // 播放/预取用的虚拟 URL 需要知道每台设备当前该走哪个端点。
-        payloads.values.forEach { cached ->
-            if (cached.host.isNotBlank() && cached.port > 0) {
-                RemoteMediaCache.setEndpoint(cached.deviceId, "http://${cached.host}:${cached.port}")
-            }
-        }
+        applyEndpoints()
         // 中继/局域网图标：集合内容变化时才更新，StateFlow 会按相等性去重。
         _relayDevices.value = payloads.values
             .filter { it.relay }
@@ -1970,7 +1976,17 @@ class RemoteLibraryManager(
             if (c.deviceId.isNotBlank()) payloads[c.deviceId] = c
         }
         pruneExpired()
-        rebuildLibraries()
+        // 播放/预取用的端点要立刻可用；昂贵的目录映射交给延后的 rebuildLibraries。
+        applyEndpoints()
+    }
+
+    /** 播放/预取用的虚拟 URL 需要知道每台设备当前该走哪个端点。 */
+    private fun applyEndpoints() {
+        payloads.values.forEach { cached ->
+            if (cached.host.isNotBlank() && cached.port > 0) {
+                RemoteMediaCache.setEndpoint(cached.deviceId, "http://${cached.host}:${cached.port}")
+            }
+        }
     }
 
     private fun migrateLegacyJson() {

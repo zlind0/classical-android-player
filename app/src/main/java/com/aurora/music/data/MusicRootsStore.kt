@@ -311,9 +311,11 @@ class MusicRootsStore(
     fun songsOf(rootId: Long): List<Song> {
         val rows = readIndex(rootId)
         if (rows.isEmpty()) return emptyList()
-        val covers = albumCovers(rows)
+        val albumKeys = HashMap<String, String>()
+        fun albumKeyOf(title: String) = albumKeys.getOrPut(title) { fileAlbumKey(title) }
+        val covers = albumCovers(rows, ::albumKeyOf)
         val (av, un) = rows.partition { it.available }
-        return (av + un).map { r -> r.toSong().copy(artworkUrl = resolveArtwork(r, covers)) }
+        return (av + un).map { r -> r.toSong().copy(artworkUrl = resolveArtwork(r, covers, ::albumKeyOf)) }
     }
 
     /** 专辑曲目标准序（路径序），与 merge 预计算同一份顺序，序号对齐。O(1) 缓存过滤。 */
@@ -324,9 +326,12 @@ class MusicRootsStore(
     private fun rebuildCache() {
         val enabled = _roots.value.filter { it.enabled }.map { it.id }.toSet()
         val rows = _trackRows.value.filterKeys { it in enabled }.values.flatten()
-        val covers = albumCovers(rows)
+        // 同一张专辑/同一个艺人名会出现在成百上千行里，key 只算一次。
+        val albumKeys = HashMap<String, String>()
+        fun albumKeyOf(title: String) = albumKeys.getOrPut(title) { fileAlbumKey(title) }
+        val covers = albumCovers(rows, ::albumKeyOf)
         val (av, un) = rows.partition { it.available }
-        cachedSongs = (av + un).map { r -> r.toSong().copy(artworkUrl = resolveArtwork(r, covers)) }
+        cachedSongs = (av + un).map { r -> r.toSong().copy(artworkUrl = resolveArtwork(r, covers, ::albumKeyOf)) }
         val availSongs = cachedSongs.filter { it.available }
         cachedAlbums = availSongs.groupBy { it.albumId }
             .map { (aid, ts) ->
@@ -361,9 +366,14 @@ class MusicRootsStore(
      * 都没有内嵌图则用专辑目录下随机一张 jpg；再没有就是空（UI 默认图兜底）。
      * 目录只用于找图，不参与分类。
      */
-    private fun albumCovers(rows: List<ScannedTrack>): Map<String, String> =
-        rows.groupBy { fileAlbumKey(it.album) }.mapValues { (aid, rs) ->
-            val ordered = rs.sortedBy { it.path.lowercase() }
+    private fun albumCovers(rows: List<ScannedTrack>): Map<String, String> {
+        val keys = HashMap<String, String>()
+        return albumCovers(rows) { t -> keys.getOrPut(t) { fileAlbumKey(t) } }
+    }
+
+    private fun albumCovers(rows: List<ScannedTrack>, albumKeyOf: (String) -> String): Map<String, String> =
+        rows.groupBy { albumKeyOf(it.album) }.mapValues { (aid, rs) ->
+            val ordered = rs.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.path })
             val withArt = ordered.filter { it.artMd5.isNotBlank() }
             if (withArt.isNotEmpty()) {
                 val pick = withArt[kotlin.math.abs(aid.hashCode()) % withArt.size]
@@ -381,9 +391,13 @@ class MusicRootsStore(
      * 没有则 fallback 到专辑封面；专辑也没有则保留行内目录封面/空（UI 默认图兜底）。
      * 展示层直读缓存 URI，不预检存在。
      */
-    private fun resolveArtwork(row: ScannedTrack, covers: Map<String, String>): String {
+    private fun resolveArtwork(
+        row: ScannedTrack,
+        covers: Map<String, String>,
+        albumKeyOf: (String) -> String,
+    ): String {
         if (row.artMd5.isNotBlank()) return TrackArtworkCache.contentUri(context, row.artMd5)
-        val albumArt = covers[fileAlbumKey(row.album)]
+        val albumArt = covers[albumKeyOf(row.album)]
         if (!albumArt.isNullOrBlank()) return albumArt
         return row.artworkUrl
     }

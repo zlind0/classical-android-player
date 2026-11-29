@@ -24,6 +24,9 @@ import java.util.concurrent.ConcurrentHashMap
 object TrackArtworkCache {
 
     private val mem = ConcurrentHashMap<String, String>()
+    // artMd5 → file:// URI。启动重建曲库时同一张封面会被几千首歌反复查，
+    // 缓存后不必每首都走一遍 Uri.fromFile 的路径编码。
+    private val uriByMd5 = ConcurrentHashMap<String, String>()
     private val MD5_RE = Regex("[0-9a-f]{32}")
 
     private fun rootDir(context: Context): File =
@@ -43,8 +46,15 @@ object TrackArtworkCache {
     }
 
     private fun md5Hex(bytes: ByteArray): String {
-        val md = MessageDigest.getInstance("MD5")
-        return md.digest(bytes).joinToString("") { "%02x".format(it) }
+        val digest = MessageDigest.getInstance("MD5").digest(bytes)
+        val hex = "0123456789abcdef"
+        val out = CharArray(digest.size * 2)
+        for (i in digest.indices) {
+            val v = digest[i].toInt() and 0xff
+            out[i * 2] = hex[v ushr 4]
+            out[i * 2 + 1] = hex[v and 0x0f]
+        }
+        return String(out)
     }
 
     /** 内存命中才返回（同步快查，无 IO 阻塞）；未命中返回 ""，调用方用 song.artworkUrl。 */
@@ -76,7 +86,10 @@ object TrackArtworkCache {
     /** 行内 artMd5 → 内容文件 URI（不预检存在，供展示层直接用；缺失由默认图兜底）。 */
     fun contentUri(context: Context, artMd5: String): String {
         if (!artMd5.matches(MD5_RE)) return ""
-        return runCatching { Uri.fromFile(contentFile(context, artMd5)).toString() }.getOrDefault("")
+        uriByMd5[artMd5]?.let { return it }
+        val uri = runCatching { Uri.fromFile(contentFile(context, artMd5)).toString() }.getOrDefault("")
+        if (uri.isNotEmpty()) uriByMd5[artMd5] = uri
+        return uri
     }
 
     /**

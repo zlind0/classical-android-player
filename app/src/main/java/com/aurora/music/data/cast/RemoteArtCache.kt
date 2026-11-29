@@ -29,14 +29,28 @@ object RemoteArtCache {
     private fun root(context: Context): File =
         File(context.applicationContext.filesDir, "remote_library/art")
 
+    // deviceId/key → sha1 文件名。toLibrary 每次重建都会对同一批封面重复算哈希，
+    // 缓存后省掉 MessageDigest + 十六进制格式化。
+    private val hashCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val deviceDirCache = java.util.concurrent.ConcurrentHashMap<String, File>()
+
     private fun deviceDir(context: Context, deviceId: String): File {
-        val dir = File(root(context), sha1(deviceId))
-        if (!dir.isDirectory) runCatching { dir.mkdirs() }
-        return dir
+        val base = root(context)
+        val key = "${base.absolutePath}|$deviceId"
+        return deviceDirCache.getOrPut(key) {
+            val dir = File(base, sha1(deviceId))
+            if (!dir.isDirectory) runCatching { dir.mkdirs() }
+            dir
+        }
     }
 
-    private fun fileFor(context: Context, deviceId: String, key: String): File =
-        File(deviceDir(context, deviceId), sha1("$deviceId|$key") + ".img")
+    private fun fileFor(context: Context, deviceId: String, key: String): File {
+        val cacheKey = "$deviceId|$key"
+        // 上限保护：超大远端库也不至于把哈希表撑爆，超了就整体重建。
+        if (hashCache.size > 20_000) hashCache.clear()
+        val name = hashCache.getOrPut(cacheKey) { sha1(cacheKey) }
+        return File(deviceDir(context, deviceId), "$name.img")
+    }
 
     /** 已缓存返回 file://，否则原 URL（在线时由 Coil 先显示，随后被后台下载替换）。 */
     fun cachedOrRemote(context: Context, deviceId: String, key: String, url: String): String {
@@ -102,7 +116,14 @@ object RemoteArtCache {
     }
 
     private fun sha1(s: String): String = runCatching {
-        MessageDigest.getInstance("SHA-1").digest(s.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
+        val digest = MessageDigest.getInstance("SHA-1").digest(s.toByteArray(Charsets.UTF_8))
+        val hex = "0123456789abcdef"
+        val out = CharArray(digest.size * 2)
+        for (i in digest.indices) {
+            val v = digest[i].toInt() and 0xff
+            out[i * 2] = hex[v ushr 4]
+            out[i * 2 + 1] = hex[v and 0x0f]
+        }
+        String(out)
     }.getOrDefault(s.hashCode().toString())
 }
