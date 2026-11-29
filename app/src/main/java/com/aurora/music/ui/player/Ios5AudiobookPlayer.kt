@@ -195,7 +195,9 @@ fun Ios5AudiobookPlayerPage(
     }
 
     // 翻译需要 ASR 给出的句级边界；字幕层没开也照样在后台转写。
-    val captionsOn = (showSubs || showTranslate) && subtitleTask.localEnabled
+    // 字幕只有本地离线 ASR 一条链路，不看 AiTaskPrefs.localEnabled（那个开关只对
+    // 大模型任务有意义，字幕页已经不提供）；是否提供字幕由 SubtitlePrefs.enabled 决定。
+    val captionsOn = showSubs || showTranslate
     // 翻译只能在 ASR 已经识别出来的句子范围内提前翻，所以开着翻译时让字幕的
     // 提前识别量至少追上「提前翻译时间」（多留 30 秒给 VAD 收尾和句子闭合）。
     val asrLookAhead = if (showTranslate) {

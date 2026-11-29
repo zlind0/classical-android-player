@@ -109,8 +109,10 @@ private fun onlineSummary(configs: List<OnlineLlmConfig>): String {
     return "已配置 ${default.name} · ${default.model}$extra"
 }
 
-private fun taskSummary(prefs: AiTaskPrefs, placeholder: Boolean): String {
+private fun taskSummary(prefs: AiTaskPrefs, placeholder: Boolean, taskId: String = ""): String {
     if (placeholder) return "预留配置口子，功能稍后接入"
+    // 字幕只跑本地离线 ASR，不参与本地 / 在线大模型的路由，别显示成「仅本地模型」。
+    if (taskId == AiTaskId.AUDIOBOOK_SUBTITLE) return "本地离线语音识别"
     val where = when {
         prefs.localEnabled && prefs.onlineEnabled && prefs.preferOnline -> "在线优先，失败降级本地"
         prefs.localEnabled && prefs.onlineEnabled -> "本地优先，失败可转在线"
@@ -152,12 +154,12 @@ fun AiSettingsScreen(
                 if (index > 0) Ios5CellDivider()
                 AiNavRow(
                     title = entry.title,
-                    subtitle = taskSummary(tasks[entry.id] ?: AiTaskPrefs(), entry.placeholder),
+                    subtitle = taskSummary(tasks[entry.id] ?: AiTaskPrefs(), entry.placeholder, entry.id),
                     onClick = { onOpenTask(entry.id) },
                 )
             }
         }
-        ios5FootNote("模型管理只负责下载与连接；每个任务单独选择用本地还是在线模型。在线优先时，网络不可用或连接超时会自动降级到本地模型。")
+        ios5FootNote("模型管理只负责下载与连接；每个任务单独选择用本地还是在线模型。在线优先时，网络不可用或连接超时会自动降级到本地模型。有声书字幕是本地离线识别，固定使用「语音转文字小模型」。")
         item { Spacer(Modifier.height(contentPadding.calculateBottomPadding())) }
     }
 }
@@ -655,73 +657,81 @@ fun AiTaskSettingsScreen(
             }
         }
 
-        ios5Section("运行位置") {
-            Ios5SwitchRow(
-                title = "允许本地模型",
-                subtitle = if (activeLlm != null) "当前：${activeLlm.title}" else "还没有可用的本地模型",
-                checked = prefs.localEnabled,
-                onCheckedChange = { save(prefs.copy(localEnabled = it)) },
-            )
-            Ios5CellDivider()
-            Ios5SwitchRow(
-                title = "允许在线模型",
-                subtitle = if (configs.any { it.configured }) "已配置 ${configs.count { it.configured }} 条在线配置" else "还没有配置在线端点",
-                checked = prefs.onlineEnabled,
-                onCheckedChange = { save(prefs.copy(onlineEnabled = it)) },
-            )
-            if (prefs.localEnabled && prefs.onlineEnabled) {
+        // 字幕是纯本地离线 ASR（sherpa-onnx），没有 LLM 参与，所以不显示
+        // 「运行位置 / 在线配置 / 推理参数」这些只对大模型有意义的项。
+        //
+        // TODO(在线 ASR)：以后在这里接入在线语音识别——恢复本段 UI（在线端点、
+        //  优先顺序、失败降级），由 prefs.onlineEnabled / preferOnline 决定走本地
+        //  sherpa-onnx 还是在线 ASR，并在 SubtitleSession 里加对应的在线识别后端。
+        if (taskId != AiTaskId.AUDIOBOOK_SUBTITLE) {
+            ios5Section("运行位置") {
+                Ios5SwitchRow(
+                    title = "允许本地模型",
+                    subtitle = if (activeLlm != null) "当前：${activeLlm.title}" else "还没有可用的本地模型",
+                    checked = prefs.localEnabled,
+                    onCheckedChange = { save(prefs.copy(localEnabled = it)) },
+                )
                 Ios5CellDivider()
-                Ios5SegmentRow(
-                    title = "优先使用",
-                    options = listOf("本地模型", "在线模型"),
-                    selected = if (prefs.preferOnline) 1 else 0,
-                    onSelect = { save(prefs.copy(preferOnline = it == 1)) },
+                Ios5SwitchRow(
+                    title = "允许在线模型",
+                    subtitle = if (configs.any { it.configured }) "已配置 ${configs.count { it.configured }} 条在线配置" else "还没有配置在线端点",
+                    checked = prefs.onlineEnabled,
+                    onCheckedChange = { save(prefs.copy(onlineEnabled = it)) },
                 )
-                Ios5StaticText(
-                    if (prefs.preferOnline) "在线优先：断网、连接超时或请求失败时自动降级到本地模型。"
-                    else "本地优先：本地模型失败时再尝试在线模型。",
-                )
-            }
-        }
-
-        if (prefs.onlineEnabled) {
-            ios5Section("在线配置") {
-                configs.forEachIndexed { index, cfg ->
-                    if (index > 0) Ios5CellDivider()
-                    com.aurora.music.ui.ios5.Ios5CheckRow(
-                        title = cfg.name,
-                        subtitle = if (cfg.configured) "${cfg.model} · ${cfg.endpoint}" else "未配置",
-                        checked = prefs.onlineConfigId == cfg.id,
-                        onClick = { save(prefs.copy(onlineConfigId = cfg.id)) },
+                if (prefs.localEnabled && prefs.onlineEnabled) {
+                    Ios5CellDivider()
+                    Ios5SegmentRow(
+                        title = "优先使用",
+                        options = listOf("本地模型", "在线模型"),
+                        selected = if (prefs.preferOnline) 1 else 0,
+                        onSelect = { save(prefs.copy(preferOnline = it == 1)) },
+                    )
+                    Ios5StaticText(
+                        if (prefs.preferOnline) "在线优先：断网、连接超时或请求失败时自动降级到本地模型。"
+                        else "本地优先：本地模型失败时再尝试在线模型。",
                     )
                 }
-                if (!configs.any { it.configured }) {
-                    Ios5CellDivider()
-                    Ios5StaticText("请先到「模型管理 → 在线大模型」填写 endpoint、API Key 和模型。")
+            }
+
+            if (prefs.onlineEnabled) {
+                ios5Section("在线配置") {
+                    configs.forEachIndexed { index, cfg ->
+                        if (index > 0) Ios5CellDivider()
+                        com.aurora.music.ui.ios5.Ios5CheckRow(
+                            title = cfg.name,
+                            subtitle = if (cfg.configured) "${cfg.model} · ${cfg.endpoint}" else "未配置",
+                            checked = prefs.onlineConfigId == cfg.id,
+                            onClick = { save(prefs.copy(onlineConfigId = cfg.id)) },
+                        )
+                    }
+                    if (!configs.any { it.configured }) {
+                        Ios5CellDivider()
+                        Ios5StaticText("请先到「模型管理 → 在线大模型」填写 endpoint、API Key 和模型。")
+                    }
                 }
             }
-        }
 
-        ios5Section("推理参数") {
-            Ios5SliderRow(
-                title = "最大输出 token",
-                valueLabel = "${prefs.maxTokens}",
-                value = prefs.maxTokens.toFloat(),
-                range = 64f..8192f,
-                steps = 126,
-                onValueChangeFinished = {},
-                onValueChange = { v -> save(prefs.copy(maxTokens = (v / 64).roundToInt() * 64)) },
-            )
-            Ios5CellDivider()
-            Ios5SliderRow(
-                title = "采样温度",
-                valueLabel = String.format("%.1f", prefs.temperature),
-                value = prefs.temperature,
-                range = 0f..1.5f,
-                steps = 14,
-                onValueChangeFinished = {},
-                onValueChange = { v -> save(prefs.copy(temperature = (v * 10).roundToInt() / 10f)) },
-            )
+            ios5Section("推理参数") {
+                Ios5SliderRow(
+                    title = "最大输出 token",
+                    valueLabel = "${prefs.maxTokens}",
+                    value = prefs.maxTokens.toFloat(),
+                    range = 64f..8192f,
+                    steps = 126,
+                    onValueChangeFinished = {},
+                    onValueChange = { v -> save(prefs.copy(maxTokens = (v / 64).roundToInt() * 64)) },
+                )
+                Ios5CellDivider()
+                Ios5SliderRow(
+                    title = "采样温度",
+                    valueLabel = String.format("%.1f", prefs.temperature),
+                    value = prefs.temperature,
+                    range = 0f..1.5f,
+                    steps = 14,
+                    onValueChangeFinished = {},
+                    onValueChange = { v -> save(prefs.copy(temperature = (v * 10).roundToInt() / 10f)) },
+                )
+            }
         }
 
         when (taskId) {
@@ -768,7 +778,7 @@ fun AiTaskSettingsScreen(
                     )
                 }
                 subtitleCacheSection(container)
-                ios5FootNote("字幕识别目前使用本地小模型；在线开关先保留给以后接入在线 ASR。")
+                ios5FootNote("字幕识别使用本地语音转文字小模型（sherpa-onnx），不经过大模型，也不联网。")
             }
 
             AiTaskId.AUDIOBOOK_TRANSLATION -> {
