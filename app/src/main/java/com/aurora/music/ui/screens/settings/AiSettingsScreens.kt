@@ -35,6 +35,7 @@ import com.aurora.music.data.AiTaskCatalog
 import com.aurora.music.data.AiTaskId
 import com.aurora.music.data.AiTaskPrefs
 import com.aurora.music.data.AiTranslationMode
+import com.aurora.music.data.MAX_OUTPUT_TOKENS_LIMIT
 import com.aurora.music.data.OnlineLlmConfig
 import com.aurora.music.data.SettingsStore
 import com.aurora.music.data.UnifiedTtsPrefs
@@ -482,10 +483,17 @@ fun AiTaskSettingsScreen(
                     title = "最大输出 token",
                     valueLabel = "${prefs.maxTokens}",
                     value = prefs.maxTokens.toFloat(),
-                    range = 64f..8192f,
-                    steps = 126,
+                    range = 64f..MAX_OUTPUT_TOKENS_LIMIT.toFloat(),
+                    steps = 1560,
                     onValueChangeFinished = {},
-                    onValueChange = { v -> save(prefs.copy(maxTokens = (v / 64).roundToInt() * 64)) },
+                    onValueChange = { v ->
+                        val rounded = if (v >= MAX_OUTPUT_TOKENS_LIMIT - 32) {
+                            MAX_OUTPUT_TOKENS_LIMIT
+                        } else {
+                            (v / 64).roundToInt() * 64
+                        }
+                        save(prefs.copy(maxTokens = rounded.coerceIn(64, MAX_OUTPUT_TOKENS_LIMIT)))
+                    },
                 )
                 Ios5CellDivider()
                 Ios5SliderRow(

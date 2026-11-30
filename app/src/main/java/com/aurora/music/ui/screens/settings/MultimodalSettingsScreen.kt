@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aurora.music.AuroraApplication
+import com.aurora.music.data.MAX_OUTPUT_TOKENS_LIMIT
 import com.aurora.music.data.SettingsStore
 import com.aurora.music.data.llm.LlmDownloadSources
 import com.aurora.music.data.llm.LlmModelCatalog
@@ -237,12 +238,19 @@ fun MultimodalSettingsScreen(
                 title = "最大输出 token",
                 valueLabel = "${prefs.maxOutputTokens}",
                 value = prefs.maxOutputTokens.toFloat(),
-                range = 128f..4096f,
-                steps = 30,
+                range = 128f..MAX_OUTPUT_TOKENS_LIMIT.toFloat(),
+                steps = 780,
                 onValueChangeFinished = {},
                 onValueChange = { v ->
+                    val rounded = if (v >= MAX_OUTPUT_TOKENS_LIMIT - 64) {
+                        MAX_OUTPUT_TOKENS_LIMIT
+                    } else {
+                        (v / 128).roundToInt() * 128
+                    }
                     scope.launch {
-                        container.settingsStore.setMultimodalMaxOutputTokens((v / 128).roundToInt() * 128)
+                        container.settingsStore.setMultimodalMaxOutputTokens(
+                            rounded.coerceIn(128, MAX_OUTPUT_TOKENS_LIMIT),
+                        )
                     }
                 },
             )

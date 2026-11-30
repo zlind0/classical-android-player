@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import com.aurora.music.data.AiTaskId
 import com.aurora.music.data.AiTaskPrefs
+import com.aurora.music.data.MAX_OUTPUT_TOKENS_LIMIT
 import com.aurora.music.data.SettingsStore
 import com.aurora.music.data.llm.service.LlmClient
 import com.aurora.music.data.remote.LlmClient as OnlineLlmClient
@@ -251,7 +252,8 @@ class SongTranslationController(
                     appContext,
                     onlineClient,
                     cfg,
-                    maxTokensFor(count, 32768, prefs),
+                    // 在线模型上下文未知；按输出上限的两倍计算，让设置里的 100k 能真正发出去。
+                    maxTokensFor(count, MAX_OUTPUT_TOKENS_LIMIT * 2, prefs),
                     prefs.temperature,
                 )
             }
@@ -265,7 +267,7 @@ class SongTranslationController(
     }
 
     private fun maxTokensFor(count: Int, contextTokens: Int, prefs: AiTaskPrefs): Int {
-        val wanted = (64 + count * 48).coerceAtMost(16384)
+        val wanted = (64 + count * 48).coerceAtMost(MAX_OUTPUT_TOKENS_LIMIT)
         val floor = prefs.maxTokens.coerceAtLeast(256)
         val cap = (contextTokens / 2).coerceAtLeast(256)
         return maxOf(floor, wanted).coerceAtMost(cap)

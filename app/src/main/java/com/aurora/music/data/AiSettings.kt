@@ -3,6 +3,9 @@ package com.aurora.music.data
 import android.content.Context
 import android.net.ConnectivityManager
 
+/** 「最大输出 token」在所有设置入口允许的上限。 */
+const val MAX_OUTPUT_TOKENS_LIMIT = 100_000
+
 /** 在线模型调用前的网络可用性检查；不可用时不发请求，直接走本地降级。 */
 object AiNetwork {
     fun isAvailable(context: Context): Boolean {

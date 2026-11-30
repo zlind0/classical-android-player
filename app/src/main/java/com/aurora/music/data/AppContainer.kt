@@ -729,6 +729,10 @@ class AppContainer(context: Context) {
             runCatching { settingsStore.migrateSubtitleThreads() }
         }
         scope.launch {
+            // 歌曲名翻译最大输出 token 默认值 1024 → 10000（只搬一次）。
+            runCatching { settingsStore.migrateSongTranslationMaxTokens() }
+        }
+        scope.launch {
             // 有声书跳过关键字变化只重过滤，不碰 DB
             settingsStore.audiobookPrefs.collect { runCatching { audiobookStore.setSkipKeywords(it.skipKeywords) } }
         }

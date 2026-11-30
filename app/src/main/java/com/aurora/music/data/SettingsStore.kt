@@ -514,6 +514,8 @@ class SettingsStore(private val context: Context) {
         // AI 智能：在线模型配置、任务配置、本地模型 context 覆盖
         val AI_ONLINE_CONFIGS = stringPreferencesKey("ai_online_configs")
         val AI_TASKS = stringPreferencesKey("ai_tasks")
+        /** 歌曲名翻译最大输出 token 默认值 1024 → 10000 的一次性迁移标记。 */
+        val SONG_TRANSLATION_MAX_TOKENS_V2 = booleanPreferencesKey("song_translation_max_tokens_v2")
         /** 曲库翻译模式开关：跨页面、跨启动保持。 */
         val SONG_TRANSLATION_ENABLED = booleanPreferencesKey("song_translation_enabled")
         val AI_LOCAL_CONTEXT = stringPreferencesKey("ai_local_context_tokens")
@@ -1214,6 +1216,20 @@ class SettingsStore(private val context: Context) {
     }
     suspend fun setSubtitleSource(v: String) = context.dataStore.edit { it[Keys.SUB_SOURCE] = v.trim() }
 
+    /**
+     * 歌曲名翻译最大输出 token 默认值 1024 → 10000。只在用户没主动改过
+     * （存的还是旧默认 1024）时搬一次；改过其它值的不动。
+     */
+    suspend fun migrateSongTranslationMaxTokens() {
+        val p = context.dataStore.data.first()
+        if (p[Keys.SONG_TRANSLATION_MAX_TOKENS_V2] == true) return
+        val task = aiTasks.first()[AiTaskId.SONG_NAME_TRANSLATION]
+        if (task != null && task.maxTokens == 1024) {
+            setAiTask(AiTaskId.SONG_NAME_TRANSLATION, task.copy(maxTokens = 10000))
+        }
+        context.dataStore.edit { it[Keys.SONG_TRANSLATION_MAX_TOKENS_V2] = true }
+    }
+
     // ---- 有声书多模态翻译（Gemma 4 音频输入） ----
 
     data class MultimodalPrefs(
@@ -1244,7 +1260,7 @@ class SettingsStore(private val context: Context) {
             modelId = p[Keys.LLM_MODEL_ID] ?: "",
             source = p[Keys.LLM_SOURCE] ?: "mirror",
             targetAudioSec = (p[Keys.LLM_TARGET_AUDIO_SEC] ?: 30).coerceIn(5, 30),
-            maxOutputTokens = (p[Keys.LLM_MAX_OUTPUT_TOKENS] ?: 1024).coerceIn(128, 8192),
+            maxOutputTokens = (p[Keys.LLM_MAX_OUTPUT_TOKENS] ?: 1024).coerceIn(128, MAX_OUTPUT_TOKENS_LIMIT),
             contextTokens = (p[Keys.LLM_CONTEXT_TOKENS] ?: 8192).coerceIn(2048, 32768),
             temperature = (p[Keys.LLM_TEMPERATURE] ?: 0.3f).coerceIn(0f, 2f),
             useGpu = p[Keys.LLM_USE_GPU] ?: true,
@@ -1260,7 +1276,7 @@ class SettingsStore(private val context: Context) {
         it[Keys.LLM_TARGET_AUDIO_SEC] = v.coerceIn(5, 30)
     }
     suspend fun setMultimodalMaxOutputTokens(v: Int) = context.dataStore.edit {
-        it[Keys.LLM_MAX_OUTPUT_TOKENS] = v.coerceIn(128, 8192)
+        it[Keys.LLM_MAX_OUTPUT_TOKENS] = v.coerceIn(128, MAX_OUTPUT_TOKENS_LIMIT)
     }
     suspend fun setMultimodalContextTokens(v: Int) = context.dataStore.edit {
         it[Keys.LLM_CONTEXT_TOKENS] = v.coerceIn(2048, 32768)
@@ -1382,7 +1398,7 @@ class SettingsStore(private val context: Context) {
             localEnabled = true,
             onlineEnabled = false,
             preferOnline = false,
-            maxTokens = (p[Keys.LLM_MAX_OUTPUT_TOKENS] ?: 1024).coerceIn(128, 8192),
+            maxTokens = (p[Keys.LLM_MAX_OUTPUT_TOKENS] ?: 1024).coerceIn(128, MAX_OUTPUT_TOKENS_LIMIT),
             temperature = (p[Keys.LLM_TEMPERATURE] ?: 0.3f).coerceIn(0f, 2f),
             translationMode = AiTranslationMode.DIRECT_AUDIO,
             targetLanguage = p[Keys.LLM_TARGET_LANGUAGE] ?: "简体中文",
@@ -1416,7 +1432,7 @@ class SettingsStore(private val context: Context) {
             localEnabled = true,
             onlineEnabled = false,
             preferOnline = false,
-            maxTokens = 1024,
+            maxTokens = 10000,
             temperature = 0.2f,
             targetLanguage = "简体中文",
             localBatchSize = 10,
@@ -1432,7 +1448,7 @@ class SettingsStore(private val context: Context) {
             onlineEnabled = dto.onlineEnabled ?: base.onlineEnabled,
             preferOnline = dto.preferOnline ?: base.preferOnline,
             onlineConfigId = dto.onlineConfigId?.ifBlank { base.onlineConfigId } ?: base.onlineConfigId,
-            maxTokens = (dto.maxTokens ?: base.maxTokens).coerceIn(64, 32768),
+            maxTokens = (dto.maxTokens ?: base.maxTokens).coerceIn(64, MAX_OUTPUT_TOKENS_LIMIT),
             temperature = (dto.temperature ?: base.temperature).coerceIn(0f, 2f),
             translationMode = dto.translationMode?.takeIf {
                 it == AiTranslationMode.ASR_TEXT || it == AiTranslationMode.DIRECT_AUDIO
