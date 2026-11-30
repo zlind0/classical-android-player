@@ -1224,8 +1224,6 @@ class SettingsStore(private val context: Context) {
         val useGpu: Boolean = true,
         /** 翻译目标语言 */
         val targetLanguage: String = "简体中文",
-        /** 调试信息：输出诊断日志，并在翻译层底部显示模型 / 切片状态 */
-        val debugInfo: Boolean = false,
         /** 提前翻译时间（秒）：后台预翻尽量覆盖播放位置之后这么久（20–120，默认 40） */
         val preTranslateSec: Int = 40,
         /** 点开翻译时暂停播放，直到播放位置所在的那一句翻译完成（默认开） */
@@ -1242,7 +1240,6 @@ class SettingsStore(private val context: Context) {
             temperature = (p[Keys.LLM_TEMPERATURE] ?: 0.3f).coerceIn(0f, 2f),
             useGpu = p[Keys.LLM_USE_GPU] ?: true,
             targetLanguage = p[Keys.LLM_TARGET_LANGUAGE] ?: "简体中文",
-            debugInfo = p[Keys.LLM_DEBUG_INFO] ?: false,
             preTranslateSec = (p[Keys.LLM_PRE_TRANSLATE_SEC] ?: 40).coerceIn(20, 120),
             pauseUntilFirst = p[Keys.LLM_PAUSE_UNTIL_FIRST] ?: true,
         )
@@ -1269,9 +1266,6 @@ class SettingsStore(private val context: Context) {
     }
     suspend fun setMultimodalTargetLanguage(v: String) = context.dataStore.edit {
         it[Keys.LLM_TARGET_LANGUAGE] = v.trim().ifBlank { "简体中文" }
-    }
-    suspend fun setMultimodalDebugInfo(v: Boolean) = context.dataStore.edit {
-        it[Keys.LLM_DEBUG_INFO] = v
     }
     suspend fun setMultimodalPreTranslateSec(v: Int) = context.dataStore.edit {
         it[Keys.LLM_PRE_TRANSLATE_SEC] = v.coerceIn(20, 120)
@@ -1307,6 +1301,8 @@ class SettingsStore(private val context: Context) {
         var pauseUntilFirst: Boolean? = null,
         var lookAheadSec: Int? = null,
         var threads: Int? = null,
+        var debugInfo: Boolean? = null,
+        var autoFontScale: Int? = null,
     )
 
     private fun parseOnlineConfigs(
@@ -1384,6 +1380,9 @@ class SettingsStore(private val context: Context) {
             lineCharLimit = 1000,
             preTranslateSec = (p[Keys.LLM_PRE_TRANSLATE_SEC] ?: 40).coerceIn(20, 120),
             pauseUntilFirst = p[Keys.LLM_PAUSE_UNTIL_FIRST] ?: true,
+            // 调试信息从「本地多模态大模型」搬到有声书翻译；老开关的值作为默认值迁移过来。
+            debugInfo = p[Keys.LLM_DEBUG_INFO] ?: false,
+            autoFontScale = 200,
         )
         AiTaskId.SONG_INTRO -> {
             val endpoint = p[Keys.INTRO_ENDPOINT].orEmpty()
@@ -1432,6 +1431,8 @@ class SettingsStore(private val context: Context) {
             pauseUntilFirst = dto.pauseUntilFirst ?: base.pauseUntilFirst,
             lookAheadSec = (dto.lookAheadSec ?: base.lookAheadSec).coerceIn(20, 300),
             threads = (dto.threads ?: base.threads).coerceIn(1, 6),
+            debugInfo = dto.debugInfo ?: base.debugInfo,
+            autoFontScale = (dto.autoFontScale ?: base.autoFontScale).coerceIn(100, 300),
         )
     }
 
@@ -1475,6 +1476,8 @@ class SettingsStore(private val context: Context) {
             pauseUntilFirst = prefs.pauseUntilFirst,
             lookAheadSec = prefs.lookAheadSec,
             threads = prefs.threads,
+            debugInfo = prefs.debugInfo,
+            autoFontScale = prefs.autoFontScale,
         )
         p[Keys.AI_TASKS] = gson.toJson(map)
     }

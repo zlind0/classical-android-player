@@ -42,12 +42,12 @@ interface TranslationBackend {
     ): String
 
     /**
-     * 「读取字幕文字」模式的批量翻译：输入和输出都是 JSON，一行字幕对应一行译文。
-     * 音频后端不实现（会抛异常），只有文字后端可用。
+     * 「读取字幕文字」模式的批量翻译：system 放规则/目标语言，user 是 id → 原文
+     * 的 KV JSON，一行字幕对应一行译文。音频后端不实现（会抛异常），只有文字后端可用。
      */
     suspend fun translateJson(
-        prompt: String,
-        inputJson: String,
+        system: String,
+        user: String,
         onReady: () -> Unit,
         onToken: (String) -> Unit,
     ): String
@@ -83,8 +83,8 @@ class LocalAudioBackend(
     )
 
     override suspend fun translateJson(
-        prompt: String,
-        inputJson: String,
+        system: String,
+        user: String,
         onReady: () -> Unit,
         onToken: (String) -> Unit,
     ): String = throw UnsupportedOperationException("当前是「直接听音频」模式，不支持文字翻译")
@@ -120,15 +120,15 @@ class LocalTextBackend(
     )
 
     override suspend fun translateJson(
-        prompt: String,
-        inputJson: String,
+        system: String,
+        user: String,
         onReady: () -> Unit,
         onToken: (String) -> Unit,
     ): String = client.generate(
         spec = spec,
         prefs = prefs,
-        system = "",
-        user = "$prompt\n\n$inputJson",
+        system = system,
+        user = user,
         onReady = onReady,
         onToken = onToken,
     )
@@ -170,8 +170,8 @@ class OnlineAudioBackend(
     }
 
     override suspend fun translateJson(
-        prompt: String,
-        inputJson: String,
+        system: String,
+        user: String,
         onReady: () -> Unit,
         onToken: (String) -> Unit,
     ): String = throw UnsupportedOperationException("当前是「直接听音频」模式，不支持文字翻译")
@@ -218,8 +218,8 @@ class OnlineTextBackend(
     }
 
     override suspend fun translateJson(
-        prompt: String,
-        inputJson: String,
+        system: String,
+        user: String,
         onReady: () -> Unit,
         onToken: (String) -> Unit,
     ): String {
@@ -230,8 +230,8 @@ class OnlineTextBackend(
             endpoint = config.endpoint,
             apiKey = config.apiKey,
             model = config.model,
-            system = "",
-            user = "$prompt\n\n$inputJson",
+            system = system,
+            user = user,
             maxTokens = maxTokens,
             temperature = temperature,
         ) { delta ->
@@ -287,18 +287,18 @@ class FallbackBackend(
     }
 
     override suspend fun translateJson(
-        prompt: String,
-        inputJson: String,
+        system: String,
+        user: String,
         onReady: () -> Unit,
         onToken: (String) -> Unit,
     ): String = try {
-        primary.translateJson(prompt, inputJson, onReady, onToken)
+        primary.translateJson(system, user, onReady, onToken)
     } catch (c: CancellationException) {
         throw c
     } catch (t: Throwable) {
         // 文字模式下调用方只统计增量、不展示半截结果，所以直接透传流式回调，
         // tok/s 才能实时看到；失败后由 fallback 重新生成，结果以返回值为准。
         LlmDebug.i("TranslationBackend", "primary failed, fallback: ${t.message}")
-        fallback.translateJson(prompt, inputJson, onReady, onToken)
+        fallback.translateJson(system, user, onReady, onToken)
     }
 }

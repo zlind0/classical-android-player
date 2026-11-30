@@ -194,9 +194,9 @@ fun Ios5AudiobookPlayerPage(
     val translationReady = translateTaskState != null &&
         ((translateTask.localEnabled && activeLlm != null) ||
             (translateTask.onlineEnabled && translateTask.resolveOnline(onlineConfigs) != null))
-    // 「调试信息」是进程级开关：诊断日志和翻译层底部的模型 / 切片信息都由它控制。
-    LaunchedEffect(llmPrefs.debugInfo) {
-        com.aurora.music.data.llm.LlmDebug.enabled = llmPrefs.debugInfo
+    // 「调试信息」是有声书翻译自己的开关：诊断日志和翻译层底部的模型 / 切片信息都由它控制。
+    LaunchedEffect(translateTask.debugInfo) {
+        com.aurora.music.data.llm.LlmDebug.enabled = translateTask.debugInfo
     }
 
     // 字幕和翻译共用同一份「已解码 PCM」：翻译按 VAD 边界切块时直接从这里取，
@@ -654,7 +654,8 @@ fun Ios5AudiobookPlayerPage(
                                 asrError = if (subState.status ==
                                     com.aurora.music.data.subtitle.SubtitleSession.Status.ERROR
                                 ) subState.message else "",
-                                debug = llmPrefs.debugInfo,
+                                debug = translateTask.debugInfo,
+                                autoFontScale = translateTask.autoFontScale,
                                 onOpenSettings = onOpenMultimodalSettings,
                                 onOpenSubtitleSettings = onOpenSubtitleSettings,
                             )

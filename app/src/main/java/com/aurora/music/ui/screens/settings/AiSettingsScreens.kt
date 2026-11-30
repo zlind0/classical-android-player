@@ -277,16 +277,6 @@ fun LocalLlmSettingsScreen(
                 checked = prefs.useGpu,
                 onCheckedChange = { scope.launch { container.settingsStore.setMultimodalUseGpu(it) } },
             )
-            Ios5CellDivider()
-            Ios5SwitchRow(
-                title = "调试信息",
-                subtitle = "打开后在播放页翻译层底部显示模型状态、当前段和下一段的起止时间与进度，同时输出诊断日志。",
-                checked = prefs.debugInfo,
-                onCheckedChange = { v ->
-                    com.aurora.music.data.llm.LlmDebug.enabled = v
-                    scope.launch { container.settingsStore.setMultimodalDebugInfo(v) }
-                },
-            )
         }
 
         ios5Section("占用") {
@@ -883,6 +873,24 @@ fun AiTaskSettingsScreen(
                     )
                 }
 
+                ios5Section("显示") {
+                    Ios5SliderRow(
+                        title = "自动增大字体",
+                        valueLabel = "${prefs.autoFontScale}%",
+                        value = prefs.autoFontScale.toFloat(),
+                        range = 100f..300f,
+                        steps = 19,
+                        onValueChangeFinished = {},
+                        onValueChange = { v ->
+                            save(prefs.copy(autoFontScale = (v / 10).roundToInt() * 10))
+                        },
+                    )
+                    Ios5StaticText(
+                        "读取字幕文字时，屏幕上下各 20% 留给上一句 / 下一句，当前句在中间区域里" +
+                            "自动放大到能完整放下的最大字号。100% 保持默认字号。",
+                    )
+                }
+
                 ios5Section("本地模型") {
                     Ios5StaticText(
                         if (activeLlm != null) "当前本地模型：${activeLlm.title}（${activeLlm.sizeGb}）"
@@ -894,6 +902,14 @@ fun AiTaskSettingsScreen(
                         title = "翻译记录",
                         subtitle = "最近 20 次请求、使用的模型与结果",
                         onClick = onOpenTranslationLog,
+                    )
+                }
+                ios5Section("调试") {
+                    Ios5SwitchRow(
+                        title = "调试信息",
+                        subtitle = "打开后在播放页翻译层底部显示模型状态、当前段和下一段的起止时间与进度，同时输出诊断日志。",
+                        checked = prefs.debugInfo,
+                        onCheckedChange = { save(prefs.copy(debugInfo = it)) },
                     )
                 }
                 if (prefs.effectiveMode == AiTranslationMode.ASR_TEXT) {

@@ -2,32 +2,43 @@ package com.aurora.music.data.llm
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TranslationJsonTest {
 
     @Test
-    fun encodesTargetLanguageAndLines() {
+    fun encodesIdToTextKeyValuePairs() {
         val json = TranslationJson.encode(
-            "简体中文",
             listOf(
-                TranslationJson.Line("100-200", "Hello."),
-                TranslationJson.Line("200-300", "World."),
+                TranslationJson.Line("61", "Hello."),
+                TranslationJson.Line("68", "World."),
             ),
         )
-        assertEquals(
-            "{\"target_language\":\"简体中文\",\"lines\":[{\"id\":\"100-200\",\"text\":\"Hello.\"},{\"id\":\"200-300\",\"text\":\"World.\"}]}",
-            json,
-        )
+        assertEquals("{\"61\":\"Hello.\",\"68\":\"World.\"}", json)
     }
 
     @Test
-    fun parsesPlainResponse() {
+    fun systemPromptCarriesTargetLanguage() {
+        val prompt = TranslationJson.systemPrompt("简体中文")
+        assertTrue(prompt.contains("简体中文"))
+        assertTrue(prompt.contains("\"译文\""))
+    }
+
+    @Test
+    fun parsesKeyValueResponse() {
+        val map = TranslationJson.parse("""{"61":"你好。","68":"世界。"}""")
+        assertEquals("你好。", map["61"])
+        assertEquals("世界。", map["68"])
+    }
+
+    @Test
+    fun stillParsesLegacyLinesArray() {
         val map = TranslationJson.parse(
-            """{"lines":[{"id":"100-200","text":"你好。"},{"id":"200-300","text":"世界。"}]}""",
+            """{"lines":[{"id":"61","text":"你好。"},{"id":"68","text":"世界。"}]}""",
         )
-        assertEquals("你好。", map["100-200"])
-        assertEquals("世界。", map["200-300"])
+        assertEquals("你好。", map["61"])
+        assertEquals("世界。", map["68"])
     }
 
     @Test
@@ -36,19 +47,19 @@ class TranslationJsonTest {
             """
             好的，以下是译文：
             ```json
-            {"lines":[{"id":"1-2","text":"第一句"}]}
+            {"1":"第一句"}
             ```
             """.trimIndent(),
         )
-        assertEquals("第一句", map["1-2"])
+        assertEquals("第一句", map["1"])
     }
 
     @Test
     fun acceptsAlternateFieldNames() {
         val map = TranslationJson.parse(
-            """{"translations":[{"key":"9-10","translation":"最后一句"}]}""",
+            """{"translations":[{"key":"9","translation":"最后一句"}]}""",
         )
-        assertEquals("最后一句", map["9-10"])
+        assertEquals("最后一句", map["9"])
     }
 
     @Test

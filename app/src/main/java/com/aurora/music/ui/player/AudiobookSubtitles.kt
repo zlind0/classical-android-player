@@ -98,7 +98,7 @@ fun AudiobookSubtitleOverlay(
     Box(
         modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.6f))
+            .background(Color.Black.copy(alpha = 0.8f))
             .combinedClickable(onClick = {}, onLongClick = { copy(cur) }),
     ) {
         Column(

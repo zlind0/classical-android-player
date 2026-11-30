@@ -144,6 +144,13 @@ data class AiTaskPrefs(
     val preTranslateSec: Int = 40,
     /** 有声书翻译：点开翻译后暂停到第一句翻译完成。 */
     val pauseUntilFirst: Boolean = true,
+    /** 有声书翻译：在播放页翻译层底部显示模型 / 切片状态，并输出诊断日志。 */
+    val debugInfo: Boolean = false,
+    /**
+     * 有声书翻译（读取字幕文字）：当前句自动放大字体的上限，100–300（%）。
+     * 100 表示保持固定字号；大于 100 时当前句在 60% 高的中间区域里尽量放大。
+     */
+    val autoFontScale: Int = 200,
     /** 有声书字幕：提前识别量（秒）。 */
     val lookAheadSec: Int = 60,
     /** 有声书字幕：识别线程数。 */

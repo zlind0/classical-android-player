@@ -195,7 +195,8 @@ class LineTranslationSession(
         val ids = promptIds(batch)
         val entries = batch.indices.map { ids[it] to batch[it] }
         val lines = batch.mapIndexed { i, cue -> TranslationJson.Line(ids[i], cue.text) }
-        val requestJson = TranslationJson.encode(language, lines)
+        val requestJson = TranslationJson.encode(lines)
+        val systemPrompt = TranslationJson.systemPrompt(language)
         val t0 = SystemClock.elapsedRealtime()
         liveTokens = 0
         liveTokensPerSec = 0.0
@@ -203,8 +204,8 @@ class LineTranslationSession(
         val job = scope.launch {
             try {
                 val raw = backend.translateJson(
-                    prompt = TranslationJson.prompt(language),
-                    inputJson = requestJson,
+                    system = systemPrompt,
+                    user = requestJson,
                     onReady = {
                         if (workerBatch === batch) publish(TranslationStatus.GENERATING, "正在翻译字幕…")
                     },
@@ -275,9 +276,8 @@ class LineTranslationSession(
         for ((id, cue) in entries) {
             val raw = runCatching {
                 backend.translateJson(
-                    prompt = TranslationJson.prompt(language),
-                    inputJson = TranslationJson.encode(
-                        language,
+                    system = TranslationJson.systemPrompt(language),
+                    user = TranslationJson.encode(
                         listOf(TranslationJson.Line(id, cue.text)),
                     ),
                     onReady = {},

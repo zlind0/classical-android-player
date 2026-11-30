@@ -35,6 +35,7 @@ import com.aurora.music.data.llm.TranslationStatus
 import com.aurora.music.data.llm.TranslationUiState
 import com.aurora.music.ui.ios5.Ios5Sans
 import com.aurora.music.ui.ios5.Ios5SmallButton
+import kotlin.math.roundToInt
 
 /**
  * 播放页翻译遮罩：盖住封面区。
@@ -52,6 +53,8 @@ fun AudiobookTranslationOverlay(
     asrError: String = "",
     /** 调试信息：显示模型状态和当前 / 下一段切片（设置里开关控制）。 */
     debug: Boolean = false,
+    /** 行模式当前句自动放大字体的上限（100–300%）。 */
+    autoFontScale: Int = 200,
     onOpenSettings: () -> Unit,
     onOpenSubtitleSettings: () -> Unit,
     modifier: Modifier = Modifier,
@@ -59,7 +62,7 @@ fun AudiobookTranslationOverlay(
     Box(
         modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.72f)),
+            .background(Color.Black.copy(alpha = 0.8f)),
     ) {
         Column(
             Modifier.fillMaxSize().padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 26.dp),
@@ -95,6 +98,7 @@ fun AudiobookTranslationOverlay(
                         } else {
                             ""
                         },
+                        autoFontScale = autoFontScale,
                     )
                     state.status == TranslationStatus.WAITING -> {
                         LoadingBlock(state.message.ifBlank { "正在准备字幕…" })
@@ -150,33 +154,140 @@ fun AudiobookTranslationOverlay(
     }
 }
 
-/** 行模式：上一句 / 当前句 / 下一句；没译到的行先显示原文（颜色更淡）。 */
+/**
+ * 行模式：上一句 / 当前句 / 下一句；没译到的行先显示原文（颜色更淡）。
+ *
+ * 开启自动增大字体后，上下各 20% 留给上一句 / 下一句，中间 60% 给当前句，
+ * 并在中间区域里二分查找能放下的最大字号（上限 300%）。
+ */
 @Composable
-private fun LineTranslationView(state: TranslationUiState, error: String) {
+private fun LineTranslationView(state: TranslationUiState, error: String, autoFontScale: Int) {
     if (state.previous.text.isBlank() && state.current.text.isBlank() && state.next.text.isBlank()) {
         LoadingBlock(state.message.ifBlank { "正在准备字幕…" })
         return
     }
-    Column(
-        Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        TranslationLineText(state.previous, current = false)
-        Spacer(Modifier.height(10.dp))
-        TranslationLineText(state.current, current = true)
-        Spacer(Modifier.height(10.dp))
-        TranslationLineText(state.next, current = false)
-        if (error.isNotBlank()) {
-            Spacer(Modifier.height(12.dp))
-            Text(
-                error,
-                color = Color(0xFFFF8A80),
-                fontSize = 12.sp,
-                fontFamily = Ios5Sans,
-                textAlign = TextAlign.Center,
-            )
+    if (autoFontScale <= 100) {
+        // 没开自动增大字体：保持原来的紧凑居中布局。
+        Column(
+            Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            TranslationLineText(state.previous, current = false)
+            Spacer(Modifier.height(10.dp))
+            TranslationLineText(state.current, current = true)
+            Spacer(Modifier.height(10.dp))
+            TranslationLineText(state.next, current = false)
+            if (error.isNotBlank()) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    error,
+                    color = Color(0xFFFF8A80),
+                    fontSize = 12.sp,
+                    fontFamily = Ios5Sans,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
+        return
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val bandHeight = maxHeight * 0.2f
+        Column(
+            Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                Modifier.fillMaxWidth().height(bandHeight),
+                contentAlignment = Alignment.Center,
+            ) {
+                TranslationLineText(state.previous, current = false)
+            }
+            Box(
+                Modifier.fillMaxWidth().weight(1f),
+                contentAlignment = Alignment.Center,
+            ) {
+                AutoSizeLineText(state.current.text, maxScalePercent = autoFontScale)
+                if (error.isNotBlank()) {
+                    Text(
+                        error,
+                        color = Color(0xFFFF8A80),
+                        fontSize = 12.sp,
+                        fontFamily = Ios5Sans,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                    )
+                }
+            }
+            Box(
+                Modifier.fillMaxWidth().height(bandHeight),
+                contentAlignment = Alignment.Center,
+            ) {
+                TranslationLineText(state.next, current = false)
+            }
+        }
+    }
+}
+
+/** 当前句自动放大：在可用宽高内取能完整放下的最大字号，上限 [maxScalePercent]% × 22sp。 */
+@Composable
+private fun AutoSizeLineText(text: String, maxScalePercent: Int) {
+    if (text.isBlank()) return
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        val measurer = rememberTextMeasurer()
+        val density = LocalDensity.current
+        val widthPx = constraints.maxWidth
+        val heightPx = constraints.maxHeight
+        val maxSize = (22 * (maxScalePercent.coerceIn(100, 300) / 100f)).roundToInt()
+        val base = TextStyle(
+            color = Color.White,
+            fontFamily = Ios5Sans,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+        )
+        val size = remember(text, widthPx, heightPx, maxSize) {
+            if (widthPx <= 0 || heightPx <= 0) return@remember 22
+            var best = 8
+            var lo = 8
+            var hi = maxSize
+            while (lo <= hi) {
+                val mid = (lo + hi) / 2
+                val result = measurer.measure(
+                    AnnotatedString(text),
+                    style = base.copy(
+                        fontSize = mid.sp,
+                        lineHeight = (mid * 1.3f).sp,
+                    ),
+                    constraints = Constraints(maxWidth = widthPx),
+                )
+                if (result.size.height <= heightPx) {
+                    best = mid
+                    lo = mid + 1
+                } else {
+                    hi = mid - 1
+                }
+            }
+            best
+        }
+        val maxLines = remember(size, heightPx, density) {
+            val lineHeightPx = with(density) { (size * 1.3f).sp.toPx() }.coerceAtLeast(1f)
+            (heightPx / lineHeightPx).toInt().coerceAtLeast(1)
+        }
+        Text(
+            text = text,
+            color = Color.White,
+            fontFamily = Ios5Sans,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            fontSize = size.sp,
+            lineHeight = (size * 1.3f).sp,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 
