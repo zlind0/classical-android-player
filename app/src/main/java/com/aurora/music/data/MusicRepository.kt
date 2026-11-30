@@ -244,6 +244,9 @@ class MusicRepository(
                 "artist" -> dls.filter { it.artistId == id }.takeIf { it.isNotEmpty() }?.let { tracks ->
                     DetailData(DetailInfo(tracks.first().artist, "${tracks.size} downloaded tracks", tracks.first().artworkUrl, accentFor(id), true, tracks.size, "Artist"), tracks)
                 }
+                "artistSongs" -> dls.filter { it.artistId == id }.takeIf { it.isNotEmpty() }?.let { tracks ->
+                    DetailData(DetailInfo("所有歌曲", tracks.first().artist, tracks.first().artworkUrl, accentFor(id), false, tracks.size, "Artist"), tracks)
+                }
                 "playlist" -> downloadManager.collections.value.firstOrNull { it.id == id }?.let { col ->
                     val byId = downloadManager.downloads.value
                     val tracks = col.trackIds.mapNotNull { byId[it]?.toSong() }

@@ -109,6 +109,14 @@ class LocalBackend(
                     albums = albums,
                 )
             }
+            "artistSongs" -> {
+                val artist = library.artists.firstOrNull { it.id == id } ?: return null
+                val tracks = library.songsByArtistId(id)
+                DetailData(
+                    info = DetailInfo("所有歌曲", artist.name, artist.imageUrl, accentFor(id), false, tracks.size, "Artist"),
+                    tracks = tracks,
+                )
+            }
             "playlist" -> {
                 val pl = store.playlist(id) ?: return null
                 val tracks = pl.trackIds.orEmpty().mapNotNull { library.song(it) }

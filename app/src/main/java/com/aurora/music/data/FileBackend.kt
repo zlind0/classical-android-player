@@ -112,6 +112,14 @@ class FileBackend(
                     albums = albs,
                 )
             }
+            "artistSongs" -> {
+                val artist = artists().firstOrNull { it.id == id } ?: return null
+                val tracks = songs().filter { it.artistId == id }
+                DetailData(
+                    info = DetailInfo("所有歌曲", artist.name, artist.imageUrl, accentFor(id), false, tracks.size, "Artist"),
+                    tracks = tracks,
+                )
+            }
             "playlist" -> {
                 val pl = store.playlist(id) ?: return null
                 val byId = songs().associateBy { it.id }

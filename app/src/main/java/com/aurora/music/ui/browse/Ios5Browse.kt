@@ -420,6 +420,7 @@ fun Ios5Detail(
             st.data == null -> Ios5Empty("找不到内容")
             else -> {
                 val d = st.data!!
+                val isArtist = kind == "artist"
                 // 注意：LazyColumn 的 content 不是 @Composable 上下文，remember/状态读取
                 // 只能放在这里（普通 @Composable 函数体），下面只做纯发射。
                 val mergeContainer = (LocalContext.current.applicationContext as AuroraApplication).container
@@ -465,37 +466,47 @@ fun Ios5Detail(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 16.dp),
                 ) {
-                    item {
-                        Spacer(Modifier.height(8.dp))
-                        Ios5Group(Modifier.padding(horizontal = 12.dp)) {
-                            androidx.compose.foundation.layout.Row(
-                                Modifier.fillMaxSize().padding(12.dp),
-                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                            ) {
-                                Artwork(d.info.artUrl, d.info.accent, Modifier.size(84.dp), corner = 8.dp)
-                                Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f)) {
-                                    androidx.compose.material3.Text(
-                                        translatedText(d.info.title.ifBlank { title }),
-                                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                                        fontSize = 18.sp,
-                                        color = com.aurora.music.ui.ios5.Ios5Colors.TextPrimary,
-                                        maxLines = 2,
-                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                    )
-                                    if (d.info.subtitle.isNotBlank()) {
+                    if (kind != "artistSongs") {
+                        item {
+                            Spacer(Modifier.height(8.dp))
+                            Ios5Group(Modifier.padding(horizontal = 12.dp)) {
+                                androidx.compose.foundation.layout.Row(
+                                    Modifier.fillMaxSize().padding(12.dp),
+                                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                                ) {
+                                    Artwork(d.info.artUrl, d.info.accent, Modifier.size(84.dp), corner = 8.dp)
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
                                         androidx.compose.material3.Text(
-                                            translatedText(d.info.subtitle),
-                                            fontSize = 13.sp,
-                                            color = com.aurora.music.ui.ios5.Ios5Colors.TextSecondary,
+                                            translatedText(d.info.title.ifBlank { title }),
+                                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                            fontSize = 18.sp,
+                                            color = com.aurora.music.ui.ios5.Ios5Colors.TextPrimary,
                                             maxLines = 2,
                                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                         )
+                                        if (d.info.subtitle.isNotBlank()) {
+                                            androidx.compose.material3.Text(
+                                                translatedText(d.info.subtitle),
+                                                fontSize = 13.sp,
+                                                color = com.aurora.music.ui.ios5.Ios5Colors.TextSecondary,
+                                                maxLines = 2,
+                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        androidx.compose.material3.Text(
+                                            "${d.info.songCount} 首",
+                                            fontSize = 13.sp,
+                                            color = com.aurora.music.ui.ios5.Ios5Colors.TextSecondary,
+                                        )
                                     }
-                                    androidx.compose.material3.Text(
-                                        "${d.info.songCount} 首",
-                                        fontSize = 13.sp,
-                                        color = com.aurora.music.ui.ios5.Ios5Colors.TextSecondary,
+                                }
+                                if (isArtist && d.tracks.isNotEmpty()) {
+                                    Ios5CellDivider()
+                                    Ios5MusicCell(
+                                        title = "所有歌曲",
+                                        count = "${d.info.songCount}",
+                                        onClick = { onOpenDetail("artistSongs", id, "所有歌曲") },
                                     )
                                 }
                             }
@@ -513,7 +524,7 @@ fun Ios5Detail(
                             )
                         }
                     }
-                    if (d.tracks.isNotEmpty()) {
+                    if (!isArtist && d.tracks.isNotEmpty()) {
                         item {
                             Ios5ActionsHeader(
                                 title = "歌曲（${d.tracks.size}）",
