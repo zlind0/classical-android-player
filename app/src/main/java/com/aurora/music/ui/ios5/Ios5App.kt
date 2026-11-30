@@ -1496,6 +1496,16 @@ fun Ios5App() {
                                         onOpenPrompt = { tabNav.push(Ios5Routes.SETTINGS_INTRO_PROMPT) },
                                         onOpenVoice = { tabNav.push(Ios5Routes.SETTINGS_INTRO_VOICE) },
                                         onOpenLog = { tabNav.push(Ios5Routes.SETTINGS_INTRO_LOG) },
+                                        onOpenTranslationLog = {
+                                            tabNav.push(Ios5Routes.SETTINGS_AI_TRANSLATION_LOG)
+                                        },
+                                    )
+                                }
+                                Ios5Routes.SETTINGS_AI_TRANSLATION_LOG -> {
+                                    com.aurora.music.ui.screens.settings.TranslationLogScreen(
+                                        contentPadding = PaddingValues(0.dp),
+                                        onBack = { tabNav.pop() },
+                                        confirm = { confirm(it) },
                                     )
                                 }
                                 Ios5Routes.HISTORY -> {

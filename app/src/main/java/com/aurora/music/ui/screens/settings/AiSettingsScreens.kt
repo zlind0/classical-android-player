@@ -65,7 +65,9 @@ import com.aurora.music.ui.ios5.Ios5TextRow
 import com.aurora.music.ui.ios5.ios5FootNote
 import com.aurora.music.ui.ios5.ios5Section
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** 多行副标题的设置行；Ios5Cell 的副标题只有一行，模型列表放不下。 */
 @Composable
@@ -120,7 +122,12 @@ private fun taskSummary(prefs: AiTaskPrefs, placeholder: Boolean, taskId: String
         prefs.onlineEnabled -> "仅在线模型"
         else -> "未启用任何模型"
     }
-    return where
+    // 翻译任务额外显示「读字幕 / 听音频」，方便一眼确认模式是否真的切换了。
+    return if (taskId == AiTaskId.AUDIOBOOK_TRANSLATION) {
+        AiTranslationMode.label(prefs.effectiveMode) + "；" + where
+    } else {
+        where
+    }
 }
 
 /** 设置 → AI智能。模型管理与任务配置的总入口。 */
@@ -627,6 +634,7 @@ fun AiTaskSettingsScreen(
     onOpenPrompt: () -> Unit = {},
     onOpenVoice: () -> Unit = {},
     onOpenLog: () -> Unit = {},
+    onOpenTranslationLog: () -> Unit = {},
 ) {
     val container = (LocalContext.current.applicationContext as AuroraApplication).container
     val entry = AiTaskCatalog.entry(taskId)
@@ -816,24 +824,56 @@ fun AiTaskSettingsScreen(
                             onValueChangeFinished = {},
                             onValueChange = { v -> save(prefs.copy(targetAudioSec = (v / 5).roundToInt() * 5)) },
                         )
+                    }
+                } else {
+                    ios5Section("字幕批量") {
+                        Ios5SliderRow(
+                            title = "每次请求行数",
+                            valueLabel = "${prefs.linesPerRequest} 行 / 次",
+                            value = prefs.linesPerRequest.toFloat(),
+                            range = 4f..24f,
+                            steps = 19,
+                            onValueChangeFinished = {},
+                            onValueChange = { v -> save(prefs.copy(linesPerRequest = v.roundToInt())) },
+                        )
                         Ios5CellDivider()
                         Ios5SliderRow(
-                            title = "提前翻译时间",
-                            valueLabel = "${prefs.preTranslateSec} 秒",
-                            value = prefs.preTranslateSec.toFloat(),
-                            range = 20f..120f,
-                            steps = 9,
+                            title = "每次请求字符上限",
+                            valueLabel = "${prefs.lineCharLimit} 字",
+                            value = prefs.lineCharLimit.toFloat(),
+                            range = 200f..4000f,
+                            steps = 37,
                             onValueChangeFinished = {},
-                            onValueChange = { v -> save(prefs.copy(preTranslateSec = (v / 10).roundToInt() * 10)) },
+                            onValueChange = { v ->
+                                save(prefs.copy(lineCharLimit = (v / 100).roundToInt() * 100))
+                            },
                         )
                         Ios5CellDivider()
-                        Ios5SwitchRow(
-                            title = "暂停直到第一句翻译完毕",
-                            subtitle = "点开翻译后先暂停；播放位置所在的那一句翻译完成后自动继续。",
-                            checked = prefs.pauseUntilFirst,
-                            onCheckedChange = { save(prefs.copy(pauseUntilFirst = it)) },
-                        )
+                        Ios5StaticText("凑够设定行数才发请求（章节结尾或字符上限除外）；当前行还没译完时先显示原文。")
+                        Ios5StaticText("文字译文存在字幕缓存里，清除字幕会一起清掉。")
                     }
+                }
+
+                ios5Section("预翻译") {
+                    Ios5SliderRow(
+                        title = "提前翻译时间",
+                        valueLabel = "${prefs.preTranslateSec} 秒",
+                        value = prefs.preTranslateSec.toFloat(),
+                        range = 20f..120f,
+                        steps = 9,
+                        onValueChangeFinished = {},
+                        onValueChange = { v -> save(prefs.copy(preTranslateSec = (v / 10).roundToInt() * 10)) },
+                    )
+                    if (prefs.effectiveMode == AiTranslationMode.ASR_TEXT) {
+                        Ios5StaticText("文字模式下，只有批次第一行在这个时间窗内才会开始；凑够行数仍会一次发完。")
+                    }
+                    Ios5CellDivider()
+                    Ios5SwitchRow(
+                        title = "暂停直到第一句翻译完毕",
+                        subtitle = "点开翻译后先暂停；播放位置所在的那一句翻译完成后自动继续。",
+                        checked = prefs.pauseUntilFirst,
+                        onCheckedChange = { save(prefs.copy(pauseUntilFirst = it)) },
+                    )
                 }
 
                 ios5Section("目标语言") {
@@ -848,6 +888,16 @@ fun AiTaskSettingsScreen(
                         if (activeLlm != null) "当前本地模型：${activeLlm.title}（${activeLlm.sizeGb}）"
                         else "还没有可用的本地多模态模型；在线优先时不影响使用，但无法降级。",
                     )
+                }
+                ios5Section("记录") {
+                    AiNavRow(
+                        title = "翻译记录",
+                        subtitle = "最近 20 次请求、使用的模型与结果",
+                        onClick = onOpenTranslationLog,
+                    )
+                }
+                if (prefs.effectiveMode == AiTranslationMode.ASR_TEXT) {
+                    textTranslationCacheSection(container)
                 }
                 translationCacheSection(container)
             }
@@ -896,11 +946,11 @@ private fun androidx.compose.foundation.lazy.LazyListScope.subtitleCacheSection(
         var chapters by remember { mutableIntStateOf(container.subtitleStore.chapterCount()) }
         Ios5StaticText(
             if (chapters == 0) "还没有生成过字幕。"
-            else "已生成 $chapters 章，占用 ${bytes / 1024 / 1024} MB。",
+            else "已生成 $chapters 章，占用 ${bytes / 1024 / 1024} MB（含字幕与逐行译文）。",
         )
         Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
             Ios5SmallButton(
-                text = "清除全部字幕缓存",
+                text = "清除全部字幕与文字翻译",
                 onClick = {
                     container.subtitleStore.clearAll()
                     bytes = container.subtitleStore.bytes().toInt()
@@ -913,17 +963,44 @@ private fun androidx.compose.foundation.lazy.LazyListScope.subtitleCacheSection(
     }
 }
 
-private fun androidx.compose.foundation.lazy.LazyListScope.translationCacheSection(container: AppContainer) {
-    ios5Section("翻译缓存") {
-        val context = LocalContext.current
-        var bytes by remember { mutableIntStateOf(TranslationCache.bytes(context).toInt()) }
+private fun androidx.compose.foundation.lazy.LazyListScope.textTranslationCacheSection(container: AppContainer) {
+    ios5Section("文字翻译缓存") {
+        val scope = rememberCoroutineScope()
+        var cleared by remember { mutableIntStateOf(-1) }
         Ios5StaticText(
-            if (bytes <= 0) "还没有翻译完成的片段。"
-            else "占用 ${(bytes / 1024).coerceAtLeast(1)} KB（含切块区间与译文）。",
+            if (cleared >= 0) "已清除 $cleared 章的文字翻译，字幕保留。"
+            else "逐行译文和字幕存在一起；换模型不会重译，换目标语言会重译并覆盖。" +
+                "清掉后下次播放会重新翻译，字幕不用重新识别。",
         )
         Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
             Ios5SmallButton(
-                text = "清除全部翻译缓存",
+                text = "清除文字翻译（保留字幕）",
+                onClick = {
+                    scope.launch {
+                        cleared = withContext(Dispatchers.IO) {
+                            container.subtitleStore.clearAllTranslations()
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                tone = Ios5ButtonTone.Red,
+            )
+        }
+    }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.translationCacheSection(container: AppContainer) {
+    ios5Section("音频翻译缓存") {
+        val context = LocalContext.current
+        var bytes by remember { mutableIntStateOf(TranslationCache.bytes(context).toInt()) }
+        Ios5StaticText(
+            if (bytes <= 0) "还没有翻译完成的音频块。"
+            else "占用 ${(bytes / 1024).coerceAtLeast(1)} KB（仅「直接听音频」模式）。",
+        )
+        Ios5StaticText("换模型不会重译；换目标语言或手动清除才会重新生成。")
+        Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Ios5SmallButton(
+                text = "清除音频翻译缓存",
                 onClick = {
                     TranslationCache.clear(context)
                     bytes = TranslationCache.bytes(context).toInt()

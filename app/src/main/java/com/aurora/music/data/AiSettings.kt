@@ -136,6 +136,10 @@ data class AiTaskPrefs(
     val targetLanguage: String = "简体中文",
     /** 有声书翻译：每段目标音频时长（秒）。 */
     val targetAudioSec: Int = 30,
+    /** 有声书翻译（读取字幕文字）：每次请求最多几行字幕。 */
+    val linesPerRequest: Int = 12,
+    /** 有声书翻译（读取字幕文字）：每次请求的字符上限。 */
+    val lineCharLimit: Int = 1000,
     /** 有声书翻译：提前翻译时间（秒）。 */
     val preTranslateSec: Int = 40,
     /** 有声书翻译：点开翻译后暂停到第一句翻译完成。 */

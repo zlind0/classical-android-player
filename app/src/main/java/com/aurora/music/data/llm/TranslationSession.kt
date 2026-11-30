@@ -29,7 +29,10 @@ object TranslationUiMemory {
 }
 
 /**
- * 有声书「边听边译」调度器。
+ * 有声书「边听边译」调度器：**多模态直接听音频**模式。
+ *
+ * 按音频块翻译、流式显示整段译文，缓存写在独立的 `translation_cache.db`。
+ * 「读取字幕文字」模式是另一个实现（[LineTranslationSession]），两者互不影响。
  *
  * 字幕会话用 VAD 边解边产出句级 cue，这个列表在刚打开的一段时间里只是个「前缀」。
  * 所以时间轴端点只由「已经闭合的上一句的结束」决定（[boundsMs]），一产生就固定，
@@ -67,29 +70,11 @@ class TranslationSession(
     private val atEndProvider: () -> Boolean = { false },
     /** 已完成块 + 译文的持久化；端点一旦写入就不再改变。 */
     private val store: TranslationStore? = null,
-) {
-
-    enum class Status { WAITING, LOADING, GENERATING, READY, ERROR }
-
-    /** 调试信息里显示的一段音频的状态。 */
-    enum class SliceState { PENDING, PREPARING, GENERATING, DONE, FAILED, SKIPPED }
-
-    data class SliceInfo(
-        val start: Double,
-        val end: Double,
-        val state: SliceState,
-    )
-
-    data class UiState(
-        val status: Status = Status.WAITING,
-        val text: String = "",
-        val message: String = "",
-        val modelTitle: String = "",
-        /** 调试信息：当前播放位置所在的一段。 */
-        val currentSlice: SliceInfo? = null,
-        /** 调试信息：已经规划好、接下来要翻译的一段。 */
-        val nextSlice: SliceInfo? = null,
-    )
+    /** 近 20 次翻译请求记录；null = 不记录。 */
+    private val log: TranslationLogStore? = null,
+    /** 记录里用来区分章节的标签（书名 · 章节名）。 */
+    private val contextLabel: String = "",
+) : TranslationController {
 
     data class Chunk(
         /** 端点毫秒值：缓存键和切片都用它，避免浮点误差导致同一段变出两个 key。 */
@@ -106,8 +91,8 @@ class TranslationSession(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val position = MutableStateFlow(0f)
-    private val _state = MutableStateFlow(UiState(modelTitle = backend.modelTitle))
-    val state: StateFlow<UiState> = _state.asStateFlow()
+    private val _state = MutableStateFlow(TranslationUiState(modelTitle = backend.modelTitle))
+    override val state: StateFlow<TranslationUiState> = _state.asStateFlow()
 
     private val cache = LinkedHashMap<String, String>()
     private val failed = HashSet<String>()
@@ -129,14 +114,14 @@ class TranslationSession(
 
     /** 调试信息：当前 worker 处在「准备这一段」还是「正在理解语音」。 */
     @Volatile
-    private var workerStage = SliceState.PREPARING
+    private var workerStage = TranslationSliceState.PREPARING
 
     /** 调试信息：下一段（已经算好时间点，可能还没切音频）。 */
     @Volatile
     private var nextSlice: Chunk? = null
 
     // 上一次发布的状态：调试信息刷新时只换切片部分，不打断正在显示的译文。
-    @Volatile private var lastStatus = Status.WAITING
+    @Volatile private var lastStatus = TranslationStatus.WAITING
     @Volatile private var lastText = ""
     @Volatile private var lastMessage = ""
 
@@ -160,7 +145,7 @@ class TranslationSession(
     /** 位置一次跳了太多（拖进度条 / 跳转按钮），下一轮按「落地」处理。 */
     @Volatile private var seeked = false
 
-    fun start() {
+    override fun start() {
         if (loopJob != null) return
         // 点开翻译就开始在 :llm 进程里加载模型，不用等第一句字幕出来。
         backend.prepare()
@@ -173,8 +158,8 @@ class TranslationSession(
     /**
      * 把本章已经翻译完成的块读进内存。
      *
-     * 端点无条件恢复；译文只在模型和目标语言都一致时复用，否则只保留端点、
-     * 等重新翻译后覆盖（端点是永久事实，不随模型变）。
+     * 端点无条件恢复；译文只按目标语言复用——换翻译模型不会重译，只有换语言
+     * 或用户手动清空音频翻译缓存才会重新生成。不匹配时只保留端点，等重译后覆盖。
      */
     private suspend fun loadPersistedPlan() {
         val s = store ?: return
@@ -188,17 +173,17 @@ class TranslationSession(
             val chunk = Chunk(e.startMs, e.endMs, "", -1, -1)
             plan[e.startMs] = chunk
             lastEnd = e.endMs
-            if (e.modelId == backend.modelId && e.lang == language) cache[chunk.key] = e.text
+            if (e.lang == language) cache[chunk.key] = e.text
             seeded++
         }
         LlmDebug.i(
             TAG,
             "loaded $seeded/${entries.size} persisted chunks " +
-                "model=${backend.modelId} lang=$language",
+                "generator=${backend.generatorKey} lang=$language",
         )
     }
 
-    fun update(positionSec: Float) {
+    override fun update(positionSec: Float) {
         gotPosition = true
         val prev = position.value
         if (positionSec != prev) {
@@ -212,7 +197,7 @@ class TranslationSession(
         position.value = positionSec
     }
 
-    fun close() {
+    override fun close() {
         loopJob?.cancel()
         workerJob?.cancel()
         loopJob = null
@@ -259,17 +244,17 @@ class TranslationSession(
                 val load = backend.loadStatus
                 when {
                     load == LlmLoadStatus.ERROR -> publish(
-                        Status.ERROR,
+                        TranslationStatus.ERROR,
                         "",
                         backend.loadMessage.ifBlank { "模型加载失败" },
                     )
                     load == LlmLoadStatus.LOADING -> publish(
-                        Status.LOADING,
+                        TranslationStatus.LOADING,
                         "",
                         "正在加载模型…",
                     )
-                    cues.isEmpty() -> publish(Status.WAITING, "", "正在准备字幕…")
-                    else -> publish(Status.WAITING, "", "等待下一句…")
+                    cues.isEmpty() -> publish(TranslationStatus.WAITING, "", "正在准备字幕…")
+                    else -> publish(TranslationStatus.WAITING, "", "等待下一句…")
                 }
                 delay(250)
                 continue
@@ -314,16 +299,16 @@ class TranslationSession(
                             ahead.any { it.key == workerKey }
                         if (!keepWorker) cancelWorker()
                         skipKey = null
-                        publish(Status.READY, cached)
+                        publish(TranslationStatus.READY, cached)
                     }
                     workerKey == key && workerJob?.isActive == true -> {
                         // 后台预翻译的正好是这一块：直接转成前台，别重复推理。
                         skipKey = null
                         workerVisible = true
-                        publish(Status.GENERATING, workerAcc.toString(), "正在理解语音…")
+                        publish(TranslationStatus.GENERATING, workerAcc.toString(), workingMessage())
                     }
                     key == skipKey -> publish(
-                        Status.WAITING,
+                        TranslationStatus.WAITING,
                         "",
                         if (now - lastPosChangeAt < SEEK_SETTLE_MS) {
                             "正在追上播放位置…"
@@ -376,12 +361,12 @@ class TranslationSession(
         workerKey = key
         workerVisible = visible
         workerAcc = acc
-        workerStage = SliceState.PREPARING
+        workerStage = TranslationSliceState.PREPARING
         failed.remove(key)
         if (visible && activeKey == key) {
             // 模型通常已经常驻，别把每个新块的准备阶段都显示成「加载模型」。
             val loadingModel = backend.loadStatus != LlmLoadStatus.READY
-            publish(Status.LOADING, "", if (loadingModel) "正在加载模型…" else "正在准备这一段…")
+            publish(TranslationStatus.LOADING, "", if (loadingModel) "正在加载模型…" else "正在准备这一段…")
         }
         // 诊断用：把「准备这一段」拆成 切片 / 等上一段收尾+建会话 / 音频编码+首个 token。
         // 三段各自的实际耗时只打日志，不影响调度。
@@ -400,22 +385,23 @@ class TranslationSession(
                 }
                 tSlice.set(SystemClock.elapsedRealtime())
                 val prompt = buildPrompt()
+                val sourceText = sourceTextFor(chunk)
                 val result = backend.translate(
                     wavBytes = wavBytes,
-                    sourceText = sourceTextFor(chunk),
+                    sourceText = sourceText,
                     prompt = prompt,
                     onReady = {
                         tReady.compareAndSet(0, SystemClock.elapsedRealtime())
-                        if (workerKey == key) workerStage = SliceState.GENERATING
+                        if (workerKey == key) workerStage = TranslationSliceState.GENERATING
                         if (workerVisible && activeKey == key) {
-                            publish(Status.GENERATING, acc.toString(), "正在理解语音…")
+                            publish(TranslationStatus.GENERATING, acc.toString(), workingMessage())
                         }
                     },
                     onToken = { delta ->
                         tFirst.compareAndSet(0, SystemClock.elapsedRealtime())
                         acc.append(delta)
                         if (workerVisible && activeKey == key) {
-                            publish(Status.GENERATING, acc.toString(), "")
+                            publish(TranslationStatus.GENERATING, acc.toString(), "")
                         }
                     },
                 )
@@ -424,13 +410,14 @@ class TranslationSession(
                 // 写在 publish 之前，几毫秒的 IO 换「一完成就是永久事实」。
                 store?.let { s ->
                     runCatching {
-                        s.put(chunk.startMs, chunk.endMs, result, backend.modelId, language)
+                        s.put(chunk.startMs, chunk.endMs, result, backend.generatorKey, language)
                     }.onFailure {
                         Log.w(TAG, "persist chunk $key failed", it)
                     }
                 }
+                recordLog(chunk, sourceText, result, "", t0)
                 if (workerVisible && activeKey == key) {
-                    publish(Status.READY, result)
+                    publish(TranslationStatus.READY, result)
                 }
                 logTiming(key, visible, chunk, t0, tSlice, tReady, tFirst, "ok")
             } catch (c: CancellationException) {
@@ -439,8 +426,9 @@ class TranslationSession(
             } catch (t: Throwable) {
                 Log.w(TAG, "translate ${chunk.key} failed", t)
                 failed += key
+                recordLog(chunk, sourceTextFor(chunk), "", t.message ?: "翻译失败", t0)
                 if (workerVisible && activeKey == key) {
-                    publish(Status.ERROR, "", t.message ?: "翻译失败")
+                    publish(TranslationStatus.ERROR, "", t.message ?: "翻译失败")
                 }
                 logTiming(key, visible, chunk, t0, tSlice, tReady, tFirst, "error=${t.message}")
             }
@@ -484,7 +472,7 @@ class TranslationSession(
         workerVisible = false
     }
 
-    private fun publish(status: Status, text: String, message: String = "") {
+    private fun publish(status: TranslationStatus, text: String, message: String = "") {
         lastStatus = status
         lastText = text
         lastMessage = message
@@ -494,18 +482,19 @@ class TranslationSession(
     /** 发布当前状态；切片信息每次现算，调试信息开关关掉时完全不碰文件系统。 */
     private fun emit() {
         val debug = LlmDebug.enabled
-        _state.value = UiState(
+        _state.value = TranslationUiState(
             status = lastStatus,
-            text = lastText,
             message = lastMessage,
             modelTitle = backend.modelTitle,
+            lineMode = false,
+            blockText = lastText,
             currentSlice = if (debug) {
-                activeChunk?.let { SliceInfo(it.start, it.end, sliceState(it)) }
+                activeChunk?.let { TranslationSliceInfo(it.start, it.end, sliceState(it)) }
             } else {
                 null
             },
             nextSlice = if (debug) {
-                nextSlice?.let { SliceInfo(it.start, it.end, sliceState(it)) }
+                nextSlice?.let { TranslationSliceInfo(it.start, it.end, sliceState(it)) }
             } else {
                 null
             },
@@ -513,12 +502,12 @@ class TranslationSession(
     }
 
     /** 这一段在调度上的位置：待翻译 / 准备中 / 翻译中 / 完成 / 失败 / 已跳过。 */
-    private fun sliceState(chunk: Chunk): SliceState = when {
-        chunk.key == skipKey -> SliceState.SKIPPED
-        cache.containsKey(chunk.key) -> SliceState.DONE
-        chunk.key in failed -> SliceState.FAILED
+    private fun sliceState(chunk: Chunk): TranslationSliceState = when {
+        chunk.key == skipKey -> TranslationSliceState.SKIPPED
+        cache.containsKey(chunk.key) -> TranslationSliceState.DONE
+        chunk.key in failed -> TranslationSliceState.FAILED
         workerKey == chunk.key && workerJob?.isActive == true -> workerStage
-        else -> SliceState.PENDING
+        else -> TranslationSliceState.PENDING
     }
 
     /** 目标语言（空串按简体中文处理），持久化时也用它。 */
@@ -530,6 +519,36 @@ class TranslationSession(
         } else {
             "请把下面这段有声书字幕翻译成$language。只输出译文，不要原文、不要解释、不要加引号。"
         }
+    }
+
+    /** 推理中提示：直接听音频和读字幕文字用不同措辞，避免误以为模式没切换。 */
+    private fun workingMessage(): String =
+        if (backend.requiresAudio) "正在理解语音…" else "正在翻译字幕…"
+
+    /** 记一次真正提交过的请求；被取消的半截请求不记，避免拖动进度冲掉最近记录。 */
+    private fun recordLog(
+        chunk: Chunk,
+        source: String,
+        result: String,
+        error: String,
+        startedAt: Long,
+    ) {
+        val sink = log ?: return
+        sink.record(
+            TranslationLogEntry(
+                timeMs = System.currentTimeMillis(),
+                model = backend.modelTitle,
+                mode = backend.modeLabel,
+                audioMode = backend.requiresAudio,
+                context = contextLabel,
+                startSec = chunk.start,
+                endSec = chunk.end,
+                source = source,
+                result = result,
+                error = error,
+                durationMs = SystemClock.elapsedRealtime() - startedAt,
+            ),
+        )
     }
 
     /** 文字翻译模式用；从缓存恢复的块没有 sourceText，需要按区间从当前字幕里取。 */

@@ -69,14 +69,18 @@ import com.aurora.music.data.AiTaskPrefs
 import com.aurora.music.data.AiTranslationMode
 import com.aurora.music.data.OnlineLlmConfig
 import com.aurora.music.data.llm.FallbackBackend
+import com.aurora.music.data.llm.LineTranslationSession
 import com.aurora.music.data.llm.LlmGenerationPrefs
 import com.aurora.music.data.llm.LocalAudioBackend
 import com.aurora.music.data.llm.LocalTextBackend
 import com.aurora.music.data.llm.OnlineAudioBackend
 import com.aurora.music.data.llm.OnlineTextBackend
 import com.aurora.music.data.llm.TranslationBackend
+import com.aurora.music.data.llm.TranslationController
 import com.aurora.music.data.llm.TranslationSession
+import com.aurora.music.data.llm.TranslationStatus
 import com.aurora.music.data.llm.TranslationUiMemory
+import com.aurora.music.data.llm.TranslationUiState
 import com.aurora.music.ui.components.MarqueeText
 import com.aurora.music.ui.components.TrackArtwork
 import com.aurora.music.ui.components.formatTime
@@ -104,6 +108,9 @@ private val iPodGray = Brush.verticalGradient(
 // ---------------- 有声书整页播放器（iPod 壳 + 有声书走带键） ----------------
 // 灰条 5 键：速度 / 介绍 / 音量 / 音乐共存 / 睡眠；
 // 黑底走带 2 行 3 列：上一章 | 章节选择 | 下一章 / 后退N秒 | 播放暂停 | 前进N秒。
+/** 文字翻译估算「一行字幕大约几秒」，用来把 ASR 预读窗口撑到能装下译文缓冲 + 下一批。 */
+private const val LINE_SEC_ESTIMATE = 8
+
 @Composable
 fun Ios5AudiobookPlayerPage(
     state: PlayerUiState,
@@ -171,14 +178,22 @@ fun Ios5AudiobookPlayerPage(
     val activeLlm = remember(llmPrefs.modelId, llmStates) {
         container.llmModels.pickUsable(llmPrefs.modelId)
     }
-    val translateTask by container.settingsStore.aiTaskPrefs(AiTaskId.AUDIOBOOK_TRANSLATION)
-        .collectAsStateWithLifecycle(initialValue = AiTaskPrefs())
+    // null = DataStore 还没吐出第一份设置。不能用 AiTaskPrefs() 当 initialValue：
+    // 它默认是「直接听音频」，会在真实设置到达前先建一个音频后端并开始推理。
+    val translateTaskState by container.settingsStore.aiTaskPrefs(AiTaskId.AUDIOBOOK_TRANSLATION)
+        .collectAsStateWithLifecycle(initialValue = null)
+    val translateTask = translateTaskState ?: AiTaskPrefs()
     val subtitleTask by container.settingsStore.aiTaskPrefs(AiTaskId.AUDIOBOOK_SUBTITLE)
         .collectAsStateWithLifecycle(initialValue = AiTaskPrefs())
     val onlineConfigs by container.settingsStore.onlineLlmConfigs
         .collectAsStateWithLifecycle(initialValue = listOf(OnlineLlmConfig.default()))
     val localContexts by container.settingsStore.localLlmContextTokens
         .collectAsStateWithLifecycle(initialValue = emptyMap())
+    // 是否至少有一条能真正跑翻译的后端（本地或在线）；点开翻译时的「先暂停」用它判断，
+    // 不能只看本地模型——只配在线模型时同样应该暂停等第一句。
+    val translationReady = translateTaskState != null &&
+        ((translateTask.localEnabled && activeLlm != null) ||
+            (translateTask.onlineEnabled && translateTask.resolveOnline(onlineConfigs) != null))
     // 「调试信息」是进程级开关：诊断日志和翻译层底部的模型 / 切片信息都由它控制。
     LaunchedEffect(llmPrefs.debugInfo) {
         com.aurora.music.data.llm.LlmDebug.enabled = llmPrefs.debugInfo
@@ -205,8 +220,17 @@ fun Ios5AudiobookPlayerPage(
     val captionsOn = showSubs || showTranslate
     // 翻译只能在 ASR 已经识别出来的句子范围内提前翻，所以开着翻译时让字幕的
     // 提前识别量至少追上「提前翻译时间」（多留 30 秒给 VAD 收尾和句子闭合）。
+    // 文字翻译没有时间窗：只要「后续」低于一批就继续翻，所以 ASR 窗口要装得下
+    // 「缓冲区一批 + 下一批」，否则译文永远追不上播放位置。
     val asrLookAhead = if (showTranslate) {
-        maxOf(subtitleTask.lookAheadSec, translateTask.preTranslateSec + 30)
+        if (translateTask.effectiveMode == AiTranslationMode.ASR_TEXT) {
+            maxOf(
+                subtitleTask.lookAheadSec,
+                translateTask.linesPerRequest * LINE_SEC_ESTIMATE * 2,
+            ).coerceAtMost(300)
+        } else {
+            maxOf(subtitleTask.lookAheadSec, translateTask.preTranslateSec + 30)
+        }
     } else {
         subtitleTask.lookAheadSec
     }
@@ -240,36 +264,37 @@ fun Ios5AudiobookPlayerPage(
 
     val subStateRef = rememberUpdatedState(subState)
     val translationBackend = remember(
-        showTranslate, activeLlm?.id, translateTask, onlineConfigs, localContexts,
+        showTranslate, translateTaskState, activeLlm?.id, onlineConfigs, localContexts,
         llmPrefs.contextTokens, llmPrefs.useGpu,
     ) {
-        if (!showTranslate) null else {
+        val task = translateTaskState
+        if (!showTranslate || task == null) null else {
             val spec = activeLlm
             val localPrefs = spec?.let {
                 LlmGenerationPrefs(
-                    maxOutputTokens = translateTask.maxTokens,
+                    maxOutputTokens = task.maxTokens,
                     contextTokens = localContexts[it.id] ?: llmPrefs.contextTokens,
-                    temperature = translateTask.temperature,
+                    temperature = task.temperature,
                     useGpu = llmPrefs.useGpu,
                 )
             }
-            val online = translateTask.resolveOnline(onlineConfigs)
-            val local = if (translateTask.localEnabled && spec != null && localPrefs != null) {
-                if (translateTask.effectiveMode == AiTranslationMode.ASR_TEXT) {
+            val online = task.resolveOnline(onlineConfigs)
+            val local = if (task.localEnabled && spec != null && localPrefs != null) {
+                if (task.effectiveMode == AiTranslationMode.ASR_TEXT) {
                     LocalTextBackend(container.llmClient, spec, localPrefs)
                 } else {
                     LocalAudioBackend(container.llmClient, spec, localPrefs)
                 }
             } else null
-            val remote = if (translateTask.onlineEnabled && online != null) {
-                if (translateTask.effectiveMode == AiTranslationMode.ASR_TEXT) {
-                    OnlineTextBackend(appCtx, container.onlineLlm, online, translateTask.maxTokens, translateTask.temperature)
+            val remote = if (task.onlineEnabled && online != null) {
+                if (task.effectiveMode == AiTranslationMode.ASR_TEXT) {
+                    OnlineTextBackend(appCtx, container.onlineLlm, online, task.maxTokens, task.temperature)
                 } else {
-                    OnlineAudioBackend(appCtx, container.onlineLlm, online, translateTask.maxTokens, translateTask.temperature)
+                    OnlineAudioBackend(appCtx, container.onlineLlm, online, task.maxTokens, task.temperature)
                 }
             } else null
             when {
-                translateTask.preferOnline && remote != null ->
+                task.preferOnline && remote != null ->
                     if (local != null) FallbackBackend(remote, local) else remote
                 local != null -> if (remote != null) FallbackBackend(local, remote) else local
                 remote != null -> remote
@@ -277,53 +302,81 @@ fun Ios5AudiobookPlayerPage(
             }
         }
     }
-    val translationSession = remember(
-        translationBackend, book.id, chapter?.key, activeSubModel?.id,
-        translateTask.targetAudioSec, translateTask.targetLanguage, translateTask.preTranslateSec,
-        translateTask.pauseUntilFirst,
-    ) {
-        if (translationBackend == null || activeSubModel == null || chapter == null) null
-        else TranslationSession(
-            cuesProvider = { subStateRef.value.cues },
-            backend = translationBackend,
-            targetAudioSec = translateTask.targetAudioSec,
-            targetLanguage = translateTask.targetLanguage,
-            preTranslateSec = translateTask.preTranslateSec,
-            // 打开翻译层时如果已经进入「暂停等第一句」，落地块要直接开翻而不是跳过。
-            translateCurrentOnStart = pauseGate && translateTask.pauseUntilFirst,
-            slices = sliceStore!!,
-            pcmWindow = pcmWindow,
-            processedUntilProvider = { subStateRef.value.processedUntil },
-            atEndProvider = { subStateRef.value.atEnd },
-            store = translationStore,
-        )
+    val contextLabel = remember(book.title, chapter?.title) {
+        listOfNotNull(book.title, chapter?.title)
+            .filter { it.isNotBlank() }
+            .joinToString(" · ")
     }
-    LaunchedEffect(translationSession) { translationSession?.start() }
-    DisposableEffect(translationSession) {
-        onDispose { translationSession?.close() }
+    // 两种翻译模式完全独立：按设置里的 effectiveMode 二选一。
+    val translationController: TranslationController? = remember(
+        translationBackend, translateTaskState, book.id, chapter?.key, activeSubModel?.id,
+        translateTask.effectiveMode, translateTask.targetAudioSec, translateTask.targetLanguage,
+        translateTask.preTranslateSec, translateTask.linesPerRequest, translateTask.lineCharLimit,
+        translateTask.pauseUntilFirst, contextLabel,
+    ) {
+        val task = translateTaskState
+        val backend = translationBackend
+        if (backend == null || task == null || activeSubModel == null || chapter == null) null
+        else if (task.effectiveMode == AiTranslationMode.ASR_TEXT) {
+            LineTranslationSession(
+                cuesProvider = { subStateRef.value.cues },
+                backend = backend,
+                targetLanguage = task.targetLanguage,
+                linesPerRequest = task.linesPerRequest,
+                charLimit = task.lineCharLimit,
+                subtitleStore = container.subtitleStore,
+                bookId = book.id,
+                chapterKey = chapter.key,
+                atEndProvider = { subStateRef.value.atEnd },
+                processedUntilProvider = { subStateRef.value.processedUntil },
+                log = container.translationLog,
+                contextLabel = contextLabel,
+            )
+        } else {
+            TranslationSession(
+                cuesProvider = { subStateRef.value.cues },
+                backend = backend,
+                targetAudioSec = task.targetAudioSec,
+                targetLanguage = task.targetLanguage,
+                preTranslateSec = task.preTranslateSec,
+                // 打开翻译层时如果已经进入「暂停等第一句」，落地块要直接开翻而不是跳过。
+                translateCurrentOnStart = pauseGate && task.pauseUntilFirst,
+                slices = sliceStore!!,
+                pcmWindow = pcmWindow,
+                processedUntilProvider = { subStateRef.value.processedUntil },
+                atEndProvider = { subStateRef.value.atEnd },
+                store = translationStore,
+                log = container.translationLog,
+                contextLabel = contextLabel,
+            )
+        }
+    }
+    LaunchedEffect(translationController) { translationController?.start() }
+    DisposableEffect(translationController) {
+        onDispose { translationController?.close() }
     }
     // 翻译层留在界面上时模型常驻内存（翻译请求之间不卸载）；
     // 只有关掉翻译层或切出 App 满 30 秒，LlmClient 才释放引擎。
-    val translationActive = translationSession != null && translationBackend?.usesLocalModel == true
+    val translationActive = translationController != null && translationBackend?.usesLocalModel == true
     DisposableEffect(translationActive) {
         container.llmClient.setTranslationActive(translationActive)
         onDispose { container.llmClient.setTranslationActive(false) }
     }
-    LaunchedEffect(translationSession, state.positionSec) {
-        translationSession?.update(state.positionSec)
+    LaunchedEffect(translationController, state.positionSec) {
+        translationController?.update(state.positionSec)
     }
-    val emptyTranslationState = remember { MutableStateFlow(TranslationSession.UiState()) }
-    val translationState by (translationSession?.state ?: emptyTranslationState)
-        .collectAsStateWithLifecycle(TranslationSession.UiState())
+    val emptyTranslationState = remember { MutableStateFlow(TranslationUiState()) }
+    val translationState by (translationController?.state ?: emptyTranslationState)
+        .collectAsStateWithLifecycle(TranslationUiState())
 
     // 自动续播时要读最新的播放状态，不能用 effect 启动时的快照。
     val isPlayingNow by rememberUpdatedState(state.isPlaying)
-    // 「暂停直到第一句翻译完毕」：当前块 READY（或失败）后自动继续播放。
+    // 「暂停直到第一句翻译完毕」：当前块 / 当前行 READY（或失败）后自动继续播放。
     // 先等刚才那次暂停真正生效，避免两次 onTogglePlay 互相抵消。
     LaunchedEffect(pauseGate, translationState.status) {
         if (!pauseGate) return@LaunchedEffect
-        if (translationState.status != TranslationSession.Status.READY &&
-            translationState.status != TranslationSession.Status.ERROR
+        if (translationState.status != TranslationStatus.READY &&
+            translationState.status != TranslationStatus.ERROR
         ) {
             return@LaunchedEffect
         }
@@ -518,9 +571,9 @@ fun Ios5AudiobookPlayerPage(
                                                 pauseGate = false
                                                 if (!state.isPlaying) onTogglePlay()
                                             }
-                                        } else if (llmPrefs.pauseUntilFirst &&
+                                        } else if (translateTask.pauseUntilFirst &&
                                             state.isPlaying &&
-                                            activeLlm != null &&
+                                            translationReady &&
                                             activeSubModel != null &&
                                             chapter != null
                                         ) {
@@ -590,8 +643,10 @@ fun Ios5AudiobookPlayerPage(
                         if (showTranslate) {
                             AudiobookTranslationOverlay(
                                 state = translationState,
-                                modelTitle = activeLlm?.shortTitle ?: "未选模型",
-                                hasModel = activeLlm != null,
+                                modelTitle = translationBackend?.modelTitle
+                                    ?: activeLlm?.shortTitle ?: "未选模型",
+                                // 只配在线模型时 activeLlm 为 null，但在线后端仍然可用。
+                                hasModel = translateTaskState == null || translationReady,
                                 hasAsr = activeSubModel != null && chapter != null,
                                 unavailableReason = if (chapter == null) {
                                     "当前章节没有本地音频文件，无法翻译。"

@@ -291,7 +291,7 @@ fun MultimodalSettingsScreen(
             Ios5SwitchRow(
                 title = "调试信息",
                 subtitle = "打开后在播放页翻译层底部显示模型状态、当前段和下一段的起止时间与进度，" +
-                    "同时输出诊断日志（logcat 过滤 TranslationSession / LlmService / LlmRuntime / AudioSliceStore）。",
+                    "同时输出诊断日志（logcat 过滤 TranslationSession / LineTranslationSession / LlmService / LlmRuntime）。",
                 checked = prefs.debugInfo,
                 onCheckedChange = { v ->
                     com.aurora.music.data.llm.LlmDebug.enabled = v

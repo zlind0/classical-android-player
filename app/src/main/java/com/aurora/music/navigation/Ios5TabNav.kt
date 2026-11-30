@@ -142,6 +142,7 @@ fun defaultTitleForRoute(route: String): String {
         Ios5Routes.SETTINGS_AI_ONLINE_EDIT -> "在线配置"
         Ios5Routes.SETTINGS_AI_ASR -> "语音转文字小模型"
         Ios5Routes.SETTINGS_AI_TASK -> "模型配置"
+        Ios5Routes.SETTINGS_AI_TRANSLATION_LOG -> "翻译记录"
         Ios5Routes.HISTORY -> "收听历史"
         Ios5Routes.STATS -> "收听统计"
         Ios5Routes.DUPLICATES -> "重复歌曲"

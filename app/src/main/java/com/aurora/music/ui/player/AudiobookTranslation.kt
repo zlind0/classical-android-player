@@ -28,19 +28,23 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.aurora.music.data.llm.TranslationSession
+import com.aurora.music.data.llm.TranslationLineView
+import com.aurora.music.data.llm.TranslationSliceInfo
+import com.aurora.music.data.llm.TranslationSliceState
+import com.aurora.music.data.llm.TranslationStatus
+import com.aurora.music.data.llm.TranslationUiState
 import com.aurora.music.ui.ios5.Ios5Sans
 import com.aurora.music.ui.ios5.Ios5SmallButton
 
 /**
- * 播放页翻译遮罩：盖住封面区，显示当前翻译块。
+ * 播放页翻译遮罩：盖住封面区。
  *
- * 字体最大 30 sp；实际字号按可用宽高测量后向下收缩，保证长译文不溢出。
- * 生成过程中直接显示流式增量，而不是等整段翻译完。
+ * - 「直接听音频」模式：显示当前翻译块，字号按可用宽高向下收缩，流式增长。
+ * - 「读取字幕文字」模式：显示上一句 / 当前句 / 下一句，当前句还没有译文时先显示原文。
  */
 @Composable
 fun AudiobookTranslationOverlay(
-    state: TranslationSession.UiState,
+    state: TranslationUiState,
     modelTitle: String,
     hasModel: Boolean,
     hasAsr: Boolean,
@@ -65,8 +69,8 @@ fun AudiobookTranslationOverlay(
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                 when {
                     unavailableReason.isNotBlank() -> HintText(unavailableReason)
-                    !hasModel -> MissingLlmHint(onOpenSettings)
-                    !hasAsr -> MissingAsrHint(onOpenSubtitleSettings)
+                    !hasModel -> MissingLlmHint(onOpenSettings, state.lineMode)
+                    !hasAsr -> MissingAsrHint(onOpenSubtitleSettings, state.lineMode)
                     asrError.isNotBlank() -> {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             HintText(asrError, color = Color(0xFFFF8A80))
@@ -74,7 +78,7 @@ fun AudiobookTranslationOverlay(
                             Ios5SmallButton(text = "打开字幕设置", onClick = onOpenSubtitleSettings)
                         }
                     }
-                    state.status == TranslationSession.Status.ERROR -> {
+                    state.status == TranslationStatus.ERROR && !state.lineMode -> {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             HintText(
                                 state.message.ifBlank { "翻译失败" },
@@ -84,16 +88,24 @@ fun AudiobookTranslationOverlay(
                             Ios5SmallButton(text = "打开翻译设置", onClick = onOpenSettings)
                         }
                     }
-                    state.status == TranslationSession.Status.WAITING -> {
+                    state.lineMode -> LineTranslationView(
+                        state,
+                        error = if (state.status == TranslationStatus.ERROR) {
+                            state.message.ifBlank { "翻译失败" }
+                        } else {
+                            ""
+                        },
+                    )
+                    state.status == TranslationStatus.WAITING -> {
                         LoadingBlock(state.message.ifBlank { "正在准备字幕…" })
                     }
-                    state.status == TranslationSession.Status.LOADING -> {
+                    state.status == TranslationStatus.LOADING -> {
                         LoadingBlock(state.message.ifBlank { "正在加载模型…" })
                     }
-                    state.status == TranslationSession.Status.GENERATING && state.text.isBlank() -> {
+                    state.status == TranslationStatus.GENERATING && state.blockText.isBlank() -> {
                         LoadingBlock(state.message.ifBlank { "正在听这一段…" })
                     }
-                    state.text.isNotBlank() -> AutoSizeTranslation(state.text)
+                    state.blockText.isNotBlank() -> AutoSizeTranslation(state.blockText)
                     else -> LoadingBlock("正在准备翻译…")
                 }
             }
@@ -101,29 +113,94 @@ fun AudiobookTranslationOverlay(
 
         val status = when {
             unavailableReason.isNotBlank() -> "无法翻译"
-            !hasModel -> "多模态模型未下载"
+            !hasModel -> if (state.lineMode) "翻译模型未配置" else "多模态模型未下载"
             !hasAsr -> "字幕模型未下载"
             asrError.isNotBlank() -> "字幕生成失败"
-            state.status == TranslationSession.Status.LOADING ->
+            state.status == TranslationStatus.LOADING ->
                 state.message.ifBlank { "$modelTitle · 准备中…" }
-            state.status == TranslationSession.Status.GENERATING -> "$modelTitle · 翻译中…"
-            state.status == TranslationSession.Status.READY -> "$modelTitle · 已翻译"
+            // 行模式：当前句已有译文但还在翻后面的行，就是「提前翻译」。
+            state.lineMode && state.preTranslating && state.current.translated ->
+                "$modelTitle · 正在提前翻译 ${state.batchLines} 条"
+            state.lineMode && state.preTranslating ->
+                "$modelTitle · 正在翻译 ${state.batchLines} 条"
+            state.status == TranslationStatus.GENERATING -> "$modelTitle · 翻译中…"
+            state.status == TranslationStatus.READY -> "$modelTitle · 已翻译"
             else -> "$modelTitle"
         }
         if (debug) {
-            // 调试信息（设置 → 多模态大模型 → 调试信息）：
-            // 模型状态 + 当前段 / 下一段的起止时间和调度状态。
+            // 调试信息（设置 → AI智能 → 有声书翻译 → 调试信息）：
+            // 音频模式显示当前段 / 下一段；行模式显示「后续/目标」（低于目标立刻翻一批）、
+            // 「已译/ASR 产出」和待翻行数。
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 DebugLine(status)
-                DebugLine(sliceLine("当前", state.currentSlice))
-                DebugLine(sliceLine("下一段", state.nextSlice))
+                if (state.lineMode) {
+                    DebugLine(lineDebug(state))
+                    DebugLine(lineDebug2(state))
+                    DebugLine(lineDebug3(state))
+                } else {
+                    DebugLine(sliceLine("当前", state.currentSlice))
+                    DebugLine(sliceLine("下一段", state.nextSlice))
+                }
             }
         }
     }
+}
+
+/** 行模式：上一句 / 当前句 / 下一句；没译到的行先显示原文（颜色更淡）。 */
+@Composable
+private fun LineTranslationView(state: TranslationUiState, error: String) {
+    if (state.previous.text.isBlank() && state.current.text.isBlank() && state.next.text.isBlank()) {
+        LoadingBlock(state.message.ifBlank { "正在准备字幕…" })
+        return
+    }
+    Column(
+        Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        TranslationLineText(state.previous, current = false)
+        Spacer(Modifier.height(10.dp))
+        TranslationLineText(state.current, current = true)
+        Spacer(Modifier.height(10.dp))
+        TranslationLineText(state.next, current = false)
+        if (error.isNotBlank()) {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                error,
+                color = Color(0xFFFF8A80),
+                fontSize = 12.sp,
+                fontFamily = Ios5Sans,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TranslationLineText(line: TranslationLineView, current: Boolean) {
+    if (line.text.isBlank()) return
+    val alpha = when {
+        current && line.translated -> 1f
+        current -> 0.72f
+        line.translated -> 0.55f
+        else -> 0.4f
+    }
+    Text(
+        line.text,
+        color = Color.White.copy(alpha = alpha),
+        fontFamily = Ios5Sans,
+        fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
+        textAlign = TextAlign.Center,
+        fontSize = if (current) 22.sp else 14.sp,
+        lineHeight = if (current) 29.sp else 19.sp,
+        maxLines = if (current) 4 else 2,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 @Composable
@@ -140,9 +217,27 @@ private fun DebugLine(text: String) {
     )
 }
 
-private fun sliceLine(label: String, slice: TranslationSession.SliceInfo?): String {
+private fun sliceLine(label: String, slice: TranslationSliceInfo?): String {
     if (slice == null) return "$label —"
     return "$label ${clock(slice.start)}–${clock(slice.end)} · ${sliceStateLabel(slice.state)}"
+}
+
+private fun lineDebug(s: TranslationUiState): String = buildString {
+    // 后续/目标：这一个数低于目标就会立刻再翻一批。
+    append("后续 ${s.aheadLines}/${s.lineLimit}")
+    append(" · 已译 ${s.translatedLines}/${s.totalLines}")
+    append(" · 待翻 ${s.pendingLines}")
+}
+
+private fun lineDebug2(s: TranslationUiState): String = buildString {
+    append("位置 ${clock(s.positionSec)} · 首行 ${clock(s.firstLineSec)} · ASR ${clock(s.asrFrontierSec)}")
+}
+
+/** 本批吞吐：模型生成阶段实时刷新的 tok/s（延迟到界面约 250ms）。 */
+private fun lineDebug3(s: TranslationUiState): String = buildString {
+    append(String.format(java.util.Locale.US, "%.1f tok/s", s.tokensPerSec))
+    append(" · ${s.batchTokens} tok · 批 ${s.batchLines}")
+    if (s.waitReason.isNotBlank()) append(" · ${s.waitReason}")
 }
 
 /** 章节内秒数 → m:ss。 */
@@ -151,13 +246,13 @@ private fun clock(sec: Double): String {
     return "${s / 60}:${(s % 60).toString().padStart(2, '0')}"
 }
 
-private fun sliceStateLabel(state: TranslationSession.SliceState): String = when (state) {
-    TranslationSession.SliceState.PENDING -> "待翻译"
-    TranslationSession.SliceState.PREPARING -> "准备中"
-    TranslationSession.SliceState.GENERATING -> "翻译中"
-    TranslationSession.SliceState.DONE -> "完成"
-    TranslationSession.SliceState.FAILED -> "失败"
-    TranslationSession.SliceState.SKIPPED -> "已跳过"
+private fun sliceStateLabel(state: TranslationSliceState): String = when (state) {
+    TranslationSliceState.PENDING -> "待翻译"
+    TranslationSliceState.PREPARING -> "准备中"
+    TranslationSliceState.GENERATING -> "翻译中"
+    TranslationSliceState.DONE -> "完成"
+    TranslationSliceState.FAILED -> "失败"
+    TranslationSliceState.SKIPPED -> "已跳过"
 }
 
 @Composable
@@ -248,7 +343,7 @@ private fun HintText(text: String, color: Color = Color.White.copy(alpha = 0.85f
 }
 
 @Composable
-private fun MissingLlmHint(onOpenSettings: () -> Unit) {
+private fun MissingLlmHint(onOpenSettings: () -> Unit, lineMode: Boolean) {
     Text(
         "还没有下载翻译模型",
         color = Color.White,
@@ -258,14 +353,20 @@ private fun MissingLlmHint(onOpenSettings: () -> Unit) {
         textAlign = TextAlign.Center,
     )
     Spacer(Modifier.height(6.dp))
-    HintText("去设置里下载 Gemma 4 E2B / E4B（2.6–3.7 GB），下载后本机推理、不上传音频。")
+    HintText(
+        if (lineMode) {
+            "去设置里下载 Gemma 4 E2B / E4B，或配置一条支持文字对话的在线模型；文字翻译只发送字幕文本。"
+        } else {
+            "去设置里下载 Gemma 4 E2B / E4B（2.6–3.7 GB），下载后本机推理、不上传音频。"
+        },
+    )
     Spacer(Modifier.height(12.dp))
     Ios5SmallButton(text = "去下载模型", onClick = onOpenSettings)
     Spacer(Modifier.height(4.dp))
 }
 
 @Composable
-private fun MissingAsrHint(onOpenSubtitleSettings: () -> Unit) {
+private fun MissingAsrHint(onOpenSubtitleSettings: () -> Unit, lineMode: Boolean) {
     Text(
         "翻译需要字幕模型来切句",
         color = Color.White,
@@ -275,7 +376,13 @@ private fun MissingAsrHint(onOpenSubtitleSettings: () -> Unit) {
         textAlign = TextAlign.Center,
     )
     Spacer(Modifier.height(6.dp))
-    HintText("先用离线字幕模型把章节切成句子，再把每段语音交给多模态模型翻译。")
+    HintText(
+        if (lineMode) {
+            "先用离线字幕模型把章节转写成句子，再把文字交给大模型翻译。"
+        } else {
+            "先用离线字幕模型把章节切成句子，再把每段语音交给多模态模型翻译。"
+        },
+    )
     Spacer(Modifier.height(12.dp))
     Ios5SmallButton(text = "去下载字幕模型", onClick = onOpenSubtitleSettings)
     Spacer(Modifier.height(4.dp))

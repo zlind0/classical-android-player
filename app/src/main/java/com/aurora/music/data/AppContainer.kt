@@ -353,6 +353,7 @@ class AppContainer(context: Context) {
     val artistInfoStore = ArtistInfoStore(appContext)
 
     val songIntroLog = SongIntroLogStore(appContext)
+    val translationLog = com.aurora.music.data.llm.TranslationLogStore(appContext)
     val songIntro = SongIntroController(
         context = appContext,
         store = settingsStore,
