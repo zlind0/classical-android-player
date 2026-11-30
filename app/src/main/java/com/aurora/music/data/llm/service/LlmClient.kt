@@ -78,6 +78,8 @@ class LlmClient(private val context: Context) {
     private var lastSpec: LlmModelSpec? = null
     private var lastPrefs: LlmGenerationPrefs? = null
     @Volatile private var translationActive = false
+    /** 曲库标题翻译模式打开：同样需要心跳，否则模型会在两批之间被卸载。 */
+    @Volatile private var songTranslationActive = false
     @Volatile private var appForeground = true
 
     /** :llm 进程被 native 崩溃带走后，系统会自动重建进程；这里负责自动补发一次加载。 */
@@ -139,7 +141,7 @@ class LlmClient(private val context: Context) {
      * 后台里继续推理会把刚空闲下来的模型又拉起来。
      */
     val isActive: Boolean
-        get() = translationActive && appForeground
+        get() = (translationActive || songTranslationActive) && appForeground
 
     /**
      * 翻译界面是否正在显示（Compose 侧按组合生命周期调用）。
@@ -155,12 +157,19 @@ class LlmClient(private val context: Context) {
         updateHeartbeat()
     }
 
+    /** 曲库翻译模式：开启时维持心跳，关闭后让服务端自然卸载。 */
+    fun setSongTranslationActive(active: Boolean) {
+        if (songTranslationActive == active) return
+        songTranslationActive = active
+        updateHeartbeat()
+    }
+
     /** App 回到前台：恢复心跳；翻译界面还开着就把被卸载的模型重新加载回来。 */
     fun onAppForeground() {
         if (appForeground) return
         appForeground = true
         updateHeartbeat()
-        if (translationActive) reloadIfNeeded()
+        if (translationActive || songTranslationActive) reloadIfNeeded()
     }
 
     /** App 切到后台：停止心跳，服务端 30 秒内收不到 Ping 就自己卸载。 */
@@ -194,7 +203,7 @@ class LlmClient(private val context: Context) {
      * Ping 只是「别卸载」的许可，不负责触发加载。
      */
     private fun updateHeartbeat() {
-        val shouldPing = translationActive && appForeground
+        val shouldPing = (translationActive || songTranslationActive) && appForeground
         synchronized(heartbeatLock) {
             if (!shouldPing) {
                 heartbeatJob?.cancel()
@@ -215,7 +224,7 @@ class LlmClient(private val context: Context) {
 
     /** 服务端模型不在了（首次 / 空闲卸载 / 进程重启）就按最后的配置重新加载。 */
     private fun reloadIfNeeded() {
-        if (!translationActive || !appForeground) return
+        if (!(translationActive || songTranslationActive) || !appForeground) return
         val spec = lastSpec ?: return
         val prefs = lastPrefs ?: return
         when (_state.value.load) {

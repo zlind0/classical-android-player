@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aurora.music.model.Song
+import com.aurora.music.ui.songtranslation.translatedText
 import com.aurora.music.ui.components.formatTime
 import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.titlemerge.MergeInput
@@ -208,7 +209,7 @@ internal fun MusicQueueList(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    row.major,
+                                    translatedText(row.major),
                                     fontSize = 14.sp, fontWeight = FontWeight.Bold,
                                     color = if (containsCurrent) Ios5Colors.IosBlueBright else titleInk,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -234,7 +235,7 @@ internal fun MusicQueueList(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    row.title,
+                                    translatedText(row.title),
                                     fontSize = 13.sp,
                                     fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
                                     color = if (current) Ios5Colors.IosBlueBright else titleInk,

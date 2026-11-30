@@ -66,6 +66,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aurora.music.AuroraApplication
 import com.aurora.music.data.UnifiedTtsPrefs
 import com.aurora.music.model.Song
+import com.aurora.music.ui.songtranslation.translatedSong
+import com.aurora.music.ui.songtranslation.translatedText
 import com.aurora.music.ui.components.TrackArtwork
 import com.aurora.music.ui.components.formatTime
 import com.aurora.music.ui.ios5.Ios5Colors
@@ -237,6 +239,7 @@ internal fun EbookMusicPanel(
     }
 
     val song = state.current
+    val display = translatedSong(song)
     val hasQueue = state.queue.isNotEmpty()
     val idxLabel = if (hasQueue) "${state.currentIndex + 1} / ${state.queue.size}" else ""
     val titleInk = Color(0xFF1A1D22)
@@ -255,11 +258,11 @@ internal fun EbookMusicPanel(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        song.title.ifBlank { if (hasQueue) "未在播放" else "播放列表为空" },
+                        display.title.ifBlank { if (hasQueue) "未在播放" else "播放列表为空" },
                         fontSize = 14.sp, lineHeight = 17.sp, fontWeight = FontWeight.Bold,
                         color = titleInk, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
-                    val sub = listOf(song.artist, song.album).filter { it.isNotBlank() }.joinToString(" — ")
+                    val sub = listOf(display.artist, display.album).filter { it.isNotBlank() }.joinToString(" — ")
                     if (sub.isNotBlank()) {
                         Text(
                             sub, fontSize = 11.sp, lineHeight = 13.sp, color = subInk,
@@ -368,7 +371,7 @@ internal fun EbookMusicPanel(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Text(
-                                            row.title,
+                                            translatedText(row.title),
                                             fontSize = 13.sp,
                                             fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
                                             color = if (current) Ios5Colors.IosBlueBright else titleInk,

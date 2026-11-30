@@ -45,6 +45,7 @@ import com.aurora.music.ui.components.Artwork
 import com.aurora.music.ui.components.RemoteDownloadSwipeRow
 import com.aurora.music.ui.ios5.Ios5Cell
 import com.aurora.music.ui.ios5.Ios5CellDivider
+import com.aurora.music.ui.ios5.Ios5MusicCell
 import com.aurora.music.ui.ios5.Ios5Empty
 import com.aurora.music.ui.ios5.Ios5GlossButton
 import com.aurora.music.ui.ios5.Ios5Group
@@ -53,6 +54,7 @@ import com.aurora.music.ui.ios5.Ios5NavBar
 import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.Ios5SongRow
 import com.aurora.music.ui.ios5.ios5Rows
+import com.aurora.music.ui.songtranslation.translatedText
 import com.aurora.music.util.accentFor
 import com.aurora.music.viewmodel.HomeUiState
 
@@ -187,7 +189,7 @@ fun HomeTab(
                     Ios5Group(Modifier.padding(horizontal = 12.dp)) {
                         d.artists.take(5).forEachIndexed { i, a ->
                             if (i > 0) Ios5CellDivider()
-                            Ios5Cell(
+                            Ios5MusicCell(
                                 title = a.name,
                                 onClick = { onOpenDetail("artist", a.id, a.name) },
                                 leading = { Artwork(a.imageUrl, accentFor(a.id), Modifier.size(40.dp), corner = 20.dp) },
@@ -213,7 +215,7 @@ fun HomeTab(
                     Ios5Group(Modifier.padding(horizontal = 12.dp)) {
                         d.playlists.take(5).forEachIndexed { i, p ->
                             if (i > 0) Ios5CellDivider()
-                            Ios5Cell(
+                            Ios5MusicCell(
                                 title = p.title,
                                 subtitle = p.subtitle,
                                 onClick = { onOpenDetail("playlist", p.id, p.title) },
@@ -258,12 +260,12 @@ private fun ShelfRow(
                     corner = 8.dp,
                 )
                 Text(
-                    a.title, fontSize = 13.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold,
+                    translatedText(a.title), fontSize = 13.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold,
                     color = com.aurora.music.ui.ios5.Ios5Colors.TextPrimary,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp),
                 )
                 Text(
-                    a.artist, fontSize = 12.sp, lineHeight = 14.sp, color = com.aurora.music.ui.ios5.Ios5Colors.TextSecondary,
+                    translatedText(a.artist), fontSize = 12.sp, lineHeight = 14.sp, color = com.aurora.music.ui.ios5.Ios5Colors.TextSecondary,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -321,7 +323,7 @@ fun PlaylistsTab(
             } else {
                 item { Ios5SectionTitle("我的歌单（${playlists.size}）") }
                 ios5Rows(playlists, key = { it.id }) { _, p ->
-                    Ios5Cell(
+                    Ios5MusicCell(
                         title = p.title,
                         subtitle = p.subtitle,
                         onClick = { onOpenDetail("playlist", p.id, p.title) },
@@ -375,7 +377,7 @@ fun ArtistsTab(
             ) {
                 item { Ios5SectionTitle("全部艺人（${artists.size}）") }
                 ios5Rows(artists, key = { it.id }) { _, a ->
-                    Ios5Cell(
+                    Ios5MusicCell(
                         title = a.name,
                         onClick = { onOpenDetail("artist", a.id, a.name) },
                         leading = { Artwork(a.imageUrl, accentFor(a.id), Modifier.size(40.dp), corner = 20.dp) },
@@ -395,7 +397,7 @@ fun ArtistsTab(
                             remoteOnline = lib.online || g.songs.any { it.streamUrl.startsWith("file:") },
                             onDownload = { downloads.downloadArtist(lib.deviceId, lib.deviceName, g) },
                         ) {
-                            Ios5Cell(
+                            Ios5MusicCell(
                                 title = g.name,
                                 count = "${g.songs.size}",
                                 onClick = { onOpenRemoteArtist(lib, g) },

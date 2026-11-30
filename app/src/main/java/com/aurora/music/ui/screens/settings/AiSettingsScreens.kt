@@ -391,6 +391,8 @@ fun AiTaskSettingsScreen(
     onOpenVoice: () -> Unit = {},
     onOpenLog: () -> Unit = {},
     onOpenTranslationLog: () -> Unit = {},
+    onOpenSongTranslationEntries: () -> Unit = {},
+    onOpenSongTranslationLog: () -> Unit = {},
 ) {
     val container = (LocalContext.current.applicationContext as AuroraApplication).container
     val entry = AiTaskCatalog.entry(taskId)
@@ -682,6 +684,99 @@ fun AiTaskSettingsScreen(
                     textTranslationCacheSection(container)
                 }
                 translationCacheSection(container)
+            }
+
+            AiTaskId.SONG_NAME_TRANSLATION -> {
+                ios5Section("翻译模式") {
+                    val translationOn by container.songTranslation.enabled.collectAsStateWithLifecycle()
+                    Ios5SwitchRow(
+                        title = "在曲库显示译文",
+                        subtitle = "也可以点曲库右上角的 文A 切换；关闭后立即恢复原文。",
+                        checked = translationOn,
+                        onCheckedChange = {
+                            scope.launch { container.settingsStore.setSongTranslationEnabled(it) }
+                        },
+                    )
+                }
+
+                ios5Section("批量翻译") {
+                    Ios5SliderRow(
+                        title = "本地模型每批",
+                        valueLabel = "${prefs.localBatchSize} 条",
+                        value = prefs.localBatchSize.toFloat(),
+                        range = 5f..20f,
+                        steps = 14,
+                        onValueChangeFinished = {},
+                        onValueChange = { v ->
+                            save(prefs.copy(localBatchSize = v.roundToInt().coerceIn(5, 20)))
+                        },
+                    )
+                    Ios5CellDivider()
+                    Ios5SliderRow(
+                        title = "在线模型每批",
+                        valueLabel = "${prefs.onlineBatchSize} 条",
+                        value = prefs.onlineBatchSize.toFloat(),
+                        range = 50f..200f,
+                        steps = 14,
+                        onValueChangeFinished = {},
+                        onValueChange = { v ->
+                            save(prefs.copy(onlineBatchSize = (v / 10).roundToInt() * 10))
+                        },
+                    )
+                    Ios5StaticText(
+                        "批量越大请求越少，但单次失败会影响更多条目。本地模型建议 5–20 条，" +
+                            "在线模型建议 50–200 条；本地引擎一次只跑一批，在线最多 3 批并行。",
+                    )
+                }
+
+                ios5Section("目标语言") {
+                    LanguageRows(
+                        current = prefs.targetLanguage,
+                        onSelect = { save(prefs.copy(targetLanguage = it)) },
+                    )
+                }
+
+                ios5Section("翻译缓存") {
+                    val cached by container.songTranslation.translations
+                        .collectAsStateWithLifecycle()
+                    Ios5StaticText(
+                        if (cached.isEmpty()) "还没有翻译结果。打开曲库右上角的 文A 后，屏幕上的元数据会自动翻译。"
+                        else "已缓存 ${cached.size} 条原文 → 译文（当前目标语言）。",
+                    )
+                    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Ios5SmallButton(
+                            text = "清空所有翻译结果",
+                            onClick = { scope.launch { container.songTranslation.clearAll() } },
+                            modifier = Modifier.fillMaxWidth(),
+                            tone = Ios5ButtonTone.Red,
+                        )
+                    }
+                    Ios5CellDivider()
+                    AiNavRow(
+                        title = "查看所有翻译对照",
+                        subtitle = "按字母序浏览；长按查看、编辑或删除",
+                        onClick = onOpenSongTranslationEntries,
+                    )
+                }
+
+                ios5Section("记录") {
+                    AiNavRow(
+                        title = "翻译历史",
+                        subtitle = "每次大模型的请求、回包与错误",
+                        onClick = onOpenSongTranslationLog,
+                    )
+                }
+
+                ios5Section("本地模型") {
+                    Ios5StaticText(
+                        if (activeLlm != null) "当前本地模型：${activeLlm.title}（${activeLlm.sizeGb}）"
+                        else "还没有可用的本地模型；在线优先时不影响使用，但无法降级。",
+                    )
+                }
+                ios5FootNote(
+                    "翻译模式开关在曲库右上角的 文A 键。只翻译当前屏幕上真正出现的元数据，" +
+                        "未命中缓存的先显示原文，译文到达后原地替换。",
+                )
             }
 
             AiTaskId.SONG_INTRO -> {

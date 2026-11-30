@@ -112,6 +112,8 @@ object Ios5Routes {
     const val SETTINGS_AI_ASR = "settings_ai_asr"
     const val SETTINGS_AI_TASK = "settings_ai_task"
     const val SETTINGS_AI_TRANSLATION_LOG = "settings_ai_translation_log"
+    const val SETTINGS_AI_SONG_TRANSLATION_ENTRIES = "settings_ai_song_translation_entries"
+    const val SETTINGS_AI_SONG_TRANSLATION_LOG = "settings_ai_song_translation_log"
     fun aiTask(taskId: String) = "$SETTINGS_AI_TASK?task=${Uri.encode(taskId)}"
 
     // ---- library tools (folded into Settings, were drawer/top-level entries) ----

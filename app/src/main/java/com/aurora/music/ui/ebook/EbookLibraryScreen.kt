@@ -107,6 +107,7 @@ fun EbookLibraryScreen(
             title = title,
             onBack = { if (searching) searching = false else onBack() },
             onSearch = { searching = !searching },
+            showTranslate = false,
             actionLabel = if (isShelf) (if (editing) "完成" else "编辑") else null,
             onAction = if (isShelf) ({
                 editing = !editing

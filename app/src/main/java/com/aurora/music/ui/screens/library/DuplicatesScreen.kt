@@ -33,6 +33,7 @@ import com.aurora.music.ui.ios5.Ios5SettingsPage
 import com.aurora.music.ui.ios5.Ios5StaticText
 import com.aurora.music.ui.ios5.ios5FootNote
 import com.aurora.music.ui.ios5.ios5Section
+import com.aurora.music.ui.songtranslation.translatedText
 
 /** Result list of the duplicate scan: one card per suspected-duplicate group. */
 @Composable
@@ -70,7 +71,7 @@ fun DuplicatesScreen(
                     Ios5StaticText(strStats)
                 }
                 groups.forEach { group ->
-                    item { Ios5SectionTitle(group.title) }
+                    item { Ios5SectionTitle(translatedText(group.title)) }
                     item {
                         Ios5Group(Modifier.padding(horizontal = 12.dp)) {
                             GroupRows(group, currentSongId, onPlay)
@@ -102,7 +103,7 @@ private fun GroupRows(group: DuplicateGroup, currentSongId: String, onPlay: (Son
             Artwork(s.artworkUrl, s.accent, Modifier.size(40.dp), corner = 6.dp)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text(s.album.ifBlank { unknownAlbum }, color = Ios5Colors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(translatedText(s.album.ifBlank { unknownAlbum }), color = Ios5Colors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(specLine(s, unknownFormat), color = Ios5Colors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (s.id == currentSongId) {

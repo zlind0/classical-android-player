@@ -86,7 +86,7 @@ fun EbooksTab(
     }
 
     Column(Modifier.fillMaxSize()) {
-        Ios5NavBar(title = "电子书", onSearch = onOpenSearch)
+        Ios5NavBar(title = "电子书", onSearch = onOpenSearch, showTranslate = false)
         LazyColumn(
             state = com.aurora.music.ui.rememberPersistentLazyListState("tab:ebooks"),
             modifier = Modifier.fillMaxSize(),

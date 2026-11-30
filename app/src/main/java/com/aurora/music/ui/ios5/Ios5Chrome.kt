@@ -49,7 +49,9 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -102,6 +104,10 @@ import kotlin.math.roundToInt
 import kotlin.random.Random
 import com.aurora.music.ui.components.LocalRemoteAvailable
 import com.aurora.music.model.Song
+import com.aurora.music.ui.songtranslation.LocalSongTranslation
+import com.aurora.music.ui.songtranslation.translatedSong
+import com.aurora.music.ui.songtranslation.translatedText
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aurora.music.navigation.ios5Tabs
 import com.aurora.music.ui.components.Artwork
 import com.aurora.music.ui.components.LottieLoader
@@ -123,6 +129,9 @@ data class TopBarSpec(
     val onSearch: (() -> Unit)? = null,
     val actionLabel: String? = null,
     val onAction: (() -> Unit)? = null,
+    val onTranslate: (() -> Unit)? = null,
+    val translateActive: Boolean = false,
+    val translating: Boolean = false,
 )
 
 class TopBarHost {
@@ -179,7 +188,23 @@ fun Ios5NavBar(
     onSearch: (() -> Unit)? = null,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
+    /** 音乐页默认显示；电子书等非音乐搜索页传 false。 */
+    showTranslate: Boolean = true,
 ) {
+    val translation = LocalSongTranslation.current
+    val showTranslateKey = showTranslate && onSearch != null && translation != null
+    val translationEnabled = if (showTranslateKey) {
+        translation!!.enabled.collectAsStateWithLifecycle().value
+    } else {
+        false
+    }
+    val translating = if (showTranslateKey) {
+        translation!!.busy.collectAsStateWithLifecycle().value
+    } else {
+        false
+    }
+    val translateAction = if (showTranslateKey) ({ translation!!.toggle() }) else null
+
     val entryScope = LocalNavEntryScope.current
     if (entryScope != null && backLabel == null) {
         LaunchedEffect(title, entryScope.entryId) {
@@ -194,7 +219,17 @@ fun Ios5NavBar(
     val host = LocalTopBarHost.current
     if (host != null) {
         SideEffect {
-            host.spec = TopBarSpec(title, onBack, resolvedBackLabel, onSearch, actionLabel, onAction)
+            host.spec = TopBarSpec(
+                title,
+                onBack,
+                resolvedBackLabel,
+                onSearch,
+                actionLabel,
+                onAction,
+                onTranslate = translateAction,
+                translateActive = translationEnabled,
+                translating = translating,
+            )
         }
         return
     }
@@ -233,15 +268,36 @@ fun Ios5NavBar(
                         ),
                     )
                 },
-                right = if ((actionLabel != null && onAction != null) || onSearch != null) ({
+                right = if ((actionLabel != null && onAction != null) || onSearch != null || translateAction != null) ({
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (actionLabel != null && onAction != null) {
                             Ios5BarKey(onClick = onAction) {
                                 Ios5BarButtonText(actionLabel)
                             }
                         }
-                        if (onSearch != null) {
+                        if (translateAction != null) {
                             if (actionLabel != null && onAction != null) Spacer(Modifier.width(6.dp))
+                            Ios5BarKey(onClick = translateAction, horizontalPadding = 8.dp) {
+                                if (translating) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color.White,
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Filled.Translate,
+                                        "翻译",
+                                        tint = if (translationEnabled) Color(0xFF9BD4FF) else Color.White,
+                                        modifier = Modifier.size(17.dp),
+                                    )
+                                }
+                            }
+                        }
+                        if (onSearch != null) {
+                            if ((actionLabel != null && onAction != null) || translateAction != null) {
+                                Spacer(Modifier.width(6.dp))
+                            }
                             Ios5BarKey(onClick = onSearch, horizontalPadding = 8.dp) {
                                 Icon(Icons.Filled.Search, "搜索", tint = Color.White, modifier = Modifier.size(16.dp))
                             }
@@ -808,6 +864,30 @@ fun Ios5Cell(
 }
 
 /**
+ * 音乐元数据行：标题/副标题走懒翻译。设置页仍用 [Ios5Cell]，不会被误翻。
+ */
+@Composable
+fun Ios5MusicCell(
+    title: String,
+    subtitle: String = "",
+    count: String = "",
+    showChevron: Boolean = true,
+    onClick: () -> Unit,
+    leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    Ios5Cell(
+        title = translatedText(title),
+        subtitle = translatedText(subtitle),
+        count = count,
+        showChevron = showChevron,
+        onClick = onClick,
+        leading = leading,
+        trailing = trailing,
+    )
+}
+
+/**
  * 集合行右侧的骰子：点击直接在这个集合里开始随机阅读。
  * 点数是随机的（每次进入组合/行被回收重建时重新掷）。
  */
@@ -1363,6 +1443,11 @@ fun Ios5SongRow(
     onClick: () -> Unit,
 ) {
     val remoteAvailable = LocalRemoteAvailable.current
+    val display = if (showSubtitle) {
+        translatedSong(song)
+    } else {
+        song.copy(title = translatedText(song.title))
+    }
     val available = song.available && remoteAvailable
     Row(
         Modifier.fillMaxWidth()
@@ -1386,7 +1471,7 @@ fun Ios5SongRow(
         }
         Column(Modifier.weight(1f)) {
             Text(
-                song.title.ifBlank { "未知曲目" },
+                display.title.ifBlank { "未知曲目" },
                 color = if (isCurrent) Ios5Colors.IosBlue else Ios5Colors.TextPrimary,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
@@ -1395,7 +1480,7 @@ fun Ios5SongRow(
                 overflow = TextOverflow.Ellipsis,
             )
             if (showSubtitle) {
-                val sub = listOf(song.artist, song.album).filter { it.isNotBlank() }.joinToString(" — ")
+                val sub = listOf(display.artist, display.album).filter { it.isNotBlank() }.joinToString(" — ")
                 if (sub.isNotBlank()) {
                     Text(sub, color = Ios5Colors.TextSecondary, fontSize = 13.sp, fontFamily = Ios5Sans, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }

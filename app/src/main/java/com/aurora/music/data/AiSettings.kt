@@ -72,8 +72,7 @@ object AiTaskCatalog {
         Entry(
             AiTaskId.SONG_NAME_TRANSLATION,
             "歌曲名翻译",
-            "预留：曲名 / 艺术家名本地化",
-            placeholder = true,
+            "曲名 / 艺术家 / 专辑名本地化；缓存与请求记录",
         ),
     )
 
@@ -155,6 +154,10 @@ data class AiTaskPrefs(
     val lookAheadSec: Int = 60,
     /** 有声书字幕：识别线程数。 */
     val threads: Int = 4,
+    /** 歌曲名翻译：本地模型每批元素数（5–20）。 */
+    val localBatchSize: Int = 10,
+    /** 歌曲名翻译：在线模型每批元素数（50–200）。 */
+    val onlineBatchSize: Int = 100,
 ) {
     fun resolveOnline(configs: List<OnlineLlmConfig>): OnlineLlmConfig? =
         configs.firstOrNull { it.id == onlineConfigId }?.takeIf { it.configured }

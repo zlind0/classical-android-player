@@ -88,6 +88,8 @@ import com.aurora.music.data.cast.CastContentType
 import com.aurora.music.data.lookupMergedTitle
 import com.aurora.music.data.mergeEnabledFor
 import com.aurora.music.model.Song
+import com.aurora.music.ui.songtranslation.translatedSong
+import com.aurora.music.ui.songtranslation.translatedText
 import com.aurora.music.ui.cast.CastPickerCard
 import com.aurora.music.ui.components.MarqueeText
 import com.aurora.music.ui.components.TrackArtwork
@@ -122,6 +124,7 @@ fun Ios5MiniStrip(
     onNext: () -> Unit,
 ) {
     val song = state.current
+    val display = translatedSong(song)
     Row(
         Modifier.fillMaxWidth()
             .background(
@@ -142,12 +145,12 @@ fun Ios5MiniStrip(
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                song.title.ifBlank { "未在播放" },
+                display.title.ifBlank { "未在播放" },
                 fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold,
                 color = Color(0xFF1A1D22), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 fontFamily = Ios5Sans,
             )
-            val sub = listOf(song.artist, song.album).filter { it.isNotBlank() }.joinToString(" — ")
+            val sub = listOf(display.artist, display.album).filter { it.isNotBlank() }.joinToString(" — ")
             if (sub.isNotBlank()) {
                 Text(
                     sub, fontSize = 11.sp, lineHeight = 13.sp, color = Color(0xFF6B7280),
@@ -302,7 +305,7 @@ fun Ios5PlayerPage(
 
     val remaining = (state.durationSec - state.positionSec.toInt()).coerceAtLeast(0)
     val posLabel = if (mode == NowPlayingMode.AIRPLAY_RECEIVE) {
-        song.album.ifBlank { "AirPlay" }
+        translatedText(song.album.ifBlank { "AirPlay" })
     } else {
         "${state.currentIndex + 1} of ${state.queue.size.coerceAtLeast(1)}"
     }
@@ -366,7 +369,7 @@ fun Ios5PlayerPage(
         ) {
             // 第一行：返回 | 艺人 | 队列/退出投屏（艺人名按整屏中线居中，不受两侧按钮宽度影响）
             Ios5PlayerTopBar(
-                artist = song.artist,
+                artist = translatedText(song.artist),
                 backLabel = backLabel,
                 onCollapse = onCollapse,
                 modifier = Modifier.fillMaxWidth().height(36.dp + third).padding(horizontal = 8.dp),
@@ -392,7 +395,7 @@ fun Ios5PlayerPage(
                         verticalArrangement = Arrangement.Center,
                     ) {
                         MarqueeText(
-                            merged.first,
+                            translatedText(merged.first),
                             color = Color.White,
                             fontSize = 15.sp, lineHeight = 19.sp,
                             fontWeight = FontWeight.Bold,
@@ -401,7 +404,7 @@ fun Ios5PlayerPage(
                         )
                         Spacer(Modifier.height(2.dp))
                         MarqueeText(
-                            merged.second.ifBlank { song.title },
+                            translatedText(merged.second.ifBlank { song.title }),
                             color = Color(0xFFB9BEC7),
                             fontSize = 12.sp, lineHeight = 16.sp,
                             fontWeight = FontWeight.Bold,
@@ -411,7 +414,7 @@ fun Ios5PlayerPage(
                     }
                 } else {
                     MarqueeText(
-                        song.title.ifBlank { "未在播放" },
+                        translatedText(song.title.ifBlank { "未在播放" }),
                         color = Color.White, fontSize = 19.sp, lineHeight = 22.sp,
                         fontWeight = FontWeight.Bold, fontFamily = Ios5Sans,
                         modifier = Modifier.fillMaxWidth(),

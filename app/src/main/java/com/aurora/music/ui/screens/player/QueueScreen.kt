@@ -46,6 +46,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.aurora.music.R
 import com.aurora.music.model.Song
+import com.aurora.music.ui.songtranslation.translatedSong
+import com.aurora.music.ui.songtranslation.translatedText
 import com.aurora.music.ui.components.Artwork
 import com.aurora.music.ui.components.TrackArtwork
 import com.aurora.music.ui.components.formatTime
@@ -122,8 +124,8 @@ fun QueueScreen(
                             TrackArtwork(current, Modifier.size(52.dp), corner = 8.dp)
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(current.title, color = Ios5Colors.IosBlue, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(current.artist, color = Ios5Colors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(translatedText(current.title), color = Ios5Colors.IosBlue, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(translatedText(current.artist), color = Ios5Colors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             if (isPlaying) {
                                 Text("♪", color = Ios5Colors.IosBlue, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -222,6 +224,7 @@ private fun QueueTrackRow(
     onRemove: (() -> Unit)?,
     dragHandle: Modifier?,
 ) {
+    val display = translatedSong(song)
     Row(
         Modifier
             .fillMaxWidth()
@@ -245,10 +248,10 @@ private fun QueueTrackRow(
         val alpha = if (dimmed) 0.6f else 1f
         Column(Modifier.weight(1f)) {
             Text(
-                song.title, color = Ios5Colors.TextPrimary.copy(alpha = alpha), fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                display.title, color = Ios5Colors.TextPrimary.copy(alpha = alpha), fontSize = 15.sp, fontWeight = FontWeight.Bold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            Text(song.artist, color = Ios5Colors.TextSecondary.copy(alpha = alpha), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(display.artist, color = Ios5Colors.TextSecondary.copy(alpha = alpha), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Text(formatTime(song.durationSec), color = Ios5Colors.TextSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp))
         if (onRemove != null) {

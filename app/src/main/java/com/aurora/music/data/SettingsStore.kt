@@ -514,6 +514,8 @@ class SettingsStore(private val context: Context) {
         // AI 智能：在线模型配置、任务配置、本地模型 context 覆盖
         val AI_ONLINE_CONFIGS = stringPreferencesKey("ai_online_configs")
         val AI_TASKS = stringPreferencesKey("ai_tasks")
+        /** 曲库翻译模式开关：跨页面、跨启动保持。 */
+        val SONG_TRANSLATION_ENABLED = booleanPreferencesKey("song_translation_enabled")
         val AI_LOCAL_CONTEXT = stringPreferencesKey("ai_local_context_tokens")
         val EEXPORT_USE_INTERNAL = booleanPreferencesKey("eexport_use_internal")
         val EEXPORT_INTERNAL_CODE = stringPreferencesKey("eexport_internal_code")
@@ -841,6 +843,13 @@ class SettingsStore(private val context: Context) {
     // off keeps artist names from ever leaving the device
     val artistEnrichment: Flow<Boolean> = context.dataStore.data.map { it[Keys.ARTIST_ENRICHMENT] ?: true }
     suspend fun setArtistEnrichment(v: Boolean) = context.dataStore.edit { it[Keys.ARTIST_ENRICHMENT] = v }
+
+    /** 曲库翻译模式：开 = 界面出现元数据时懒翻译；关 = 只显示原文。 */
+    val songTranslationEnabled: Flow<Boolean> =
+        context.dataStore.data.map { it[Keys.SONG_TRANSLATION_ENABLED] ?: false }
+            .distinctUntilChanged()
+    suspend fun setSongTranslationEnabled(v: Boolean) =
+        context.dataStore.edit { it[Keys.SONG_TRANSLATION_ENABLED] = v }
 
     val recentSearches: Flow<List<String>> = context.dataStore.data.map { parseStringList(it[Keys.RECENT_SEARCHES]) }
 
@@ -1303,6 +1312,8 @@ class SettingsStore(private val context: Context) {
         var threads: Int? = null,
         var debugInfo: Boolean? = null,
         var autoFontScale: Int? = null,
+        var localBatchSize: Int? = null,
+        var onlineBatchSize: Int? = null,
     )
 
     private fun parseOnlineConfigs(
@@ -1405,8 +1416,11 @@ class SettingsStore(private val context: Context) {
             localEnabled = true,
             onlineEnabled = false,
             preferOnline = false,
-            maxTokens = 256,
+            maxTokens = 1024,
             temperature = 0.2f,
+            targetLanguage = "简体中文",
+            localBatchSize = 10,
+            onlineBatchSize = 100,
         )
         else -> AiTaskPrefs()
     }
@@ -1433,6 +1447,8 @@ class SettingsStore(private val context: Context) {
             threads = (dto.threads ?: base.threads).coerceIn(1, 6),
             debugInfo = dto.debugInfo ?: base.debugInfo,
             autoFontScale = (dto.autoFontScale ?: base.autoFontScale).coerceIn(100, 300),
+            localBatchSize = (dto.localBatchSize ?: base.localBatchSize).coerceIn(5, 20),
+            onlineBatchSize = (dto.onlineBatchSize ?: base.onlineBatchSize).coerceIn(50, 200),
         )
     }
 
@@ -1478,6 +1494,8 @@ class SettingsStore(private val context: Context) {
             threads = prefs.threads,
             debugInfo = prefs.debugInfo,
             autoFontScale = prefs.autoFontScale,
+            localBatchSize = prefs.localBatchSize,
+            onlineBatchSize = prefs.onlineBatchSize,
         )
         p[Keys.AI_TASKS] = gson.toJson(map)
     }

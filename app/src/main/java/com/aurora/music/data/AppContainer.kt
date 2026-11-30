@@ -357,6 +357,19 @@ class AppContainer(context: Context) {
 
     val songIntroLog = SongIntroLogStore(appContext)
     val translationLog = com.aurora.music.data.llm.TranslationLogStore(appContext)
+
+    // 曲库元数据翻译：SQLite 原文→译文缓存 + 最近请求记录 + 懒翻译控制器。
+    val songTranslationDb = com.aurora.music.data.llm.SongTranslationDb(appContext)
+    val songTranslationLog = com.aurora.music.data.llm.SongTranslationLogStore(appContext)
+    val songTranslation = com.aurora.music.data.llm.SongTranslationController(
+        appContext,
+        settingsStore,
+        llmModels,
+        llmClient,
+        onlineLlm,
+        songTranslationDb,
+        songTranslationLog,
+    )
     val songIntro = SongIntroController(
         context = appContext,
         store = settingsStore,

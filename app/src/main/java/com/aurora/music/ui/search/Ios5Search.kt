@@ -23,6 +23,7 @@ import com.aurora.music.model.Song
 import com.aurora.music.ui.components.Artwork
 import com.aurora.music.ui.ios5.Ios5Cell
 import com.aurora.music.ui.ios5.Ios5CellDivider
+import com.aurora.music.ui.ios5.Ios5MusicCell
 import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5Empty
 import com.aurora.music.ui.ios5.Ios5Group
@@ -102,7 +103,7 @@ fun Ios5SearchPage(
             if (showAlbums && r.albums.isNotEmpty()) {
                 item { Ios5SectionTitle("专辑（${r.albums.size}）") }
                 ios5Rows(r.albums, key = { it.id }) { _, a ->
-                    Ios5Cell(
+                    Ios5MusicCell(
                         title = a.title,
                         subtitle = a.artist,
                         onClick = { vm.commit(); onOpenDetail("album", a.id, a.title) },
@@ -113,7 +114,7 @@ fun Ios5SearchPage(
             if (showArtists && r.artists.isNotEmpty()) {
                 item { Ios5SectionTitle("艺人（${r.artists.size}）") }
                 ios5Rows(r.artists, key = { it.id }) { _, a ->
-                    Ios5Cell(
+                    Ios5MusicCell(
                         title = a.name,
                         onClick = { vm.commit(); onOpenDetail("artist", a.id, a.name) },
                         leading = { Artwork(a.imageUrl, accentFor(a.id), Modifier.size(40.dp), corner = 20.dp) },
@@ -123,7 +124,7 @@ fun Ios5SearchPage(
             if (scope == "all" && r.playlists.isNotEmpty()) {
                 item { Ios5SectionTitle("歌单（${r.playlists.size}）") }
                 ios5Rows(r.playlists, key = { it.id }) { _, p ->
-                    Ios5Cell(
+                    Ios5MusicCell(
                         title = p.title,
                         subtitle = p.subtitle,
                         onClick = { vm.commit(); onOpenDetail("playlist", p.id, p.title) },

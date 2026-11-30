@@ -53,8 +53,8 @@ import com.aurora.music.model.Song
 import com.aurora.music.navigation.Ios5Routes
 import com.aurora.music.ui.components.Artwork
 import com.aurora.music.ui.components.RemoteDownloadSwipeRow
-import com.aurora.music.ui.ios5.Ios5Cell
 import com.aurora.music.ui.ios5.Ios5CellDivider
+import com.aurora.music.ui.ios5.Ios5MusicCell
 import com.aurora.music.ui.ios5.Ios5Empty
 import com.aurora.music.ui.ios5.Ios5Group
 import com.aurora.music.ui.ios5.Ios5Loading
@@ -64,6 +64,7 @@ import com.aurora.music.ui.ios5.Ios5HeaderAction
 import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.Ios5SongRow
 import com.aurora.music.ui.ios5.ios5Rows
+import com.aurora.music.ui.songtranslation.translatedText
 import com.aurora.music.util.accentFor
 import com.aurora.music.viewmodel.DetailViewModel
 import com.aurora.music.viewmodel.FolderViewModel
@@ -159,7 +160,7 @@ fun Ios5AlbumsBrowse(
             ) {
                 item { Ios5SectionTitle("全部专辑（${albums.size}）") }
                 ios5Rows(albums, key = { it.id }) { _, a ->
-                    Ios5Cell(
+                    Ios5MusicCell(
                         title = a.title,
                         subtitle = listOf(a.artist, a.year.takeIf { it > 0 }?.toString() ?: "").filter { it.isNotBlank() }.joinToString(" · "),
                         count = "${a.songCount}",
@@ -179,7 +180,7 @@ fun Ios5AlbumsBrowse(
                             remoteOnline = lib.online || a.songs.any { it.streamUrl.startsWith("file:") },
                             onDownload = { downloads.downloadAlbum(lib.deviceId, lib.deviceName, a) },
                         ) {
-                            Ios5Cell(
+                            Ios5MusicCell(
                                 title = a.title,
                                 subtitle = a.artist,
                                 count = "${a.songs.size}",
@@ -224,7 +225,7 @@ fun Ios5GroupsBrowse(
             ) {
                 item { Ios5SectionTitle("$title（${groups.size}）") }
                 ios5Rows(groups, key = { it.name }) { _, g ->
-                    Ios5Cell(
+                    Ios5MusicCell(
                         title = g.name,
                         count = "${g.songs.size}",
                         onClick = { onOpenGroup(g.name) },
@@ -250,7 +251,7 @@ fun Ios5GroupDetail(
     remote: Boolean = false,
 ) {
     Column(Modifier.fillMaxSize()) {
-        Ios5NavBar(title = title, onBack = onBack, onSearch = onSearch)
+        Ios5NavBar(title = translatedText(title), onBack = onBack, onSearch = onSearch)
         if (songs.isEmpty()) {
             Ios5Empty("这里没有歌曲")
         } else {
@@ -323,7 +324,7 @@ fun Ios5FolderLevel(
     LaunchedEffect(fid) { vm.load(fid) }
     val st by vm.state.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
-        Ios5NavBar(title = title.ifBlank { "文件夹" }, onBack = onBack, onSearch = onSearch)
+        Ios5NavBar(title = translatedText(title.ifBlank { "文件夹" }), onBack = onBack, onSearch = onSearch)
         when {
             st.loading -> Ios5Loading()
             st.content == null -> Ios5Empty("打不开这个文件夹")
@@ -337,7 +338,7 @@ fun Ios5FolderLevel(
                     if (c.folders.isNotEmpty()) {
                         item { Ios5SectionTitle("文件夹（${c.folders.size}）") }
                         ios5Rows(c.folders, key = { it.id }) { _, f ->
-                            Ios5Cell(title = f.name, onClick = { onOpenFolder(f.id, f.name) })
+                            Ios5MusicCell(title = f.name, onClick = { onOpenFolder(f.id, f.name) })
                         }
                     }
                     if (c.songs.isNotEmpty()) {
@@ -380,7 +381,11 @@ fun Ios5Detail(
     LaunchedEffect(kind, id, activeSource, libraryReload) { vm.loadOrReload(kind, id) }
     val st by vm.state.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
-        Ios5NavBar(title = title.ifBlank { st.data?.info?.title ?: "" }, onBack = onBack, onSearch = onSearch)
+        Ios5NavBar(
+            title = translatedText(title.ifBlank { st.data?.info?.title ?: "" }),
+            onBack = onBack,
+            onSearch = onSearch,
+        )
         when {
             st.loading -> Ios5Loading()
             st.data == null -> Ios5Empty("找不到内容")
@@ -427,7 +432,7 @@ fun Ios5Detail(
                                 Spacer(Modifier.width(12.dp))
                                 Column(Modifier.weight(1f)) {
                                     androidx.compose.material3.Text(
-                                        d.info.title.ifBlank { title },
+                                        translatedText(d.info.title.ifBlank { title }),
                                         fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
                                         fontSize = 18.sp,
                                         color = com.aurora.music.ui.ios5.Ios5Colors.TextPrimary,
@@ -436,7 +441,7 @@ fun Ios5Detail(
                                     )
                                     if (d.info.subtitle.isNotBlank()) {
                                         androidx.compose.material3.Text(
-                                            d.info.subtitle,
+                                            translatedText(d.info.subtitle),
                                             fontSize = 13.sp,
                                             color = com.aurora.music.ui.ios5.Ios5Colors.TextSecondary,
                                             maxLines = 2,
@@ -455,7 +460,7 @@ fun Ios5Detail(
                     if (d.albums.isNotEmpty()) {
                         item { Ios5SectionTitle("专辑（${d.albums.size}）") }
                         ios5Rows(d.albums, key = { it.id }) { _, a ->
-                            Ios5Cell(
+                            Ios5MusicCell(
                                 title = a.title,
                                 subtitle = a.artist,
                                 count = "${a.songCount}",
@@ -492,7 +497,7 @@ fun Ios5Detail(
                                                 verticalAlignment = Alignment.CenterVertically,
                                             ) {
                                                 Text(
-                                                    segRow.major,
+                                                    translatedText(segRow.major),
                                                     color = if (hasCurrent) com.aurora.music.ui.ios5.Ios5Colors.IosBlue
                                                     else com.aurora.music.ui.ios5.Ios5Colors.TextPrimary,
                                                     fontSize = 16.sp,

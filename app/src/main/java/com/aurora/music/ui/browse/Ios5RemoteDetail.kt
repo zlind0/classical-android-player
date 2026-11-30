@@ -50,8 +50,8 @@ import com.aurora.music.ui.components.Ios5RemoteStatusIcon
 import com.aurora.music.ui.components.LocalRemoteRelay
 import com.aurora.music.ui.components.RemoteDownloadSwipeRow
 import com.aurora.music.ui.ios5.Ios5ActionsHeader
-import com.aurora.music.ui.ios5.Ios5Cell
 import com.aurora.music.ui.ios5.Ios5CellDivider
+import com.aurora.music.ui.ios5.Ios5MusicCell
 import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5Empty
 import com.aurora.music.ui.ios5.Ios5Group
@@ -60,6 +60,7 @@ import com.aurora.music.ui.ios5.Ios5NavBar
 import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.Ios5SongRow
 import com.aurora.music.ui.ios5.ios5Rows
+import com.aurora.music.ui.songtranslation.translatedText
 import com.aurora.music.util.accentFor
 import com.aurora.music.viewmodel.PlayerUiState
 
@@ -101,7 +102,7 @@ fun Ios5RemoteDetail(
     var expanded by com.aurora.music.ui.rememberEntryExpandedState("remote_merge")
 
     Column(Modifier.fillMaxSize()) {
-        Ios5NavBar(title = shownTitle, onBack = onBack, onSearch = onSearch)
+        Ios5NavBar(title = translatedText(shownTitle), onBack = onBack, onSearch = onSearch)
         if (shownSongs.isEmpty()) {
             Ios5Empty("这里没有歌曲")
         } else {
@@ -145,7 +146,7 @@ fun Ios5RemoteDetail(
                                     Ios5RemoteStatusIcon()
                                     Spacer(Modifier.width(6.dp))
                                     Text(
-                                        shownTitle.ifBlank { "远程资料库" },
+                                        translatedText(shownTitle.ifBlank { "远程资料库" }),
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 18.sp,
                                         color = Ios5Colors.TextPrimary,
@@ -155,7 +156,7 @@ fun Ios5RemoteDetail(
                                 }
                                 if (shownSubtitle.isNotBlank()) {
                                     Text(
-                                        shownSubtitle,
+                                        translatedText(shownSubtitle),
                                         fontSize = 13.sp,
                                         color = Ios5Colors.TextSecondary,
                                         maxLines = 2,
@@ -207,7 +208,7 @@ fun Ios5RemoteDetail(
                             remoteOnline = available || a.songs.any { it.streamUrl.startsWith("file:") },
                             onDownload = { downloads.downloadAlbum(deviceId, deviceName, a) },
                         ) {
-                            Ios5Cell(
+                            Ios5MusicCell(
                                 title = a.title,
                                 subtitle = a.artist,
                                 count = "${a.songs.size}",
@@ -336,7 +337,7 @@ private fun LazyListScope.remoteMergedAlbumRows(
                                 Ios5RemoteStatusIcon()
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    row.major,
+                                    translatedText(row.major),
                                     color = if (hasCurrent) Ios5Colors.IosBlue else Ios5Colors.TextPrimary,
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.Bold,

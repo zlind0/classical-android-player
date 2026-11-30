@@ -41,6 +41,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -108,6 +110,8 @@ import com.aurora.music.ui.player.Ios5LandscapeCastTransport
 import com.aurora.music.ui.player.NowPlayingMode
 import com.aurora.music.ui.player.toPlayerUiState
 import com.aurora.music.ui.search.Ios5SearchPage
+import com.aurora.music.ui.songtranslation.LocalSongTranslation
+import com.aurora.music.ui.songtranslation.translatedText
 import com.aurora.music.ui.tabs.ArtistsTab
 import com.aurora.music.ui.tabs.AudiobooksTab
 import com.aurora.music.ui.tabs.EbooksTab
@@ -464,6 +468,13 @@ fun Ios5App() {
         }
         container.songIntro.events.collect { confirm(it) }
     }
+    val songTranslationNotice by container.songTranslation.notice.collectAsStateWithLifecycle()
+    LaunchedEffect(songTranslationNotice) {
+        songTranslationNotice?.let {
+            confirm(it)
+            container.songTranslation.clearNotice()
+        }
+    }
     LaunchedEffect(nowPlayingState.current.id) {
         container.songIntro.onSongChanged(currentNowPlayingSong().id)
     }
@@ -778,6 +789,9 @@ fun Ios5App() {
         return
     }
 
+    CompositionLocalProvider(
+        LocalSongTranslation provides container.songTranslation,
+    ) {
     Ios5Backdrop {
       BoxWithConstraints(Modifier.fillMaxSize()) {
         // 横向：左 5-tab 主界面（宽度自适应）+ 右固定播放侧栏；竖屏保持翻转整页
@@ -1499,10 +1513,29 @@ fun Ios5App() {
                                         onOpenTranslationLog = {
                                             tabNav.push(Ios5Routes.SETTINGS_AI_TRANSLATION_LOG)
                                         },
+                                        onOpenSongTranslationEntries = {
+                                            tabNav.push(Ios5Routes.SETTINGS_AI_SONG_TRANSLATION_ENTRIES)
+                                        },
+                                        onOpenSongTranslationLog = {
+                                            tabNav.push(Ios5Routes.SETTINGS_AI_SONG_TRANSLATION_LOG)
+                                        },
                                     )
                                 }
                                 Ios5Routes.SETTINGS_AI_TRANSLATION_LOG -> {
                                     com.aurora.music.ui.screens.settings.TranslationLogScreen(
+                                        contentPadding = PaddingValues(0.dp),
+                                        onBack = { tabNav.pop() },
+                                        confirm = { confirm(it) },
+                                    )
+                                }
+                                Ios5Routes.SETTINGS_AI_SONG_TRANSLATION_ENTRIES -> {
+                                    com.aurora.music.ui.screens.settings.SongTranslationEntriesScreen(
+                                        contentPadding = PaddingValues(0.dp),
+                                        onBack = { tabNav.pop() },
+                                    )
+                                }
+                                Ios5Routes.SETTINGS_AI_SONG_TRANSLATION_LOG -> {
+                                    com.aurora.music.ui.screens.settings.SongTranslationLogScreen(
                                         contentPadding = PaddingValues(0.dp),
                                         onBack = { tabNav.pop() },
                                         confirm = { confirm(it) },
@@ -1693,15 +1726,42 @@ fun Ios5App() {
                                             ),
                                         )
                                     },
-                                    right = if ((topSpec?.onAction != null && topSpec.actionLabel != null) || topSpec?.onSearch != null) ({
+                                    right = if ((topSpec?.onAction != null && topSpec.actionLabel != null) ||
+                                        topSpec?.onSearch != null || topSpec?.onTranslate != null
+                                    ) ({
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             topSpec.takeIf { it.onAction != null && it.actionLabel != null }?.let { spec ->
                                                 Ios5BarKey(onClick = { spec.onAction?.invoke() }, dark = true) {
                                                     Ios5BarButtonText(spec.actionLabel.orEmpty())
                                                 }
                                             }
+                                            topSpec?.onTranslate?.let { toggle ->
+                                                if (topSpec.onAction != null && topSpec.actionLabel != null) {
+                                                    Spacer(Modifier.width(6.dp))
+                                                }
+                                                Ios5BarKey(onClick = toggle, dark = true, horizontalPadding = 8.dp) {
+                                                    if (topSpec.translating) {
+                                                        CircularProgressIndicator(
+                                                            modifier = Modifier.size(16.dp),
+                                                            strokeWidth = 2.dp,
+                                                            color = Color.White,
+                                                        )
+                                                    } else {
+                                                        Icon(
+                                                            Icons.Filled.Translate,
+                                                            "翻译",
+                                                            tint = if (topSpec.translateActive) Color(0xFF9BD4FF) else Color.White,
+                                                            modifier = Modifier.size(17.dp),
+                                                        )
+                                                    }
+                                                }
+                                            }
                                             if (topSpec?.onSearch != null) {
-                                                if (topSpec.onAction != null && topSpec.actionLabel != null) Spacer(Modifier.width(6.dp))
+                                                if ((topSpec.onAction != null && topSpec.actionLabel != null) ||
+                                                    topSpec.onTranslate != null
+                                                ) {
+                                                    Spacer(Modifier.width(6.dp))
+                                                }
                                                 Ios5BarKey(onClick = { topSpec.onSearch.invoke() }, dark = true, horizontalPadding = 8.dp) {
                                                     Icon(Icons.Filled.Search, "搜索", tint = Color.White, modifier = Modifier.size(16.dp))
                                                 }
@@ -1732,11 +1792,11 @@ fun Ios5App() {
                                 ) {
                                     Text(
                                         when {
-                                            receiveActive -> song.artist.ifBlank {
+                                            receiveActive -> translatedText(song.artist).ifBlank {
                                                 airPlayPlaying?.senderName.orEmpty().ifBlank { " " }
                                             }
                                             isAbook -> abookTitle.ifBlank { " " }
-                                            else -> song.artist.ifBlank { " " }
+                                            else -> translatedText(song.artist).ifBlank { " " }
                                         },
                                         color = Color(0xFF9AA0AB), fontSize = 10.sp, lineHeight = 12.sp,
                                         fontWeight = FontWeight.Bold,
@@ -1746,14 +1806,14 @@ fun Ios5App() {
                                     )
                                     if (merged != null) {
                                         Text(
-                                            merged.first, color = Color.White,
+                                            translatedText(merged.first), color = Color.White,
                                             fontSize = 14.sp, lineHeight = 17.sp, fontWeight = FontWeight.Bold,
                                             fontFamily = Ios5Sans,
                                             maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                                             modifier = Modifier.fillMaxWidth(),
                                         )
                                         Text(
-                                            merged.second.ifBlank { song.title },
+                                            translatedText(merged.second.ifBlank { song.title }),
                                             color = Color(0xFFB9BEC7), fontSize = 11.sp, lineHeight = 13.sp,
                                             fontWeight = FontWeight.Bold,
                                             fontFamily = Ios5Sans,
@@ -1762,7 +1822,7 @@ fun Ios5App() {
                                         )
                                     } else {
                                         Text(
-                                            song.title.ifBlank { "未在播放" },
+                                            translatedText(song.title.ifBlank { "未在播放" }),
                                             color = Color.White, fontSize = 14.sp, lineHeight = 17.sp,
                                             fontWeight = FontWeight.Bold, fontFamily = Ios5Sans,
                                             maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
@@ -2194,6 +2254,7 @@ fun Ios5App() {
     // keep liked flags warm for visible tracks
     LaunchedEffect(browseState.songs.size) {
         playerVM.checkLiked(browseState.songs.take(200).map { it.id })
+    }
     }
 }
 
