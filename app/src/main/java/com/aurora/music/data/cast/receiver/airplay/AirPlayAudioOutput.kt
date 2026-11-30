@@ -143,6 +143,9 @@ class AirPlayAudioOutput(
 
     val isPaused: Boolean get() = player.isPaused
 
+    /** 输出线程和 PcmStreamPlayer 都还活着（重新 SETUP 复用的前提）。 */
+    val isRunning: Boolean get() = running.get()
+
     fun stop() {
         if (!running.compareAndSet(true, false)) return
         onLookahead(null)

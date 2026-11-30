@@ -6,6 +6,7 @@ import com.aurora.music.data.cast.receiver.airplay.AppleBinaryPlist
 import com.aurora.music.data.cast.receiver.airplay.plistArray
 import com.aurora.music.data.cast.receiver.airplay.plistDict
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -58,6 +59,46 @@ class AirPlayProtocolTest {
         assertEquals(44100, format!!.sampleRate)
         assertEquals(2, format.channels)
         assertEquals(352, format.alacConfig?.frameLength)
+    }
+
+    @Test
+    fun sameStreamAsIgnoresKeysButNotCodecOrEncryption() {
+        val base = """
+            v=0
+            o=iTunes 123 0 IN IP4 192.168.1.2
+            s=iTunes
+            c=IN IP4 192.168.1.2
+            t=0 0
+            m=audio 0 RTP/AVP 96
+            a=rtpmap:96 AppleLossless
+            a=fmtp:96 352 0 16 40 10 14 2 255 0 0 44100
+            a=ptime:0
+        """.trimIndent()
+        val plain = AirPlaySdp.parse(base)!!
+        assertTrue(plain.sameStreamAs(AirPlaySdp.parse(base)!!))
+
+        fun encryptedSdp(keyByte: Int): String {
+            val key = ByteArray(16) { (keyByte + it).toByte() }
+            val iv = ByteArray(16) { (0x40 + it).toByte() }
+            val cipher = javax.crypto.Cipher.getInstance("RSA/ECB/OAEPWithSHA-1AndMGF1Padding")
+            cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, AirPlayCrypto.airportPublicKey())
+            val ekey = java.util.Base64.getEncoder().encodeToString(cipher.doFinal(key))
+            val ivB64 = java.util.Base64.getEncoder().encodeToString(iv)
+            return base + "\na=rsaaeskey:$ekey\na=aesiv:$ivB64"
+        }
+
+        // 加密状态不同（et=0 vs rsaaeskey）：解码路径不同，不能复用输出。
+        val encrypted = AirPlaySdp.parse(encryptedSdp(0x10))!!
+        assertTrue(encrypted.encrypted)
+        assertFalse(plain.sameStreamAs(encrypted))
+
+        // 同一格式、不同 key：可以复用，只换 key。
+        val rekeyed = AirPlaySdp.parse(encryptedSdp(0x20))!!
+        assertTrue(encrypted.sameStreamAs(rekeyed))
+
+        // 采样率变了：ALAC 配置不同，必须重建解码器。
+        val rate48 = AirPlaySdp.parse(base.replace("44100", "48000"))!!
+        assertFalse(plain.sameStreamAs(rate48))
     }
 
     @Test

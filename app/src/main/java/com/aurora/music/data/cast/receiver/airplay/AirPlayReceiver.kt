@@ -55,8 +55,8 @@ class AirPlayReceiver(
     private var mdns: AirPlayMdns? = null
     private var server: AirPlayRtspServer? = null
     private var session: AirPlaySession? = null
-    private var audioReceiver: AirPlayAudioReceiver? = null
-    private var audioOutput: AirPlayAudioOutput? = null
+    @Volatile private var audioReceiver: AirPlayAudioReceiver? = null
+    @Volatile private var audioOutput: AirPlayAudioOutput? = null
     private var dacp: AirPlayDacp? = null
     private var videoReceiver: AirPlayVideoReceiver? = null
     private var videoSink: MediaCodecVideoSink? = null
@@ -171,6 +171,41 @@ class AirPlayReceiver(
             control: DatagramSocket,
         ) {
             startAudio(format, data, control)
+        }
+
+        /** 收包线程和输出都还活着时才允许「只换端口/key」复用。 */
+        override fun isAudioStreamLive(): Boolean =
+            audioReceiver != null && audioOutput?.isRunning == true
+
+        /**
+         * 同一条流重新 SETUP：只把收包端口和 AES key 换掉，解码器、
+         * PcmStreamPlayer、抖动缓冲全部继续跑。以前这里会走 [startAudio]
+         * → endAudio()，每次 SETUP 都销毁 AudioTrack 再预缓冲 800ms，
+         * 听感就是「声音偶尔断一下」，而诊断页的 trim/silence/PLC 全是 0。
+         */
+        override fun onAudioStreamTransport(
+            format: AirPlayAudioFormat,
+            data: DatagramSocket,
+            control: DatagramSocket,
+        ) {
+            val receiver = audioReceiver
+            val output = audioOutput
+            val key = if (format.encrypted) format.aesKey else null
+            val iv = if (format.encrypted) format.aesIv else null
+            if (receiver == null || output == null || !output.isRunning ||
+                !receiver.updateTransport(data, control, key, iv)
+            ) {
+                // 收包线程刚好退出了：退回完整重建，别把新端口丢掉。
+                startAudio(format, data, control)
+                return
+            }
+            audioSampleRate = format.sampleRate
+            AirPlayDiagnostics.log(
+                AirPlayDiagnostics.Level.INFO,
+                TAG,
+                "audio SETUP re-used running output: ports=${data.localPort}/${control.localPort} " +
+                    "codec=${format.codec} encrypted=${format.encrypted}",
+            )
         }
 
         override fun onAudioKeysChanged(key: ByteArray, iv: ByteArray) {

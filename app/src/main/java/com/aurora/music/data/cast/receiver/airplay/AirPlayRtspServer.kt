@@ -31,6 +31,17 @@ class AirPlayRtspServer(
         fun displaySize(): Pair<Int, Int>
         fun onSenderIdentified(name: String, mirroring: Boolean)
         fun onAudioStream(format: AirPlayAudioFormat, data: DatagramSocket, control: DatagramSocket)
+        /**
+         * 同一条流重新 SETUP（codec/采样率/声道/加密状态都没变）：只把收包
+         * 端口和 AES key 换掉，不要停掉正在跑的输出。
+         */
+        fun onAudioStreamTransport(
+            format: AirPlayAudioFormat,
+            data: DatagramSocket,
+            control: DatagramSocket,
+        )
+        /** 收包线程和音频输出是否都还活着，决定 SETUP 能否复用。 */
+        fun isAudioStreamLive(): Boolean
         /** 同一会话中途换 FairPlay AES key：推给已经在跑的解密线程。 */
         fun onAudioKeysChanged(key: ByteArray, iv: ByteArray)
         fun onMirrorStream(streamConnectionId: Long, aesKey: ByteArray, aesIv: ByteArray): Int
@@ -328,7 +339,17 @@ class AirPlayRtspServer(
                 },
             )
             val existing = sessionLocked(create = false)
-            if (existing != null && (existing.started || existing.mirroring || existing.announced)) {
+            // 同一条连接、同一格式、输出还活着：这是发送端重新 ANNOUNCE
+            // （换歌 / 重新协商），不能按「新发送端」处理，否则会白白拆掉
+            // 正在播的输出，随后 SETUP 再预缓冲 800ms，听感就是断一下。
+            val reannounce = existing != null &&
+                existing.owner === this &&
+                format != null &&
+                existing.audioFormat?.sameStreamAs(format) == true &&
+                listener.isAudioStreamLive()
+            if (existing != null && !reannounce &&
+                (existing.started || existing.mirroring || existing.announced)
+            ) {
                 // A new sender replaces the previous session.
                 endSession()
             }
@@ -344,6 +365,16 @@ class AirPlayRtspServer(
             active.announced = true
             senderName = request.senderName() ?: senderName
             listener.onSenderIdentified(senderName, mirroring = false)
+            if (reannounce) {
+                val key = active.aesKey
+                val iv = active.aesIv
+                if (key != null && iv != null) listener.onAudioKeysChanged(key, iv)
+                AirPlayDiagnostics.log(
+                    AirPlayDiagnostics.Level.INFO,
+                    TAG,
+                    "ANNOUNCE re-used running output (same stream, encrypted=${format?.encrypted})",
+                )
+            }
             respondEmpty(request, output)
         }
 
@@ -500,13 +531,29 @@ class AirPlayRtspServer(
                                     "rate=${format.sampleRate} ch=${format.channels} " +
                                     "enc=${format.encrypted}",
                             )
+                            // 同一条流重新 SETUP（codec/采样率/声道/加密状态没变）：
+                            // 只换端口和 key，别停掉正在跑的输出。否则每次 SETUP 都会
+                            // 销毁 AudioTrack + 重新预缓冲 800ms，听起来就是「断一下」。
+                            val canReuse = announced != null &&
+                                active.audioData != null &&
+                                active.audioControl != null &&
+                                announced.sameStreamAs(format) &&
+                                listener.isAudioStreamLive()
                             val sockets = createAudioSockets()
                             if (sockets != null) {
                                 active.audioFormat = format
                                 active.audioData = sockets.first
                                 active.audioControl = sockets.second
-                                audioStreamCreated = true
-                                listener.onAudioStream(format, sockets.first, sockets.second)
+                                if (canReuse) {
+                                    listener.onAudioStreamTransport(
+                                        format,
+                                        sockets.first,
+                                        sockets.second,
+                                    )
+                                } else {
+                                    audioStreamCreated = true
+                                    listener.onAudioStream(format, sockets.first, sockets.second)
+                                }
                                 responseStreams.add(
                                     plistDict(
                                         "type" to 96L,
@@ -555,10 +602,19 @@ class AirPlayRtspServer(
                         aesIv = active.aesIv ?: announced.aesIv,
                         encrypted = active.aesKey != null || announced.encrypted,
                     ) ?: defaultAlacFormat(active)
+                    val canReuse = announced != null &&
+                        active.audioData != null &&
+                        active.audioControl != null &&
+                        announced.sameStreamAs(format) &&
+                        listener.isAudioStreamLive()
                     active.audioFormat = format
                     active.audioData = sockets.first
                     active.audioControl = sockets.second
-                    listener.onAudioStream(format, sockets.first, sockets.second)
+                    if (canReuse) {
+                        listener.onAudioStreamTransport(format, sockets.first, sockets.second)
+                    } else {
+                        listener.onAudioStream(format, sockets.first, sockets.second)
+                    }
                     val transportResponse =
                         "RTP/AVP/UDP;unicast;mode=record" +
                             ";timing_port=${active.timing?.localPort ?: ports.second};events" +

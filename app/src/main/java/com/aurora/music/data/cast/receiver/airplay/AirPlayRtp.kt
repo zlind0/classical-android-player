@@ -72,6 +72,9 @@ class AirPlayAudioReceiver(
     private var thread: Thread? = null
     private var dataSocket: DatagramSocket? = null
     private var controlSocket: DatagramSocket? = null
+    /** 同一条流重新 SETUP 时排队的新端口；由收包线程在循环顶部换上。 */
+    private var pendingDataSocket: DatagramSocket? = null
+    private var pendingControlSocket: DatagramSocket? = null
     private val alac: AlacBridge?
     private var aac: AacDecoder? = null
 
@@ -164,20 +167,71 @@ class AirPlayAudioReceiver(
         }
     }
 
-    fun flush() {
+    /**
+     * 同一条流重新 SETUP：把收包端口换到新 socket，解码器、输出和抖动缓冲
+     * 全部继续用。返回 false 表示收包线程已经停了，调用方需要重建整条流。
+     *
+     * 旧 socket 不能在这里关：收包线程可能正阻塞在 receive()，从别的线程关闭
+     * 会把它当成 socket error 直接退出。这里只排队，收包线程在循环顶部换上新
+     * socket 后再关旧的（那时它不在 receive() 里）。
+     */
+    fun updateTransport(
+        data: DatagramSocket,
+        control: DatagramSocket?,
+        key: ByteArray? = null,
+        iv: ByteArray? = null,
+    ): Boolean {
         synchronized(lock) {
-            pending.clear()
-            expectedSeq = -1
-            lastTimestamp = -1
-            lastFrameCount = 0
-            firstRtpTimestamp = -1
-            firstPacketSeen = false
-            lastDecodeMs = 0L
-            gapSinceMs = 0L
-            resendAttempts = 0
-            lastPcm = null
-            consecutiveDecodeFailures = 0
+            if (!running) return false
+            data.soTimeout = 30
+            control?.soTimeout = 1
+            pendingDataSocket = data
+            pendingControlSocket = control
+            // key 和端口一起排队，收包线程在同一个循环顶部应用，避免新端口
+            // 的第一个包还用旧 key 解。
+            if (key != null && iv != null) queueKey(key, iv)
+            return true
         }
+    }
+
+    /** 由收包线程在循环顶部调用：换上新端口、关掉旧端口并重对齐收包窗口。 */
+    private fun applyPendingTransport(): Boolean {
+        synchronized(lock) {
+            val nextData = pendingDataSocket ?: return false
+            pendingDataSocket = null
+            val oldData = dataSocket
+            dataSocket = nextData
+            runCatching { oldData?.close() }
+            val nextControl = pendingControlSocket
+            pendingControlSocket = null
+            if (nextControl != null) {
+                val oldControl = controlSocket
+                controlSocket = nextControl
+                runCatching { oldControl?.close() }
+            }
+            // 新流可能从新的序列号/时间戳开始，重新对齐收包窗口。
+            resetStreamState()
+            return true
+        }
+    }
+
+    fun flush() {
+        synchronized(lock) { resetStreamState() }
+    }
+
+    /** 收包线程独占调用；[flush] 版本额外持有 lock。 */
+    private fun resetStreamState() {
+        pending.clear()
+        expectedSeq = -1
+        lastTimestamp = -1
+        lastFrameCount = 0
+        firstRtpTimestamp = -1
+        firstPacketSeen = false
+        lastDecodeMs = 0L
+        gapSinceMs = 0L
+        resendAttempts = 0
+        lastPcm = null
+        consecutiveDecodeFailures = 0
     }
 
     /**
@@ -189,7 +243,22 @@ class AirPlayAudioReceiver(
      * 所有包都解不出来」的死锁状态。
      */
     fun updateKeys(key: ByteArray, iv: ByteArray) {
-        pendingKeys = KeyMaterial(key.copyOf(16), iv.copyOf(16))
+        synchronized(lock) { queueKey(key, iv) }
+    }
+
+    /** 排队一把新 key；相同 key 直接忽略（端口换了但 key 没变的情况）。 */
+    private fun queueKey(key: ByteArray, iv: ByteArray) {
+        val nextKey = key.copyOf(16)
+        val nextIv = iv.copyOf(16)
+        if (aesKey.contentEquals(nextKey) && aesIv.contentEquals(nextIv)) {
+            AirPlayDiagnostics.log(
+                AirPlayDiagnostics.Level.DEBUG,
+                TAG,
+                "AES key unchanged on re-SETUP",
+            )
+            return
+        }
+        pendingKeys = KeyMaterial(nextKey, nextIv)
         AirPlayDiagnostics.log(
             AirPlayDiagnostics.Level.WARN,
             TAG,
@@ -228,8 +297,12 @@ class AirPlayAudioReceiver(
             running = false
             dataSocket?.close()
             controlSocket?.close()
+            pendingDataSocket?.close()
+            pendingControlSocket?.close()
             dataSocket = null
             controlSocket = null
+            pendingDataSocket = null
+            pendingControlSocket = null
         }
         thread?.join(500)
         thread = null
@@ -248,6 +321,7 @@ class AirPlayAudioReceiver(
         val controlBuf = ByteArray(4096)
         try {
             while (true) {
+                applyPendingTransport()
                 val socket = synchronized(lock) { dataSocket } ?: break
                 if (!synchronized(lock) { running }) break
                 val packet = DatagramPacket(buf, buf.size)

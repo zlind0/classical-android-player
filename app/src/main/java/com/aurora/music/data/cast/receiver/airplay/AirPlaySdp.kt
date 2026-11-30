@@ -32,7 +32,24 @@ data class AirPlayAudioFormat(
     val isMirroring: Boolean = false,
     /** false for `et=0` senders: payload is plain RTP data, do not AES-decrypt. */
     val encrypted: Boolean = true,
-)
+) {
+    /**
+     * True when [other] describes the same audio stream, ignoring key material
+     * and the payload type. A re-SETUP that only refreshes ports/keys must not
+     * tear down the running output: the decoder config (ALAC frame layout /
+     * AAC AudioSpecificConfig) has to stay identical for the existing
+     * [AirPlayAudioReceiver] to keep decoding.
+     */
+    fun sameStreamAs(other: AirPlayAudioFormat): Boolean =
+        codec == other.codec &&
+            sampleRate == other.sampleRate &&
+            channels == other.channels &&
+            bitDepth == other.bitDepth &&
+            encrypted == other.encrypted &&
+            alacConfig == other.alacConfig &&
+            (if (aacConfig == null) other.aacConfig == null
+            else aacConfig.contentEquals(other.aacConfig))
+}
 
 /**
  * Parser for the RAOP `ANNOUNCE` SDP body.
