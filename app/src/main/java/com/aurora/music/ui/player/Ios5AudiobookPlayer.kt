@@ -170,6 +170,13 @@ fun Ios5AudiobookPlayerPage(
         if (!subPrefs.enabled) showSubs = false
     }
     val chapter = book.chapters.getOrNull(state.currentIndex)
+    // 远程书的章节路径在未下载时是远端设备上的绝对路径。字幕/翻译直接用
+    // MediaExtractor 打开 chapter.path，不经过播放器的 URI 解析，所以这种章节
+    // 开转写只会得到「无法读取章节音频」；先按本地文件是否存在判断能否转写。
+    val chapterAudioMissing = remember(chapter?.path) {
+        chapter != null && !java.io.File(chapter.path).isFile
+    }
+    val chapterPlayable = chapter != null && !chapterAudioMissing
 
     val llmPrefs by container.settingsStore.multimodalPrefs.collectAsStateWithLifecycle(
         initialValue = com.aurora.music.data.SettingsStore.MultimodalPrefs(),
@@ -217,7 +224,7 @@ fun Ios5AudiobookPlayerPage(
     // 翻译需要 ASR 给出的句级边界；字幕层没开也照样在后台转写。
     // 字幕只有本地离线 ASR 一条链路，不看 AiTaskPrefs.localEnabled（那个开关只对
     // 大模型任务有意义，字幕页已经不提供）；是否提供字幕由 SubtitlePrefs.enabled 决定。
-    val captionsOn = showSubs || showTranslate
+    val captionsOn = (showSubs || showTranslate) && chapterPlayable
     // 翻译只能在 ASR 已经识别出来的句子范围内提前翻，所以开着翻译时让字幕的
     // 提前识别量至少追上「提前翻译时间」（多留 30 秒给 VAD 收尾和句子闭合）。
     // 文字翻译没有时间窗：只要「后续」低于一批就继续翻，所以 ASR 窗口要装得下
@@ -237,7 +244,7 @@ fun Ios5AudiobookPlayerPage(
     val subSession = remember(
         book.id, chapter?.key, captionsOn, activeSubModel?.id, asrLookAhead, subtitleTask.threads,
     ) {
-        if (!captionsOn || activeSubModel == null || chapter == null) null
+        if (!captionsOn || activeSubModel == null || !chapterPlayable) null
         else com.aurora.music.data.subtitle.SubtitleSession(
             context = appCtx,
             store = container.subtitleStore,
@@ -309,14 +316,15 @@ fun Ios5AudiobookPlayerPage(
     }
     // 两种翻译模式完全独立：按设置里的 effectiveMode 二选一。
     val translationController: TranslationController? = remember(
-        translationBackend, translateTaskState, book.id, chapter?.key, activeSubModel?.id,
+        translationBackend, translateTaskState, book.id, chapter?.key, chapterAudioMissing,
+        activeSubModel?.id,
         translateTask.effectiveMode, translateTask.targetAudioSec, translateTask.targetLanguage,
         translateTask.preTranslateSec, translateTask.linesPerRequest, translateTask.lineCharLimit,
         translateTask.pauseUntilFirst, contextLabel,
     ) {
         val task = translateTaskState
         val backend = translationBackend
-        if (backend == null || task == null || activeSubModel == null || chapter == null) null
+        if (backend == null || task == null || activeSubModel == null || !chapterPlayable) null
         else if (task.effectiveMode == AiTranslationMode.ASR_TEXT) {
             LineTranslationSession(
                 cuesProvider = { subStateRef.value.cues },
@@ -647,10 +655,12 @@ fun Ios5AudiobookPlayerPage(
                                     ?: activeLlm?.shortTitle ?: "未选模型",
                                 // 只配在线模型时 activeLlm 为 null，但在线后端仍然可用。
                                 hasModel = translateTaskState == null || translationReady,
-                                hasAsr = activeSubModel != null && chapter != null,
-                                unavailableReason = if (chapter == null) {
-                                    "当前章节没有本地音频文件，无法翻译。"
-                                } else "",
+                                hasAsr = activeSubModel != null && chapterPlayable,
+                                unavailableReason = when {
+                                    chapter == null -> "当前章节没有本地音频文件，无法翻译。"
+                                    chapterAudioMissing -> "当前章节的音频不在本机，请先下载后再翻译。"
+                                    else -> ""
+                                },
                                 asrError = if (subState.status ==
                                     com.aurora.music.data.subtitle.SubtitleSession.Status.ERROR
                                 ) subState.message else "",
@@ -665,10 +675,12 @@ fun Ios5AudiobookPlayerPage(
                                 positionSec = state.positionSec,
                                 lookAheadSec = subPrefs.lookAheadSec,
                                 modelTitle = activeSubModel?.title?.substringBefore("（") ?: "未选模型",
-                                hasModel = activeSubModel != null && chapter != null,
-                                unavailableReason = if (chapter == null) {
-                                    "当前章节没有本地音频文件，无法生成字幕。"
-                                } else "",
+                                hasModel = activeSubModel != null && chapterPlayable,
+                                unavailableReason = when {
+                                    chapter == null -> "当前章节没有本地音频文件，无法生成字幕。"
+                                    chapterAudioMissing -> "当前章节的音频不在本机，请先下载后再生成字幕。"
+                                    else -> ""
+                                },
                                 onOpenSettings = onOpenSubtitleSettings,
                             )
                         }

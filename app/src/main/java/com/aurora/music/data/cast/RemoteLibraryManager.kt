@@ -5,6 +5,8 @@ import android.net.Uri
 import android.util.Base64
 import com.aurora.music.data.AlbumRow
 import com.aurora.music.data.albumTrackComparator
+import com.aurora.music.data.audiobook.AudiobookBook
+import com.aurora.music.data.audiobook.AudiobookChapter
 import com.aurora.music.data.lookupMergedTitle as libLookupMergedTitle
 import com.aurora.music.data.mapMergeRows
 import com.aurora.music.data.relay.CachedBookMeta
@@ -1643,6 +1645,40 @@ class RemoteLibraryManager(
             songsById[id] = song
             song
         }
+    }
+
+    /**
+     * 播放页/横屏气泡用的书模型：章节 [AudiobookChapter.path] 优先换成已下载到本机的文件。
+     *
+     * 字幕、翻译和 PCM 切片都直接拿 `chapter.path` 交给 MediaExtractor 打开，不会走
+     * 播放器的 URI 解析；如果这里仍用远端设备的绝对路径，即使整本已经通过局域网互传
+     * 下载到本机，字幕也会以「无法读取章节音频」失败。未下载的章节保留远端路径，
+     * UI 会按 `File(path).isFile` 判断并提示先下载。
+     */
+    fun audiobookForPlayer(entry: RemoteAudiobookEntry): AudiobookBook {
+        val chapters = entry.chapters.map { c ->
+            AudiobookChapter(
+                path = downloads.localChapterPath(entry.deviceId, c.path) ?: c.path,
+                title = c.title,
+                trackNumber = c.trackNumber,
+                durationSec = c.durationSec,
+                size = c.size,
+                startMs = c.startMs,
+                endMs = c.endMs,
+            )
+        }
+        val current = chapters.getOrNull(entry.currentIndex)
+        return AudiobookBook(
+            id = abookPlayId(entry),
+            title = entry.displayTitle,
+            rootId = -1L,
+            chapters = chapters,
+            coverPath = entry.coverUrl,
+            currentPath = current?.path.orEmpty(),
+            currentStartMs = current?.startMs ?: 0L,
+            positionMs = entry.positionMs,
+            lastPlayedAt = entry.lastPlayedAt,
+        )
     }
 
     fun noteAudiobookPlaying(entry: RemoteAudiobookEntry, index: Int, positionMs: Long) {

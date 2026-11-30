@@ -1975,29 +1975,7 @@ fun Ios5App() {
                 } else if (playerState.hasTrack) {
                     val remoteAbookEntry = container.remoteLibrary.remoteAudiobookForPlayId(playerState.abookId)
                     val abook = abooks.firstOrNull { it.id == playerState.abookId }
-                        ?: remoteAbookEntry?.let { e ->
-                            com.aurora.music.data.audiobook.AudiobookBook(
-                                id = container.remoteLibrary.abookPlayId(e),
-                                title = e.displayTitle,
-                                rootId = -1L,
-                                chapters = e.chapters.map { c ->
-                                    com.aurora.music.data.audiobook.AudiobookChapter(
-                                        path = c.path,
-                                        title = c.title,
-                                        trackNumber = c.trackNumber,
-                                        durationSec = c.durationSec,
-                                        size = c.size,
-                                        startMs = c.startMs,
-                                        endMs = c.endMs,
-                                    )
-                                },
-                                coverPath = e.coverUrl,
-                                currentPath = e.chapters.getOrNull(e.currentIndex)?.path.orEmpty(),
-                                currentStartMs = e.chapters.getOrNull(e.currentIndex)?.startMs ?: 0L,
-                                positionMs = e.positionMs,
-                                lastPlayedAt = e.lastPlayedAt,
-                            )
-                        }
+                        ?: remoteAbookEntry?.let { container.remoteLibrary.audiobookForPlayer(it) }
                     if (playerState.abookId != null && abook != null) {
                         Ios5AudiobookPlayerPage(
                             state = playerState,
@@ -2161,29 +2139,7 @@ fun Ios5App() {
             if (abookBubbleNow != null) {
                 val remoteAbookEntry = container.remoteLibrary.remoteAudiobookForPlayId(playerState.abookId)
                 val abook = abooks.firstOrNull { it.id == playerState.abookId }
-                    ?: remoteAbookEntry?.let { e ->
-                        com.aurora.music.data.audiobook.AudiobookBook(
-                            id = container.remoteLibrary.abookPlayId(e),
-                            title = e.displayTitle,
-                            rootId = -1L,
-                            chapters = e.chapters.map { c ->
-                                com.aurora.music.data.audiobook.AudiobookChapter(
-                                    path = c.path,
-                                    title = c.title,
-                                    trackNumber = c.trackNumber,
-                                    durationSec = c.durationSec,
-                                    size = c.size,
-                                    startMs = c.startMs,
-                                    endMs = c.endMs,
-                                )
-                            },
-                            coverPath = e.coverUrl,
-                            currentPath = e.chapters.getOrNull(e.currentIndex)?.path.orEmpty(),
-                            currentStartMs = e.chapters.getOrNull(e.currentIndex)?.startMs ?: 0L,
-                            positionMs = e.positionMs,
-                            lastPlayedAt = e.lastPlayedAt,
-                        )
-                    }
+                    ?: remoteAbookEntry?.let { container.remoteLibrary.audiobookForPlayer(it) }
                 when (abookBubbleNow) {
                     com.aurora.music.ui.player.AbookBubble.SPEED -> com.aurora.music.ui.player.SpeedBubble(
                         speed = playerState.abookSpeed,
