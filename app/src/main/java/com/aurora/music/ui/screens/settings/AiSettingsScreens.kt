@@ -1,8 +1,6 @@
 package com.aurora.music.ui.screens.settings
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,8 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
@@ -28,7 +24,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -43,14 +38,9 @@ import com.aurora.music.data.AiTranslationMode
 import com.aurora.music.data.OnlineLlmConfig
 import com.aurora.music.data.SettingsStore
 import com.aurora.music.data.UnifiedTtsPrefs
-import com.aurora.music.data.llm.LlmDownloadSources
-import com.aurora.music.data.llm.LlmModelCatalog
-import com.aurora.music.data.llm.LlmModelSpec
-import com.aurora.music.data.llm.LlmModelStore
 import com.aurora.music.data.llm.TranslationCache
-import com.aurora.music.data.subtitle.AsrModelCatalog
-import com.aurora.music.data.subtitle.AsrModelSpec
-import com.aurora.music.data.subtitle.AsrModelStore
+import com.aurora.music.data.llm.model.LocalModelItem
+import com.aurora.music.data.llm.model.LocalModelState
 import com.aurora.music.ui.ios5.Ios5ActionRow
 import com.aurora.music.ui.ios5.Ios5ButtonTone
 import com.aurora.music.ui.ios5.Ios5CellDivider
@@ -91,14 +81,9 @@ private fun AiNavRow(
     }
 }
 
-private fun installedLocalSummary(container: com.aurora.music.data.AppContainer): String {
-    val names = LlmModelCatalog.all.filter { container.llmModels.isInstalled(it) }
-        .map { it.shortTitle }
-    return if (names.isEmpty()) "尚未下载模型" else names.joinToString("、")
-}
-
-private fun installedAsrSummary(container: com.aurora.music.data.AppContainer): String {
-    val names = AsrModelCatalog.all.filter { container.asrModels.isInstalled(it) }
+private fun installedModelSummary(items: List<LocalModelItem>): String {
+    val names = items
+        .filter { it.state is LocalModelState.Installed }
         .map { it.title.substringBefore("（") }
     return if (names.isEmpty()) "尚未下载模型" else names.joinToString("、")
 }
@@ -137,7 +122,6 @@ fun AiSettingsScreen(
     onBack: () -> Unit,
     onOpenLocal: () -> Unit,
     onOpenOnline: () -> Unit,
-    onOpenAsr: () -> Unit,
     onOpenTask: (String) -> Unit,
 ) {
     val container = (LocalContext.current.applicationContext as AuroraApplication).container
@@ -145,16 +129,13 @@ fun AiSettingsScreen(
         .collectAsStateWithLifecycle(initialValue = listOf(OnlineLlmConfig.default()))
     val tasks by container.settingsStore.aiTasks.collectAsStateWithLifecycle(initialValue = emptyMap())
     // 下载完成 / 删除后要刷新「已下载模型型号」副标题。
-    container.llmModels.states.collectAsStateWithLifecycle()
-    container.asrModels.states.collectAsStateWithLifecycle()
+    val localModels by container.localModels.items.collectAsStateWithLifecycle()
 
     Ios5SettingsPage(title = "AI智能", onBack = onBack) {
         ios5Section("模型管理") {
-            AiNavRow("本地多模态大模型", installedLocalSummary(container), onOpenLocal)
+            AiNavRow("本地模型", installedModelSummary(localModels), onOpenLocal)
             Ios5CellDivider()
             AiNavRow("在线大模型", onlineSummary(configs), onOpenOnline)
-            Ios5CellDivider()
-            AiNavRow("语音转文字小模型", installedAsrSummary(container), onOpenAsr)
         }
         ios5Section("模型配置") {
             AiTaskCatalog.entries.forEachIndexed { index, entry ->
@@ -166,124 +147,22 @@ fun AiSettingsScreen(
                 )
             }
         }
-        ios5FootNote("模型管理只负责下载与连接；每个任务单独选择用本地还是在线模型。在线优先时，网络不可用或连接超时会自动降级到本地模型。有声书字幕是本地离线识别，固定使用「语音转文字小模型」。")
+        ios5FootNote("模型管理只负责下载与连接；本地模型页统一管理生成模型和语音识别模型。每个任务单独选择用本地还是在线模型。在线优先时，网络不可用或连接超时会自动降级到本地模型。有声书字幕固定使用本地语音识别模型。")
         item { Spacer(Modifier.height(contentPadding.calculateBottomPadding())) }
     }
 }
 
-/** 本地多模态大模型：下载、选择、删除，以及每个模型单独的上下文大小。 */
+/** 旧入口：现在指向统一模型页。 */
 @Composable
 fun LocalLlmSettingsScreen(
     contentPadding: PaddingValues,
     onBack: () -> Unit,
 ) {
-    val container = (LocalContext.current.applicationContext as AuroraApplication).container
-    if (!com.aurora.music.data.llm.LlmCapability.isSupported) {
-        Ios5SettingsPage(title = "本地多模态大模型", onBack = onBack) {
-            ios5Section("本地大模型") {
-                Ios5StaticText(com.aurora.music.data.llm.LlmCapability.unsupportedReason ?: "本机不支持本地大模型。")
-            }
-        }
-        return
-    }
-    val prefs by container.settingsStore.multimodalPrefs.collectAsStateWithLifecycle(
-        initialValue = SettingsStore.MultimodalPrefs(),
+    LocalModelsScreen(
+        contentPadding = contentPadding,
+        onBack = onBack,
+        section = LocalModelSection.ALL,
     )
-    val states by container.llmModels.states.collectAsStateWithLifecycle()
-    val contexts by container.settingsStore.localLlmContextTokens
-        .collectAsStateWithLifecycle(initialValue = emptyMap())
-    val scope = rememberCoroutineScope()
-    val activeSpec = remember(prefs.modelId, states) { container.llmModels.pickUsable(prefs.modelId) }
-    val installed = LlmModelCatalog.all.filter { container.llmModels.isInstalled(it) }
-
-    Ios5SettingsPage(title = "本地多模态大模型", onBack = onBack) {
-        ios5Section("模型") {
-            Ios5StaticText(
-                if (activeSpec != null) "当前使用：${activeSpec.title}（${activeSpec.sizeGb}）"
-                else "还没有可用的模型。下载一个 Gemma 4 后才能在任务里启用本地模型。",
-            )
-            LlmModelCatalog.all.forEach { spec ->
-                Ios5CellDivider()
-                LlmModelRow(
-                    spec = spec,
-                    state = states[spec.id] ?: if (container.llmModels.isInstalled(spec)) {
-                        LlmModelStore.ModelState.Installed
-                    } else {
-                        LlmModelStore.ModelState.NotInstalled
-                    },
-                    active = activeSpec?.id == spec.id,
-                    onSelect = { scope.launch { container.settingsStore.setMultimodalModelId(spec.id) } },
-                    onDownload = { container.llmModels.startDownload(spec, prefs.source) },
-                    onCancel = { container.llmModels.cancel() },
-                    onDelete = {
-                        scope.launch {
-                            container.llmModels.delete(spec)
-                            if (prefs.modelId == spec.id) container.settingsStore.setMultimodalModelId("")
-                        }
-                    },
-                )
-            }
-        }
-
-        ios5Section("上下文大小") {
-            if (installed.isEmpty()) {
-                Ios5StaticText("下载模型后，可以在这里给每个模型单独设置上下文长度。")
-            } else {
-                installed.forEachIndexed { index, spec ->
-                    if (index > 0) Ios5CellDivider()
-                    val tokens = contexts[spec.id] ?: prefs.contextTokens
-                    Ios5SliderRow(
-                        title = spec.shortTitle,
-                        valueLabel = "$tokens tokens",
-                        value = tokens.toFloat(),
-                        range = 2048f..32768f,
-                        steps = 14,
-                        onValueChangeFinished = {},
-                        onValueChange = { v ->
-                            scope.launch {
-                                container.settingsStore.setLocalLlmContextTokens(
-                                    spec.id,
-                                    (v / 2048).roundToInt() * 2048,
-                                )
-                            }
-                        },
-                    )
-                }
-            }
-            Ios5StaticText("上下文越大越占内存；加载后改这里会重新加载模型。任务里的最大输出 token 会自动受上下文限制。")
-        }
-
-        ios5Section("下载源") {
-            LlmDownloadSources.all.forEach { src ->
-                Row(
-                    Modifier.fillMaxWidth()
-                        .clickable { scope.launch { container.settingsStore.setMultimodalSource(src.id) } }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(src.label, color = Ios5Colors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    if (prefs.source == src.id) {
-                        Icon(Icons.Filled.Check, null, tint = Ios5Colors.IosBlue, modifier = Modifier.size(18.dp))
-                    }
-                }
-                Ios5CellDivider()
-            }
-        }
-
-        ios5Section("推理") {
-            Ios5SwitchRow(
-                title = "使用 GPU 加速",
-                subtitle = "默认开启。部分 Adreno 机型的 Vulkan 驱动会直接把 :llm 进程带崩；真崩过一次后会暂时改用 CPU，重新开关本项即可再试 GPU。",
-                checked = prefs.useGpu,
-                onCheckedChange = { scope.launch { container.settingsStore.setMultimodalUseGpu(it) } },
-            )
-        }
-
-        ios5Section("占用") {
-            Ios5StaticText("已下载模型占用 ${String.format("%.1f", container.llmModels.installedBytes() / 1_000_000_000.0)} GB。模型只在本机推理，音频不会上传。")
-        }
-        item { Spacer(Modifier.height(contentPadding.calculateBottomPadding())) }
-    }
 }
 
 /** 在线大模型：默认配置 + 从默认配置衍生的多个命名配置。 */
@@ -486,130 +365,17 @@ fun OnlineLlmEditScreen(
     }
 }
 
-/** 语音转文字小模型：只负责下载 / 选择 / 删除 ASR 权重。 */
+/** 旧入口：语音识别模型。统一模型页只展示 ASR 部分。 */
 @Composable
 fun AsrModelSettingsScreen(
     contentPadding: PaddingValues,
     onBack: () -> Unit,
 ) {
-    val container = (LocalContext.current.applicationContext as AuroraApplication).container
-    val prefs by container.settingsStore.subtitlePrefs.collectAsStateWithLifecycle(
-        initialValue = SettingsStore.SubtitlePrefs(),
+    LocalModelsScreen(
+        contentPadding = contentPadding,
+        onBack = onBack,
+        section = LocalModelSection.SPEECH_TO_TEXT,
     )
-    val states by container.asrModels.states.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
-    val activeSpec = remember(prefs.modelId, states) { container.asrModels.pickUsable(prefs.modelId) }
-
-    Ios5SettingsPage(title = "语音转文字小模型", onBack = onBack) {
-        ios5Section("模型") {
-            Ios5StaticText(
-                if (activeSpec != null) "当前使用：${activeSpec.title}（${activeSpec.sizeMb} MB）"
-                else "还没有可用的模型。下载一个后才能生成字幕。",
-            )
-            AsrModelCatalog.all.forEach { spec ->
-                Ios5CellDivider()
-                AsrModelRow(
-                    spec = spec,
-                    state = states[spec.id] ?: if (container.asrModels.isInstalled(spec)) {
-                        AsrModelStore.ModelState.Installed
-                    } else {
-                        AsrModelStore.ModelState.NotInstalled
-                    },
-                    active = activeSpec?.id == spec.id,
-                    onSelect = { scope.launch { container.settingsStore.setSubtitleModelId(spec.id) } },
-                    onDownload = { container.asrModels.startDownload(spec, prefs.source) },
-                    onCancel = { container.asrModels.cancel() },
-                    onDelete = {
-                        scope.launch {
-                            container.asrModels.delete(spec)
-                            if (prefs.modelId == spec.id) container.settingsStore.setSubtitleModelId("")
-                        }
-                    },
-                )
-            }
-        }
-
-        ios5Section("下载源") {
-            AsrModelStore.SOURCES.forEach { src ->
-                Row(
-                    Modifier.fillMaxWidth()
-                        .clickable { scope.launch { container.settingsStore.setSubtitleSource(src.id) } }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(src.label, color = Ios5Colors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    if (prefs.source == src.id) {
-                        Icon(Icons.Filled.Check, null, tint = Ios5Colors.IosBlue, modifier = Modifier.size(18.dp))
-                    }
-                }
-                Ios5CellDivider()
-            }
-        }
-        ios5FootNote("字幕与翻译共用这份 ASR 结果。提前识别量、线程数在「模型配置 → 有声书字幕」里调整。")
-        item { Spacer(Modifier.height(contentPadding.calculateBottomPadding())) }
-    }
-}
-
-@Composable
-private fun AsrModelRow(
-    spec: AsrModelSpec,
-    state: AsrModelStore.ModelState,
-    active: Boolean,
-    onSelect: () -> Unit,
-    onDownload: () -> Unit,
-    onCancel: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    val installed = state is AsrModelStore.ModelState.Installed
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(18.dp).clip(CircleShape)
-                    .background(if (active) Ios5Colors.IosBlue else Ios5Colors.TextSecondary.copy(alpha = 0.25f))
-                    .clickable(enabled = installed, onClick = onSelect),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (active) Icon(Icons.Filled.Check, null, tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(12.dp))
-            }
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(spec.title, color = Ios5Colors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Text("${spec.sizeMb} MB · ${spec.languages}", color = Ios5Colors.TextSecondary, fontSize = 12.sp)
-                Text(spec.note, color = Ios5Colors.TextSecondary, fontSize = 11.sp, lineHeight = 15.sp)
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-            when (state) {
-                is AsrModelStore.ModelState.Downloading -> {
-                    val pct = if (state.totalBytes > 0) {
-                        (state.doneBytes * 100 / state.totalBytes).coerceIn(0, 99)
-                    } else 0
-                    Text(
-                        "$pct% · ${state.doneBytes / 1024 / 1024}/${state.totalBytes / 1024 / 1024} MB",
-                        color = Ios5Colors.TextSecondary, fontSize = 12.sp, modifier = Modifier.weight(1f),
-                    )
-                    Ios5SmallButton(text = "取消", onClick = onCancel, tone = Ios5ButtonTone.Grey)
-                }
-                is AsrModelStore.ModelState.Failed -> {
-                    Text(state.message, color = Ios5Colors.TextSecondary, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                    Ios5SmallButton(text = "重试", onClick = onDownload, tone = Ios5ButtonTone.Blue)
-                }
-                is AsrModelStore.ModelState.Installed -> {
-                    Text(
-                        if (active) "使用中" else "已安装",
-                        color = if (active) Ios5Colors.IosBlue else Ios5Colors.TextSecondary,
-                        fontSize = 12.sp, modifier = Modifier.weight(1f),
-                    )
-                    Ios5SmallButton(text = "删除", onClick = onDelete, tone = Ios5ButtonTone.Grey)
-                }
-                else -> {
-                    Spacer(Modifier.weight(1f))
-                    Ios5SmallButton(text = "下载", onClick = onDownload, tone = Ios5ButtonTone.Blue)
-                }
-            }
-        }
-    }
 }
 
 /**
@@ -772,11 +538,11 @@ fun AiTaskSettingsScreen(
                     Ios5CellDivider()
                     Ios5StaticText(
                         if (activeAsr != null) "本地 ASR：${activeAsr.title}（${activeAsr.sizeMb} MB）"
-                        else "还没有可用的 ASR 模型，请先到「模型管理 → 语音转文字小模型」下载。",
+                        else "还没有可用的 ASR 模型，请先到「模型管理 → 本地模型」下载。",
                     )
                 }
                 subtitleCacheSection(container)
-                ios5FootNote("字幕识别使用本地语音转文字小模型（sherpa-onnx），不经过大模型，也不联网。")
+                ios5FootNote("字幕识别使用本地语音识别模型（sherpa-onnx），不经过大模型，也不联网。")
             }
 
             AiTaskId.AUDIOBOOK_TRANSLATION -> {
@@ -1024,70 +790,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.translationCacheSecti
                 modifier = Modifier.fillMaxWidth(),
                 tone = Ios5ButtonTone.Red,
             )
-        }
-    }
-}
-
-@Composable
-private fun LlmModelRow(
-    spec: LlmModelSpec,
-    state: LlmModelStore.ModelState,
-    active: Boolean,
-    onSelect: () -> Unit,
-    onDownload: () -> Unit,
-    onCancel: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    val installed = state is LlmModelStore.ModelState.Installed
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(18.dp).clip(CircleShape)
-                    .background(if (active) Ios5Colors.IosBlue else Ios5Colors.TextSecondary.copy(alpha = 0.25f))
-                    .clickable(enabled = installed, onClick = onSelect),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (active) {
-                    Icon(Icons.Filled.Check, null, tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(12.dp))
-                }
-            }
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(spec.title, color = Ios5Colors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                Text("${spec.sizeGb} · ${spec.minRamGb} GB 内存起步", color = Ios5Colors.TextSecondary, fontSize = 12.sp)
-                Text(spec.note, color = Ios5Colors.TextSecondary, fontSize = 11.sp, lineHeight = 15.sp)
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-            when (state) {
-                is LlmModelStore.ModelState.Downloading -> {
-                    val pct = if (state.totalBytes > 0) {
-                        (state.doneBytes * 100 / state.totalBytes).coerceIn(0, 99)
-                    } else 0
-                    Text(
-                        "$pct% · ${state.doneBytes / 1_000_000}/${state.totalBytes / 1_000_000} MB",
-                        color = Ios5Colors.TextSecondary, fontSize = 12.sp, modifier = Modifier.weight(1f),
-                    )
-                    Ios5SmallButton(text = "取消", onClick = onCancel, tone = Ios5ButtonTone.Grey)
-                }
-                is LlmModelStore.ModelState.Failed -> {
-                    Text(state.message, color = Ios5Colors.TextSecondary, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                    Ios5SmallButton(text = "重试", onClick = onDownload, tone = Ios5ButtonTone.Blue)
-                }
-                is LlmModelStore.ModelState.Installed -> {
-                    Text(
-                        if (active) "使用中" else "已安装",
-                        color = if (active) Ios5Colors.IosBlue else Ios5Colors.TextSecondary,
-                        fontSize = 12.sp, modifier = Modifier.weight(1f),
-                    )
-                    Ios5SmallButton(text = "删除", onClick = onDelete, tone = Ios5ButtonTone.Grey)
-                }
-                else -> {
-                    Spacer(Modifier.weight(1f))
-                    Ios5SmallButton(text = "下载", onClick = onDownload, tone = Ios5ButtonTone.Blue)
-                }
-            }
         }
     }
 }

@@ -1352,6 +1352,7 @@ fun Ios5App() {
                                     com.aurora.music.ui.screens.settings.SubtitleSettingsScreen(
                                         contentPadding = PaddingValues(0.dp),
                                         onBack = { tabNav.pop() },
+                                        onOpenModels = { tabNav.push(Ios5Routes.SETTINGS_AI_ASR) },
                                     )
                                 }
                                 Ios5Routes.SETTINGS_MULTIMODAL -> {
@@ -1458,7 +1459,6 @@ fun Ios5App() {
                                         onBack = { tabNav.pop() },
                                         onOpenLocal = { tabNav.push(Ios5Routes.SETTINGS_AI_LOCAL) },
                                         onOpenOnline = { tabNav.push(Ios5Routes.SETTINGS_AI_ONLINE) },
-                                        onOpenAsr = { tabNav.push(Ios5Routes.SETTINGS_AI_ASR) },
                                         onOpenTask = { id -> tabNav.push(Ios5Routes.aiTask(id)) },
                                     )
                                 }

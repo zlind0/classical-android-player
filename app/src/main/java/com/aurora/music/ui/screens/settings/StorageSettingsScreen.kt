@@ -59,6 +59,8 @@ import com.aurora.music.data.canWriteDirectory
 import com.aurora.music.data.fileLabelRes
 import com.aurora.music.data.hasAllFilesAccess
 import com.aurora.music.data.llm.LlmModelCatalog
+import com.aurora.music.data.llm.model.LocalModelState
+import com.aurora.music.data.llm.model.LocalModelTask
 import com.aurora.music.data.openAllFilesSettings
 import com.aurora.music.data.resolveSafTreePath
 import com.aurora.music.data.scanAppStorage
@@ -159,8 +161,7 @@ fun StorageSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
     val subPrefs by container.settingsStore.subtitlePrefs.collectAsStateWithLifecycle(
         initialValue = SettingsStore.SubtitlePrefs(),
     )
-    val llmStates by container.llmModels.states.collectAsStateWithLifecycle()
-    val asrStates by container.asrModels.states.collectAsStateWithLifecycle()
+    val localModelItems by container.localModels.items.collectAsStateWithLifecycle()
     var modelGen by remember { mutableIntStateOf(0) }
     var pickingModelFolder by remember { mutableStateOf(false) }
     var showModelAccessChoice by remember { mutableStateOf(false) }
@@ -199,6 +200,7 @@ fun StorageSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
         when (modelMigration) {
             is ModelStorageManager.MigrationState.Done -> {
                 requestedModelTarget = null
+                container.localModels.refresh()
                 modelGen++
                 storageScanGen++
                 cacheScanGen++
@@ -208,34 +210,29 @@ fun StorageSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
         }
     }
 
-    val installedModels = remember(modelGen, modelStorageConfig, modelMigration, llmStates, asrStates) {
-        val llm = LlmModelCatalog.all.mapNotNull { spec ->
-            val f = container.llmModels.modelFile(spec)
-            if (f.isFile && f.length() > 0) InstalledModel(0, spec.id, spec.shortTitle, f.length()) else null
-        }
-        val asr = AsrModelCatalog.all.mapNotNull { spec ->
-            if (!container.asrModels.isInstalled(spec)) return@mapNotNull null
-            val dir = container.asrModels.modelDir(spec)
-            InstalledModel(
-                kind = 1,
-                id = spec.id,
-                title = spec.title.substringBefore("（"),
-                bytes = spec.files.sumOf { File(dir, it.name).length() },
-            )
-        }
-        llm + asr
+    val installedModels = remember(modelGen, modelStorageConfig, modelMigration, localModelItems) {
+        localModelItems
+            .filter { it.state is LocalModelState.Installed }
+            .map { item ->
+                InstalledModel(
+                    key = item.key,
+                    task = item.task,
+                    id = item.rawId,
+                    title = item.title.substringBefore("（"),
+                    bytes = item.installedBytes,
+                )
+            }
     }
     val modelTotalBytes = remember(installedModels) { installedModels.sumOf { it.bytes } }
 
     fun deleteModel(model: InstalledModel) {
         scope.launch {
-            when (model.kind) {
-                0 -> {
-                    LlmModelCatalog.byId(model.id)?.let { container.llmModels.delete(it) }
+            container.localModels.delete(model.key)
+            when (model.task) {
+                LocalModelTask.GENERATION -> {
                     if (llmPrefs.modelId == model.id) container.settingsStore.setMultimodalModelId("")
                 }
-                else -> {
-                    AsrModelCatalog.byId(model.id)?.let { container.asrModels.delete(it) }
+                LocalModelTask.SPEECH_TO_TEXT -> {
                     if (subPrefs.modelId == model.id) container.settingsStore.setSubtitleModelId("")
                 }
             }
@@ -247,11 +244,7 @@ fun StorageSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
 
     fun requestModelSwitch(target: ModelStorageConfig) {
         modelMessage = ""
-        val downloading = container.llmModels.states.value.values.any {
-            it is com.aurora.music.data.llm.LlmModelStore.ModelState.Downloading
-        } || container.asrModels.states.value.values.any {
-            it is com.aurora.music.data.subtitle.AsrModelStore.ModelState.Downloading
-        }
+        val downloading = localModelItems.any { it.state is LocalModelState.Downloading }
         if (downloading) {
             modelMessage = "有模型正在下载，请等下载完成或取消后再切换目录。"
             return
@@ -528,7 +521,8 @@ fun StorageSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
                 Ios5CellDivider()
                 ModelStorageRow(
                     title = model.title,
-                    subtitle = (if (model.kind == 0) "综合大模型" else "语音识别") + " · " + formatBytes(model.bytes),
+                    subtitle = (if (model.task == LocalModelTask.GENERATION) "生成模型" else "语音识别") +
+                        " · " + formatBytes(model.bytes),
                     onDelete = { deleteModel(model) },
                 )
             }
@@ -765,7 +759,13 @@ fun StorageSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
 }
 
 /** 大模型存储列表里的一行：名称 + 类型/体积 + 删除。 */
-private data class InstalledModel(val kind: Int, val id: String, val title: String, val bytes: Long)
+private data class InstalledModel(
+    val key: String,
+    val task: LocalModelTask,
+    val id: String,
+    val title: String,
+    val bytes: Long,
+)
 
 @Composable
 private fun ModelStorageRow(title: String, subtitle: String, onDelete: () -> Unit) {

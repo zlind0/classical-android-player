@@ -51,7 +51,7 @@ object AiTaskCatalog {
         Entry(
             AiTaskId.AUDIOBOOK_SUBTITLE,
             "有声书字幕",
-            "语音转文字小模型；提前识别量与线程数",
+            "本地语音识别模型；提前识别量与线程数",
         ),
         Entry(
             AiTaskId.AUDIOBOOK_TRANSLATION,
