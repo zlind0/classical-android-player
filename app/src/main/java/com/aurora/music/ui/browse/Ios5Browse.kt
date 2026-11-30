@@ -64,6 +64,8 @@ import com.aurora.music.ui.ios5.Ios5HeaderAction
 import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.Ios5SongRow
 import com.aurora.music.ui.ios5.ios5Rows
+import com.aurora.music.ui.songtranslation.prefetchSongs
+import com.aurora.music.ui.songtranslation.prefetchTranslations
 import com.aurora.music.ui.songtranslation.translatedText
 import com.aurora.music.util.accentFor
 import com.aurora.music.viewmodel.DetailViewModel
@@ -87,6 +89,9 @@ fun Ios5SongsBrowse(
     Column(Modifier.fillMaxSize()) {
         Ios5NavBar(title = "歌曲", onBack = onBack, onSearch = onSearch)
         val remoteWithSongs = remote.filter { it.songs.isNotEmpty() }
+        // 整页预取：不等到行被滚动到才翻译。
+        prefetchSongs(songs)
+        remoteWithSongs.forEach { prefetchSongs(it.songs) }
         when {
             loading -> Ios5Loading()
             songs.isEmpty() && remoteWithSongs.isEmpty() -> Ios5Empty("没有歌曲")
@@ -150,6 +155,26 @@ fun Ios5AlbumsBrowse(
     Column(Modifier.fillMaxSize()) {
         Ios5NavBar(title = "专辑", onBack = onBack, onSearch = onSearch)
         val remoteWithAlbums = remote.filter { it.albums.isNotEmpty() }
+        prefetchTranslations(
+            remember(albums, remoteWithAlbums) {
+                buildList {
+                    albums.forEach {
+                        add(it.title)
+                        add(
+                            listOf(it.artist, it.year.takeIf { y -> y > 0 }?.toString() ?: "")
+                                .filter { s -> s.isNotBlank() }
+                                .joinToString(" · "),
+                        )
+                    }
+                    remoteWithAlbums.forEach { lib ->
+                        lib.albums.forEach {
+                            add(it.title)
+                            add(it.artist)
+                        }
+                    }
+                }
+            },
+        )
         when {
             loading -> Ios5Loading()
             albums.isEmpty() && remoteWithAlbums.isEmpty() -> Ios5Empty("没有专辑")
@@ -215,6 +240,7 @@ fun Ios5GroupsBrowse(
 ) {
     Column(Modifier.fillMaxSize()) {
         Ios5NavBar(title = title, onBack = onBack, onSearch = onSearch)
+        prefetchTranslations(remember(groups) { groups.map { it.name } })
         when {
             loading -> Ios5Loading()
             groups.isEmpty() -> Ios5Empty("没有$title")
@@ -252,6 +278,7 @@ fun Ios5GroupDetail(
 ) {
     Column(Modifier.fillMaxSize()) {
         Ios5NavBar(title = translatedText(title), onBack = onBack, onSearch = onSearch)
+        prefetchSongs(songs)
         if (songs.isEmpty()) {
             Ios5Empty("这里没有歌曲")
         } else {
@@ -330,6 +357,8 @@ fun Ios5FolderLevel(
             st.content == null -> Ios5Empty("打不开这个文件夹")
             else -> {
                 val c = st.content!!
+                prefetchSongs(c.songs)
+                prefetchTranslations(remember(c.folders) { c.folders.map { it.name } })
                 LazyColumn(
                     state = com.aurora.music.ui.rememberPersistentLazyListState("browse:folder:$fid"),
                     modifier = Modifier.fillMaxSize(),
@@ -410,6 +439,21 @@ fun Ios5Detail(
                     }
                 }
                 var mergeExpanded by com.aurora.music.ui.rememberEntryExpandedState("merge")
+                // 长列表/折叠组不依赖滚动：整张专辑的曲目、合并标题一次性入队。
+                prefetchSongs(d.tracks)
+                prefetchTranslations(remember(d.albums) { d.albums.flatMap { listOf(it.title, it.artist) } })
+                prefetchTranslations(
+                    remember(mergeRows) {
+                        mergeRows.flatMap { row ->
+                            when (row) {
+                                is AlbumRow.Group -> listOf(row.major) + row.items.map {
+                                    it.minor.ifBlank { it.song.title }
+                                }
+                                is AlbumRow.Single -> emptyList()
+                            }
+                        }
+                    },
+                )
                 val mergeKey: (AlbumRow) -> String = { row ->
                     when (row) {
                         is AlbumRow.Single -> "s:${row.song.id}"

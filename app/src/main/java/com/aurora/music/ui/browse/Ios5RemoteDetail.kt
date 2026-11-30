@@ -60,6 +60,8 @@ import com.aurora.music.ui.ios5.Ios5NavBar
 import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.Ios5SongRow
 import com.aurora.music.ui.ios5.ios5Rows
+import com.aurora.music.ui.songtranslation.prefetchSongs
+import com.aurora.music.ui.songtranslation.prefetchTranslations
 import com.aurora.music.ui.songtranslation.translatedText
 import com.aurora.music.util.accentFor
 import com.aurora.music.viewmodel.PlayerUiState
@@ -100,6 +102,21 @@ fun Ios5RemoteDetail(
         else emptyList()
     }
     var expanded by com.aurora.music.ui.rememberEntryExpandedState("remote_merge")
+
+    // 长列表/折叠组不依赖滚动：整张远程专辑一次入队。
+    prefetchSongs(shownSongs)
+    prefetchTranslations(
+        remember(mergedRows) {
+            mergedRows.flatMap { row ->
+                when (row) {
+                    is AlbumRow.Group -> listOf(row.major) + row.items.map {
+                        it.minor.ifBlank { it.song.title }
+                    }
+                    is AlbumRow.Single -> emptyList()
+                }
+            }
+        },
+    )
 
     Column(Modifier.fillMaxSize()) {
         Ios5NavBar(title = translatedText(shownTitle), onBack = onBack, onSearch = onSearch)

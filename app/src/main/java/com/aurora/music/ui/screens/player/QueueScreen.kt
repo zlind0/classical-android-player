@@ -60,6 +60,7 @@ import com.aurora.music.ui.ios5.Ios5Group
 import com.aurora.music.ui.ios5.ios5Rows
 import com.aurora.music.ui.ios5.Ios5NavBar
 import com.aurora.music.ui.ios5.Ios5SectionTitle
+import com.aurora.music.ui.songtranslation.prefetchSongs
 import kotlin.math.roundToInt
 
 @Composable
@@ -78,6 +79,8 @@ fun QueueScreen(
     val startIdx = (currentIndex + 1).coerceAtLeast(0)
     val upcoming = (startIdx until queue.size).toList()
     val played = (currentIndex - 1 downTo 0).toList()
+    // 队列是长列表：打开页面就把整条队列入队翻译，不依赖滚动。
+    prefetchSongs(queue)
     val rowHeight = 64.dp
     val rowPx = with(LocalDensity.current) { rowHeight.toPx() }
 

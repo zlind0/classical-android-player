@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aurora.music.data.llm.SongTranslationController
 import com.aurora.music.model.Song
@@ -28,6 +29,39 @@ fun translatedText(text: String): String {
     if (!enabled || !cacheReady || key.isEmpty() || key.none { it.isLetter() }) return text
     LaunchedEffect(key, targetLanguage, cacheReady) { controller.enqueue(listOf(key)) }
     return translations[key] ?: text
+}
+
+/**
+ * 整页预取：长列表不依赖滚动，数据一到位就把所有将要展示的文本入队。
+ *
+ * 折叠组里的小标题、还没滚到的行都不会进入组合，所以不能只靠 [translatedText]。
+ * 过滤规则与 [translatedText] 保持一致；控制器自己会去重、分批。
+ */
+@Composable
+fun prefetchTranslations(texts: Collection<String>) {
+    val controller = LocalSongTranslation.current ?: return
+    val enabled by controller.enabled.collectAsStateWithLifecycle()
+    val cacheReady by controller.cacheReady.collectAsStateWithLifecycle()
+    val targetLanguage by controller.targetLanguage.collectAsStateWithLifecycle()
+    if (!enabled || !cacheReady) return
+    val keys = remember(texts, targetLanguage) {
+        texts.asSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it.length <= 300 && it.any { c -> c.isLetter() } }
+            .distinct()
+            .toList()
+    }
+    LaunchedEffect(keys, targetLanguage, cacheReady) {
+        if (keys.isNotEmpty()) controller.enqueue(keys)
+    }
+}
+
+/** 整组歌曲：标题、艺人、专辑一次入队（不依赖行是否可见）。 */
+@Composable
+fun prefetchSongs(songs: Collection<Song>) {
+    prefetchTranslations(
+        remember(songs) { songs.flatMap { listOf(it.title, it.artist, it.album) } },
+    )
 }
 
 /** 歌曲行统一入口：标题、艺人、专辑各自作为独立元素。 */

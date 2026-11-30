@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -33,6 +34,7 @@ import com.aurora.music.ui.ios5.Ios5SettingsPage
 import com.aurora.music.ui.ios5.Ios5StaticText
 import com.aurora.music.ui.ios5.ios5FootNote
 import com.aurora.music.ui.ios5.ios5Section
+import com.aurora.music.ui.songtranslation.prefetchTranslations
 import com.aurora.music.ui.songtranslation.translatedText
 
 /** Result list of the duplicate scan: one card per suspected-duplicate group. */
@@ -51,6 +53,12 @@ fun DuplicatesScreen(
     val bottomPad = contentPadding.calculateBottomPadding()
     val dupCount = groups.sumOf { it.songs.size }
     val strStats = stringResource(R.string.dup_stats_fmt, groups.size, dupCount, scanned)
+
+    prefetchTranslations(
+        remember(groups) {
+            groups.flatMap { g -> listOf(g.title) + g.songs.map { it.album } }
+        },
+    )
 
     when {
         loading -> {

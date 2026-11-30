@@ -54,6 +54,8 @@ import com.aurora.music.ui.ios5.Ios5NavBar
 import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.Ios5SongRow
 import com.aurora.music.ui.ios5.ios5Rows
+import com.aurora.music.ui.songtranslation.prefetchSongs
+import com.aurora.music.ui.songtranslation.prefetchTranslations
 import com.aurora.music.ui.songtranslation.translatedText
 import com.aurora.music.util.accentFor
 import com.aurora.music.viewmodel.HomeUiState
@@ -83,6 +85,23 @@ fun HomeTab(
             return
         }
         val d = state.data
+        // 首页只展示各段前几条：按实际展示的切片预取，不把整个收藏库都塞进队列。
+        prefetchSongs(d.starred.take(5))
+        prefetchTranslations(
+            remember(d.recentlyPlayed, d.newReleases, d.artists, d.playlists) {
+                buildList {
+                    (d.recentlyPlayed.take(10) + d.newReleases.take(10)).forEach {
+                        add(it.title)
+                        add(it.artist)
+                    }
+                    d.artists.take(5).forEach { add(it.name) }
+                    d.playlists.take(5).forEach {
+                        add(it.title)
+                        add(it.subtitle)
+                    }
+                }
+            },
+        )
         LazyColumn(
             state = com.aurora.music.ui.rememberPersistentLazyListState("tab:home"),
             modifier = Modifier.fillMaxSize(),
@@ -288,6 +307,9 @@ fun PlaylistsTab(
     var draft by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize()) {
         Ios5NavBar(title = "歌单", onBack = onBack, onSearch = onOpenSearch)
+        prefetchTranslations(
+            remember(playlists) { playlists.flatMap { listOf(it.title, it.subtitle) } },
+        )
         LazyColumn(
             state = com.aurora.music.ui.rememberPersistentLazyListState("tab:playlists"),
             modifier = Modifier.fillMaxSize(),

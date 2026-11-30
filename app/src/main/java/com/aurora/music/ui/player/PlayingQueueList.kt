@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aurora.music.model.Song
+import com.aurora.music.ui.songtranslation.prefetchTranslations
 import com.aurora.music.ui.songtranslation.translatedText
 import com.aurora.music.ui.components.formatTime
 import com.aurora.music.ui.ios5.Ios5Colors
@@ -57,6 +58,8 @@ internal sealed interface MusicQueueRow {
         val major: String,
         val firstIndex: Int,
         val memberIndices: List<Int>,
+        /** 展开后会显示的每条小标题（minor 为空时回落到歌曲标题），用于整页预取。 */
+        val memberTitles: List<String>,
     ) : MusicQueueRow
 
     data class Track(
@@ -114,6 +117,9 @@ internal fun buildMusicQueueRows(
                             major = row.major,
                             firstIndex = members.first(),
                             memberIndices = members,
+                            memberTitles = row.items.map { item ->
+                                item.minor.ifBlank { run[item.index].title }
+                            },
                         )
                         val open = expanded[gkey] ?: (currentIndex in members)
                         if (open) {
@@ -162,6 +168,17 @@ internal fun MusicQueueList(
     val rows = remember(queue, currentIndex, expanded.toMap()) {
         buildMusicQueueRows(queue, currentIndex, expanded)
     }
+    // 队列可能很长：整页预取大标题和小标题，不依赖滚动或展开。
+    prefetchTranslations(
+        remember(rows) {
+            rows.flatMap { row ->
+                when (row) {
+                    is MusicQueueRow.GroupHeader -> listOf(row.major) + row.memberTitles
+                    is MusicQueueRow.Track -> listOf(row.title)
+                }
+            }
+        },
+    )
     var positioned by remember { mutableStateOf(false) }
 
     LaunchedEffect(panelHeightPx, headerHeightPx, rows.isNotEmpty(), fillList) {

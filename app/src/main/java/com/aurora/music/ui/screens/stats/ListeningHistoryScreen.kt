@@ -31,6 +31,7 @@ import com.aurora.music.ui.ios5.Ios5Empty
 import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.Ios5SettingsPage
 import com.aurora.music.ui.ios5.ios5Rows
+import com.aurora.music.ui.songtranslation.prefetchTranslations
 import com.aurora.music.ui.songtranslation.translatedText
 import com.aurora.music.util.accentFor
 import java.text.SimpleDateFormat
@@ -59,6 +60,7 @@ fun ListeningHistoryScreen(contentPadding: PaddingValues, onBack: () -> Unit, on
         return
     }
     val grouped = history.groupBy { dayLabel(it.timestamp, strToday, strYesterday) }
+    prefetchTranslations(remember(history) { history.flatMap { listOf(it.title, it.artist) } })
     Ios5SettingsPage(title = strTitle, onBack = onBack) {
         grouped.forEach { (day, events) ->
             item { Ios5SectionTitle(day) }

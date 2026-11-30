@@ -66,6 +66,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aurora.music.AuroraApplication
 import com.aurora.music.data.UnifiedTtsPrefs
 import com.aurora.music.model.Song
+import com.aurora.music.ui.songtranslation.prefetchTranslations
 import com.aurora.music.ui.songtranslation.translatedSong
 import com.aurora.music.ui.songtranslation.translatedText
 import com.aurora.music.ui.components.TrackArtwork
@@ -102,6 +103,8 @@ internal sealed interface ReaderMusicRow {
         val major: String,
         val firstIndex: Int,
         val memberIndices: List<Int>,
+        /** 展开后会显示的每条小标题（minor 为空时回落到歌曲标题），用于整页预取。 */
+        val memberTitles: List<String>,
     ) : ReaderMusicRow
 
     data class Track(
@@ -155,6 +158,9 @@ internal fun buildReaderMusicRows(
                             major = row.major,
                             firstIndex = members.first(),
                             memberIndices = members,
+                            memberTitles = row.items.map { item ->
+                                item.minor.ifBlank { run[item.index].title }
+                            },
                         )
                         val open = expanded[gkey] ?: (currentIndex in members)
                         if (open) {
@@ -214,6 +220,17 @@ internal fun EbookMusicPanel(
     val rows = remember(state.queue, state.currentIndex, expanded.toMap()) {
         buildReaderMusicRows(state.queue, state.currentIndex, expanded)
     }
+    // 队列可能很长：整页预取大标题和小标题，不依赖滚动、展开或列表开关。
+    prefetchTranslations(
+        remember(rows) {
+            rows.flatMap { row ->
+                when (row) {
+                    is ReaderMusicRow.GroupHeader -> listOf(row.major) + row.memberTitles
+                    is ReaderMusicRow.Track -> listOf(row.title)
+                }
+            }
+        },
+    )
     var panelHeightPx by remember { mutableStateOf(0) }
     var headerHeightPx by remember { mutableStateOf(0) }
     // 只在面板刚出现时定位一次；之后点歌/切歌/展开都不再动列表
@@ -345,7 +362,7 @@ internal fun EbookMusicPanel(
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Text(
-                                            row.major,
+                                            translatedText(row.major),
                                             fontSize = 14.sp, fontWeight = FontWeight.Bold,
                                             color = if (containsCurrent) Ios5Colors.IosBlueBright else titleInk,
                                             maxLines = 1, overflow = TextOverflow.Ellipsis,

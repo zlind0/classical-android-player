@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,6 +34,8 @@ import com.aurora.music.ui.ios5.Ios5SearchBar
 import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.Ios5SongRow
 import com.aurora.music.ui.ios5.ios5Rows
+import com.aurora.music.ui.songtranslation.prefetchSongs
+import com.aurora.music.ui.songtranslation.prefetchTranslations
 import com.aurora.music.util.accentFor
 import com.aurora.music.viewmodel.PlayerUiState
 import com.aurora.music.viewmodel.SearchViewModel
@@ -66,12 +69,29 @@ fun Ios5SearchPage(
             Ios5Loading()
             return
         }
+        // 搜索结果可能是长列表：一次把全部结果入队，不等滚动。
+        val r = st.results
+        prefetchSongs(r.songs)
+        prefetchTranslations(
+            remember(r.albums, r.artists, r.playlists) {
+                buildList {
+                    r.albums.forEach {
+                        add(it.title)
+                        add(it.artist)
+                    }
+                    r.artists.forEach { add(it.name) }
+                    r.playlists.forEach {
+                        add(it.title)
+                        add(it.subtitle)
+                    }
+                }
+            },
+        )
         LazyColumn(
             state = com.aurora.music.ui.rememberPersistentLazyListState("search:$scope"),
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 16.dp),
         ) {
-            val r = st.results
             val showSongs = scope == "all" || scope == "songs"
             val showAlbums = scope == "all" || scope == "albums"
             val showArtists = scope == "all" || scope == "artists"

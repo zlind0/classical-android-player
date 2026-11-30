@@ -44,6 +44,7 @@ import com.aurora.music.ui.ios5.Ios5StaticText
 import com.aurora.music.ui.ios5.ios5FootNote
 import com.aurora.music.ui.ios5.ios5Rows
 import com.aurora.music.ui.ios5.ios5Section
+import com.aurora.music.ui.songtranslation.prefetchTranslations
 import com.aurora.music.ui.songtranslation.translatedText
 import com.aurora.music.util.accentFor
 
@@ -88,6 +89,13 @@ fun ListeningStatsScreen(contentPadding: PaddingValues, onBack: () -> Unit, onPl
     val strStreakNow = if (streakCurrent > 0) stringResource(R.string.stats_streak_fmt, streakCurrent) else stringResource(R.string.stats_no_streak)
     val strStreakLong = stringResource(R.string.stats_longest, streakLongest, if (streakLongest == 1) "" else "s")
     val strUnknown = stringResource(R.string.stats_unknown)
+
+    // 统计榜单一次性预取，不依赖滚动。
+    prefetchTranslations(
+        remember(artists, songs, albums) {
+            (artists + songs + albums).flatMap { listOf(it.name, it.subtitle) }
+        },
+    )
 
     Ios5SettingsPage(title = strTitle, onBack = onBack) {
         ios5Section(strRange) {
