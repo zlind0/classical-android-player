@@ -1790,7 +1790,17 @@ class PlaybackService : MediaLibraryService() {
         val item = MediaItem.Builder().setMediaId(id).setUri(song.streamUrl).setMediaMetadata(
             MediaMetadata.Builder().setTitle(song.title).setArtist(song.artist).setAlbumTitle(song.album)
                 .setIsBrowsable(false).setIsPlayable(true).setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
-                .apply { if (art.isNotBlank()) setArtworkUri(android.net.Uri.parse(art)) }.build()
+                .apply {
+                    if (song.composer.isNotBlank()) setComposer(song.composer)
+                    if (art.isNotBlank()) setArtworkUri(android.net.Uri.parse(art))
+                }
+                .setExtras(Bundle().apply {
+                    if (song.albumId.isNotBlank()) putString("albumId", song.albumId)
+                    if (song.artistId.isNotBlank()) putString("artistId", song.artistId)
+                    if (song.path.isNotBlank()) putString("localPath", song.path)
+                    if (song.durationSec > 0) putInt("durationSec", song.durationSec)
+                })
+                .build()
         ).build()
         browseCache[id] = item
         return item

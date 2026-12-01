@@ -478,17 +478,40 @@ class PlayerViewModel(private val app: Application) : AndroidViewModel(app) {
         val songs = (0 until c.mediaItemCount).map { i ->
             val mi = c.getMediaItemAt(i)
             val md = mi.mediaMetadata
+            val extras = md.extras
+            val albumId = extras?.getString("albumId").orEmpty()
+            val artistId = extras?.getString("artistId").orEmpty()
+            val path = extras?.getString("localPath").orEmpty()
+            val durationSec = extras?.getInt("durationSec", 0) ?: 0
+            val composer = md.composer?.toString().orEmpty()
+            val fromLib = if (!isAbookSong(mi.mediaId) && (albumId.isBlank() || path.isBlank())) {
+                if (mi.mediaId.startsWith("file:")) {
+                    container.musicRoots.allSongs().firstOrNull { it.id == mi.mediaId }
+                } else {
+                    container.localLibrary.song(mi.mediaId)
+                }
+            } else {
+                null
+            }
             Song(
                 id = mi.mediaId,
-                title = md.title?.toString() ?: "",
-                artist = md.artist?.toString() ?: "",
-                album = md.albumTitle?.toString() ?: "",
-                artworkUrl = md.artworkUri?.toString() ?: "",
-                durationSec = 0,
+                title = fromLib?.title?.ifBlank { md.title?.toString() ?: "" } ?: (md.title?.toString() ?: ""),
+                artist = fromLib?.artist?.ifBlank { md.artist?.toString() ?: "" } ?: (md.artist?.toString() ?: ""),
+                album = fromLib?.album?.ifBlank { md.albumTitle?.toString() ?: "" } ?: (md.albumTitle?.toString() ?: ""),
+                artworkUrl = md.artworkUri?.toString() ?: fromLib?.artworkUrl ?: "",
+                durationSec = if (durationSec > 0) durationSec else (fromLib?.durationSec ?: 0),
                 accent = com.aurora.music.util.accentFor(mi.mediaId),
-                streamUrl = mi.localConfiguration?.uri?.toString() ?: "",
-                replayGainTrack = md.extras?.getFloat("rgTrack", 0f) ?: 0f,
-                replayGainAlbum = md.extras?.getFloat("rgAlbum", 0f) ?: 0f,
+                streamUrl = mi.localConfiguration?.uri?.toString() ?: fromLib?.streamUrl ?: "",
+                albumId = fromLib?.albumId?.ifBlank { albumId } ?: albumId,
+                artistId = fromLib?.artistId?.ifBlank { artistId } ?: artistId,
+                suffix = fromLib?.suffix.orEmpty(),
+                path = fromLib?.path?.ifBlank { path } ?: path,
+                composer = fromLib?.composer?.ifBlank { composer } ?: composer,
+                genre = fromLib?.genre.orEmpty(),
+                discNumber = fromLib?.discNumber ?: 0,
+                trackNumber = fromLib?.trackNumber ?: 0,
+                replayGainTrack = extras?.getFloat("rgTrack", 0f) ?: 0f,
+                replayGainAlbum = extras?.getFloat("rgAlbum", 0f) ?: 0f,
                 clipStartMs = mi.clippingConfiguration.startPositionMs.coerceAtLeast(0L),
                 clipEndMs = mi.clippingConfiguration.endPositionMs.takeIf { it > 0L } ?: 0L,
             )
@@ -722,6 +745,7 @@ class PlayerViewModel(private val app: Application) : AndroidViewModel(app) {
                 .setTitle(song.title)
                 .setArtist(song.artist)
                 .setAlbumTitle(song.album)
+                .apply { if (song.composer.isNotBlank()) setComposer(song.composer) }
                 // 通知栏也优先用已缓存的本文件内嵌图（同步快查，无 IO 阻塞），
                 // 未命中时回落专辑级图；前台纠偏后缓存即热，下次播放通知即对。
                 .apply {
@@ -732,7 +756,10 @@ class PlayerViewModel(private val app: Application) : AndroidViewModel(app) {
                 .setExtras(android.os.Bundle().apply {
                     putFloat("rgTrack", song.replayGainTrack)
                     putFloat("rgAlbum", song.replayGainAlbum)
+                    if (song.albumId.isNotBlank()) putString("albumId", song.albumId)
+                    if (song.artistId.isNotBlank()) putString("artistId", song.artistId)
                     if (song.path.isNotBlank()) putString("localPath", song.path)
+                    if (song.durationSec > 0) putInt("durationSec", song.durationSec)
                     if (song.clipStartMs > 0L) putLong("clipStartMs", song.clipStartMs)
                 })
                 .build()

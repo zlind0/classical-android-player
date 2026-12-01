@@ -215,4 +215,44 @@ class SongIntroLogicTest {
         val parts = splitSentencesForTts(text)
         assertEquals(listOf("第一句介绍。", "第二句继续！", "最后一句"), parts)
     }
+
+    @Test
+    fun findMajorGroupWithFallback_resolvesOperaActWhenMergeTableIsMissingOrPresent() {
+        val tracks = listOf(
+            Song("1", "Orfeo ed Euridice: Atto primo. Pantomima", "Herbert von Karajan", "13-Opera", "", 137, albumId = "album::13-opera"),
+            Song("2", "Orfeo ed Euridice: Atto primo. Aria: \"Chiamo il mio ben cosi\" (Orfeo)", "Herbert von Karajan", "13-Opera", "", 448, albumId = "album::13-opera"),
+            Song("30", "Die lustige Witwe: Erster Akt. Introduktion", "Herbert von Karajan", "13-Opera", "", 200, albumId = "album::13-opera"),
+            Song("66", "Die lustige Witwe: Dritter Akt. Duett: \"Lippen schweigen\" (Danilo, Hanna)", "Herbert von Karajan", "13-Opera", "", 151, albumId = "album::13-opera"),
+            Song("69", "Ein Morgen, ein Mittag, ein Abend in Wien: Overture", "Herbert von Karajan", "13-Opera", "", 531, albumId = "album::13-opera"),
+            Song("70", "Leichte Kavallerie: Ouvertüre", "Herbert von Karajan", "13-Opera", "", 459, albumId = "album::13-opera"),
+            Song("72", "Die Schöne Galathée: Ouvertüre", "Herbert von Karajan", "13-Opera", "", 450, albumId = "album::13-opera"),
+            Song("73", "Banditenstreiche: Ouvertüre", "Herbert von Karajan", "13-Opera", "", 429, albumId = "album::13-opera"),
+            Song("74", "Dichter und Bauer: Ouvertüre", "Herbert von Karajan", "13-Opera", "", 589, albumId = "album::13-opera"),
+            Song("75", "Die Fledermaus: Erster Akt. Ouvertüre", "Herbert von Karajan", "13-Opera", "", 481, albumId = "album::13-opera"),
+            Song("76", "Die Fledermaus: Erster Akt. Nr. 1 Introduktion: \"Täubchen, das entflattert ist\" (Alfred)", "Herbert von Karajan", "13-Opera", "", 65, albumId = "album::13-opera"),
+            Song("77", "Die Fledermaus: Erster Akt. \"Da schreibt meine Schwester Ida\" (Adele, Alfred, Rosalinde)", "Herbert von Karajan", "13-Opera", "", 340, albumId = "album::13-opera"),
+            Song("78", "Die Fledermaus: Erster Akt. Nr. 2 Terzett: \"Nein, mit solchen Advokaten\" (Eisenstein, Rosalinde, Blind, Falke)", "Herbert von Karajan", "13-Opera", "", 298, albumId = "album::13-opera"),
+            Song("79", "Die Fledermaus: Erster Akt. Nr. 3 Duett: \"Komm mit mir zum Souper\" (Falke, Eisenstein, Rosalinde, Adele)", "Herbert von Karajan", "13-Opera", "", 288, albumId = "album::13-opera"),
+            Song("85", "Die Fledermaus: Zweiter Akt. Nr. 6 Introduktion: \"Ein Souper heut' uns winkt\" (Chor)", "Herbert von Karajan", "13-Opera", "", 247, albumId = "album::13-opera"),
+            Song("86", "Die Fledermaus: Zweiter Akt. Nr. 7 Couplet: \"Ich lade gern mir Gäste ein\" (Orlofsky)", "Herbert von Karajan", "13-Opera", "", 254, albumId = "album::13-opera"),
+            Song("104", "Die Fledermaus: Dritter Akt. Nr. 12 Entr' acte", "Herbert von Karajan", "13-Opera", "", 56, albumId = "album::13-opera"),
+        )
+        val ouverture = tracks[9]
+        val terzett = tracks[12]
+
+        val fromNull = findMajorGroupWithFallback(null, tracks, terzett)
+        assertNotNull(fromNull)
+        assertEquals("Die Fledermaus: Erster Akt.", fromNull!!.majorTitle)
+        assertEquals(5, fromNull.items.size)
+        assertEquals(3, fromNull.currentIndex)
+
+        val ouvertureFromNull = findMajorGroupWithFallback(null, tracks, ouverture)
+        assertNotNull(ouvertureFromNull)
+        assertEquals("Die Fledermaus: Erster Akt.", ouvertureFromNull!!.majorTitle)
+        assertEquals(0, ouvertureFromNull.currentIndex)
+
+        val precomputed = parseMergeJson(buildMergeJson(tracks))
+        val fromTable = findMajorGroupWithFallback(precomputed, tracks, terzett)
+        assertEquals(fromNull, fromTable)
+    }
 }

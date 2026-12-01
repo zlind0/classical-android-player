@@ -401,14 +401,27 @@ class AppContainer(context: Context) {
             return remoteLibrary.majorGroupForSong(song.id)
         }
         return withContext(Dispatchers.IO) {
-            if (_librarySource.value == LibrarySource.FILE) {
-                val tracks = musicRoots.albumTracksSorted(song.albumId)
+            val useFile = song.id.startsWith("file:")
+            if (useFile) {
+                musicRoots.ensureLoaded()
+                val canonical = musicRoots.allSongs().firstOrNull { it.id == song.id } ?: song
+                val albumId = canonical.albumId.ifBlank {
+                    if (canonical.album.isNotBlank()) fileAlbumKey(canonical.album) else ""
+                }
+                if (albumId.isBlank()) return@withContext null
+                val tracks = musicRoots.albumTracksSorted(albumId)
                 if (tracks.isEmpty() || !mergeEnabledFor(musicRoots.roots.value, tracks)) null
-                else findMajorGroup(musicRoots.fileMerges.value[song.albumId], tracks, song)
+                else findMajorGroupWithFallback(musicRoots.fileMerges.value[albumId], tracks, canonical)
             } else {
-                val tracks = localLibrary.albumTracksSorted(song.albumId)
+                localLibrary.ensureLoaded()
+                val canonical = localLibrary.song(song.id) ?: song
+                val albumId = canonical.albumId.ifBlank {
+                    if (canonical.album.isNotBlank()) fileAlbumKey(canonical.album) else ""
+                }
+                if (albumId.isBlank()) return@withContext null
+                val tracks = localLibrary.albumTracksSorted(albumId)
                 if (tracks.isEmpty()) null
-                else findMajorGroup(localLibrary.albumMerges.value[song.albumId], tracks, song)
+                else findMajorGroupWithFallback(localLibrary.albumMerges.value[albumId], tracks, canonical)
             }
         }
     }

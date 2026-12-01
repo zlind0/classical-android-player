@@ -73,6 +73,21 @@ fun findMajorGroup(
     return null
 }
 
+/** 从预计算合并表查整组 [MajorGroup]；预计算表尚未就绪（lib == null）时对同专辑曲目实时分词兜底。 */
+fun findMajorGroupWithFallback(
+    lib: List<MergedRow>?,
+    songs: List<Song>,
+    song: Song,
+): MajorGroup? {
+    if (songs.isEmpty() || song.id.isBlank()) return null
+    val rows = lib ?: if (songs.size > 1) {
+        mergeTracks(songs.map { MergeInput(it.id, it.title) })
+    } else {
+        return null
+    }
+    return findMajorGroup(rows, songs, song)
+}
+
 /** 按曲库开关判定这批曲目允不允许合并：全部落在开了开关的库里才并。 */
 fun mergeEnabledFor(roots: List<MusicRoot>, tracks: List<Song>): Boolean {
     if (roots.isEmpty()) return true
