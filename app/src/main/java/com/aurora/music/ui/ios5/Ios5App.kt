@@ -1141,7 +1141,7 @@ fun Ios5App() {
                                     } else {
                                         null
                                     }
-                                    val artist = if (kind == "artist") {
+                                    val artist = if (kind == "artist" || kind == "artistSongs") {
                                         lib?.artists?.firstOrNull { it.name == key }
                                     } else {
                                         null
@@ -1151,14 +1151,19 @@ fun Ios5App() {
                                             onBack = { tabNav.pop() },
                                         )
                                     } else {
-                                        val artistAlbumList = if (artist != null) {
+                                        // “所有歌曲”页只列曲目，不再带专辑分组。
+                                        val artistAlbumList = if (artist != null && kind == "artist") {
                                             val songIds = artist.songs.map { it.id }.toSet()
                                             lib.albums.filter { a -> a.songs.any { it.id in songIds } }
                                         } else {
                                             emptyList()
                                         }
                                         com.aurora.music.ui.browse.Ios5RemoteDetail(
-                                            title = album?.title ?: artist?.name ?: savedTitle,
+                                            title = if (kind == "artistSongs") {
+                                                "所有歌曲"
+                                            } else {
+                                                album?.title ?: artist?.name ?: savedTitle
+                                            },
                                             subtitle = if (album != null) {
                                                 "${album.artist} · ${lib.deviceName} · 远程"
                                             } else {
@@ -1174,6 +1179,22 @@ fun Ios5App() {
                                             onBack = { tabNav.pop() },
                                             onSearch = { tabNav.push(Ios5Routes.search("songs")) },
                                             onPlaySongs = { songs, i -> playerVM.playAll(songs, i) },
+                                            isArtistSongs = kind == "artistSongs",
+                                            onOpenArtistSongs = {
+                                                artist?.let { a ->
+                                                    remoteBrowsing = true
+                                                    tabNav.push(
+                                                        Ios5Routes.remoteGroup(
+                                                            device = deviceId,
+                                                            kind = "artistSongs",
+                                                            key = a.name,
+                                                            title = "所有歌曲",
+                                                            subtitle = "${lib.deviceName} · 远程",
+                                                        ),
+                                                        "所有歌曲",
+                                                    )
+                                                }
+                                            },
                                             onOpenAlbum = { a ->
                                                 remoteBrowsing = true
                                                 tabNav.push(

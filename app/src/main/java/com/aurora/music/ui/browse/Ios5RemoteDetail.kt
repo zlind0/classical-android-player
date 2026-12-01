@@ -86,6 +86,9 @@ fun Ios5RemoteDetail(
     onSearch: () -> Unit,
     onPlaySongs: (List<Song>, Int) -> Unit,
     onOpenAlbum: (RemoteAlbumGroup) -> Unit = {},
+    /** “所有歌曲”页：隐藏艺人头部卡片，只保留播放操作和曲目列表。 */
+    isArtistSongs: Boolean = false,
+    onOpenArtistSongs: () -> Unit = {},
 ) {
     val downloads = (LocalContext.current.applicationContext as AuroraApplication).container.remoteDownloads
     // 从专辑列表直接进来时 singleAlbum 就是当前专辑；从艺人页点专辑会导航到新的 album 路由。
@@ -118,17 +121,23 @@ fun Ios5RemoteDetail(
         },
     )
 
+    // 滚动位置按设备 + 实际对象区分，避免不同设备上的同名专辑/艺人互相串位置。
+    val listStateKey = "remote_detail:$deviceId:" + when {
+        album != null -> "album:${album.id}"
+        isArtistSongs -> "artistSongs:${shownSongs.firstOrNull()?.artist.orEmpty()}"
+        else -> "artist:$title"
+    }
     Column(Modifier.fillMaxSize()) {
         Ios5NavBar(title = translatedText(shownTitle), onBack = onBack, onSearch = onSearch)
         if (shownSongs.isEmpty()) {
             Ios5Empty("这里没有歌曲")
         } else {
             LazyColumn(
-                state = com.aurora.music.ui.rememberPersistentLazyListState("remote_detail:$shownTitle"),
+                state = com.aurora.music.ui.rememberPersistentLazyListState(listStateKey),
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 16.dp),
             ) {
-                item {
+                if (!isArtistSongs) item {
                     Spacer(Modifier.height(8.dp))
                     val headerArtist = if (album == null) {
                         container.remoteLibrary.libraries.value
@@ -213,9 +222,17 @@ fun Ios5RemoteDetail(
                                 headerRow()
                             }
                         }
+                        if (headerArtist != null && shownSongs.isNotEmpty()) {
+                            Ios5CellDivider()
+                            Ios5MusicCell(
+                                title = "所有歌曲",
+                                count = "${shownSongs.size}",
+                                onClick = onOpenArtistSongs,
+                            )
+                        }
                     }
                 }
-                if (album == null && albums.isNotEmpty()) {
+                if (!isArtistSongs && album == null && albums.isNotEmpty()) {
                     item { Ios5SectionTitle("专辑（${albums.size}）") }
                     ios5Rows(albums, key = { it.id }) { _, a ->
                         RemoteDownloadSwipeRow(
@@ -241,57 +258,60 @@ fun Ios5RemoteDetail(
                         }
                     }
                 }
-                item {
-                    Ios5ActionsHeader(
-                        title = "歌曲（${shownSongs.size}）",
-                        actions = listOf(
-                            Ios5HeaderAction(
-                                text = "播放全部",
-                                icon = Icons.Filled.PlayArrow,
-                                enabled = available,
-                                onClick = { onPlaySongs(shownSongs, 0) },
+                // 艺人页只保留“所有歌曲”入口，曲目列表挪到独立的 artistSongs 页。
+                if (album != null || isArtistSongs) {
+                    item {
+                        Ios5ActionsHeader(
+                            title = "歌曲（${shownSongs.size}）",
+                            actions = listOf(
+                                Ios5HeaderAction(
+                                    text = "播放全部",
+                                    icon = Icons.Filled.PlayArrow,
+                                    enabled = available,
+                                    onClick = { onPlaySongs(shownSongs, 0) },
+                                ),
+                                Ios5HeaderAction(
+                                    text = "随机播放",
+                                    icon = Icons.Filled.Shuffle,
+                                    enabled = available,
+                                    onClick = { onPlaySongs(shownSongs.shuffled(), 0) },
+                                ),
                             ),
-                            Ios5HeaderAction(
-                                text = "随机播放",
-                                icon = Icons.Filled.Shuffle,
-                                enabled = available,
-                                onClick = { onPlaySongs(shownSongs.shuffled(), 0) },
-                            ),
-                        ),
-                    )
-                }
-                if (album != null && album.mergeTitles && mergedRows.isNotEmpty()) {
-                    remoteMergedAlbumRows(
-                        rows = mergedRows,
-                        player = player,
-                        expanded = expanded,
-                        onToggle = { key ->
-                            expanded = if (key in expanded) expanded - key else expanded + key
-                        },
-                        onPlayAt = { index -> onPlaySongs(album.songs, index) },
-                        deviceId = deviceId,
-                        deviceName = deviceName,
-                        downloads = downloads,
-                        available = available,
-                        album = album,
-                    )
-                } else {
-                    ios5Rows(shownSongs, key = { it.id }) { i, s ->
-                        RemoteDownloadSwipeRow(
-                            kind = RemoteDownloadKind.TRACK,
+                        )
+                    }
+                    if (album != null && album.mergeTitles && mergedRows.isNotEmpty()) {
+                        remoteMergedAlbumRows(
+                            rows = mergedRows,
+                            player = player,
+                            expanded = expanded,
+                            onToggle = { key ->
+                                expanded = if (key in expanded) expanded - key else expanded + key
+                            },
+                            onPlayAt = { index -> onPlaySongs(album.songs, index) },
                             deviceId = deviceId,
-                            remoteKey = s.id,
-                            remoteOnline = available || s.streamUrl.startsWith("file:"),
-                            onDownload = { downloads.downloadSong(deviceId, deviceName, s) },
-                        ) {
-                            Ios5SongRow(
-                                s,
-                                s.id == player.current.id,
-                                player.isPlaying,
-                                remote = true,
-                                openProgress = s.bufferProgress(player),
+                            deviceName = deviceName,
+                            downloads = downloads,
+                            available = available,
+                            album = album,
+                        )
+                    } else {
+                        ios5Rows(shownSongs, key = { it.id }) { i, s ->
+                            RemoteDownloadSwipeRow(
+                                kind = RemoteDownloadKind.TRACK,
+                                deviceId = deviceId,
+                                remoteKey = s.id,
+                                remoteOnline = available || s.streamUrl.startsWith("file:"),
+                                onDownload = { downloads.downloadSong(deviceId, deviceName, s) },
                             ) {
-                                onPlaySongs(shownSongs, i)
+                                Ios5SongRow(
+                                    s,
+                                    s.id == player.current.id,
+                                    player.isPlaying,
+                                    remote = true,
+                                    openProgress = s.bufferProgress(player),
+                                ) {
+                                    onPlaySongs(shownSongs, i)
+                                }
                             }
                         }
                     }
