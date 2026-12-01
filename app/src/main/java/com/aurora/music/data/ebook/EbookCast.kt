@@ -1436,7 +1436,8 @@ private class EbookCastHttpServer(private val cast: EbookCastController) {
                         "/defaultart" -> cast.sendDefaultArt(out)
                         "/library/version", "/library/all",
                         "/media/music", "/media/audiobook", "/media/ebook",
-                        "/media/songart", "/media/cover" -> {
+                        "/media/songart", "/media/cover",
+                        "/translation/stats", "/translation/all" -> {
                             val q = HashMap(query)
                             q["__route"] = path
                             val handled = cast.serveLibrary(out, headers, q)

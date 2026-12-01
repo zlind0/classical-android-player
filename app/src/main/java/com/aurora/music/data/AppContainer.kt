@@ -231,6 +231,8 @@ class AppContainer(context: Context) {
             ebookRootsProvider = { ebookStore.roots.value },
             // 有声书栈字段在 init 之后才初始化，HTTP 线程极端情况下先到，这里兜底空列表。
             audiobookProvider = { runCatching { audiobookStore.books.value }.getOrDefault(emptyList()) },
+            // 翻译同步对象同样晚于 provider 创建，真正取值发生在 HTTP 请求线程。
+            translationProvider = { runCatching { translationLanSync }.getOrNull() },
         )
     }
 
@@ -369,6 +371,17 @@ class AppContainer(context: Context) {
         onlineLlm,
         songTranslationDb,
         songTranslationLog,
+    )
+    // 局域网翻译缓存同步：发现同网段其他 nostalgiaPod 后，条目数不一致就整库拉取并合并。
+    // 放在 songTranslation 之后，才能拿到当前目标语言和写库后的内存刷新入口。
+    val translationLanSync = com.aurora.music.data.llm.TranslationLanSync(
+        discovery = castDiscovery,
+        db = songTranslationDb,
+        controller = songTranslation,
+        log = songTranslationLog,
+        identity = castIdentity,
+        settings = settingsStore,
+        networkChanges = networkGeneration,
     )
     val songIntro = SongIntroController(
         context = appContext,

@@ -518,6 +518,8 @@ class SettingsStore(private val context: Context) {
         val SONG_TRANSLATION_MAX_TOKENS_V2 = booleanPreferencesKey("song_translation_max_tokens_v2")
         /** 曲库翻译模式开关：跨页面、跨启动保持。 */
         val SONG_TRANSLATION_ENABLED = booleanPreferencesKey("song_translation_enabled")
+        /** 局域网翻译缓存同步：和同一局域网里的其他设备互相补齐译文。 */
+        val SONG_TRANSLATION_LAN_SYNC = booleanPreferencesKey("song_translation_lan_sync")
         val AI_LOCAL_CONTEXT = stringPreferencesKey("ai_local_context_tokens")
         val EEXPORT_USE_INTERNAL = booleanPreferencesKey("eexport_use_internal")
         val EEXPORT_INTERNAL_CODE = stringPreferencesKey("eexport_internal_code")
@@ -852,6 +854,13 @@ class SettingsStore(private val context: Context) {
             .distinctUntilChanged()
     suspend fun setSongTranslationEnabled(v: Boolean) =
         context.dataStore.edit { it[Keys.SONG_TRANSLATION_ENABLED] = v }
+
+    val songTranslationLanSync: Flow<Boolean> =
+        context.dataStore.data.map { it[Keys.SONG_TRANSLATION_LAN_SYNC] ?: true }
+            .distinctUntilChanged()
+
+    suspend fun setSongTranslationLanSync(v: Boolean) =
+        context.dataStore.edit { it[Keys.SONG_TRANSLATION_LAN_SYNC] = v }
 
     val recentSearches: Flow<List<String>> = context.dataStore.data.map { parseStringList(it[Keys.RECENT_SEARCHES]) }
 

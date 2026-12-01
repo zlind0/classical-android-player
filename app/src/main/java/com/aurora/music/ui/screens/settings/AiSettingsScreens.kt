@@ -39,13 +39,21 @@ import com.aurora.music.data.MAX_OUTPUT_TOKENS_LIMIT
 import com.aurora.music.data.OnlineLlmConfig
 import com.aurora.music.data.SettingsStore
 import com.aurora.music.data.UnifiedTtsPrefs
+import com.aurora.music.data.llm.BulkTranslationStack
 import com.aurora.music.data.llm.TranslationCache
+import com.aurora.music.data.llm.localBulkPlan
 import com.aurora.music.data.llm.model.LocalModelItem
 import com.aurora.music.data.llm.model.LocalModelState
+import com.aurora.music.data.llm.remoteBulkPlan
+import com.aurora.music.data.mapMergeRows
+import com.aurora.music.data.mergeEnabledFor
+import com.aurora.music.data.albumTrackComparator
 import com.aurora.music.ui.ios5.Ios5ActionRow
 import com.aurora.music.ui.ios5.Ios5ButtonTone
+import com.aurora.music.ui.ios5.Ios5Cell
 import com.aurora.music.ui.ios5.Ios5CellDivider
 import com.aurora.music.ui.ios5.Ios5Colors
+import com.aurora.music.ui.ios5.Ios5ProgressBar
 import com.aurora.music.ui.ios5.Ios5SegmentRow
 import com.aurora.music.ui.ios5.Ios5SettingsPage
 import com.aurora.music.ui.ios5.Ios5SliderRow
@@ -699,12 +707,128 @@ fun AiTaskSettingsScreen(
                     val translationOn by container.songTranslation.enabled.collectAsStateWithLifecycle()
                     Ios5SwitchRow(
                         title = "在曲库显示译文",
-                        subtitle = "也可以点曲库右上角的 文A 切换；关闭后立即恢复原文。",
+                        subtitle = "也可以点曲库右上角的 文A 切换；关闭后立即恢复原文。没有模型也能打开，已缓存的译文照常显示。",
                         checked = translationOn,
                         onCheckedChange = {
                             scope.launch { container.settingsStore.setSongTranslationEnabled(it) }
                         },
                     )
+                }
+
+                ios5Section("整库翻译") {
+                    val bulk by container.songTranslation.bulk.collectAsStateWithLifecycle()
+                    val remoteLibs by container.remoteLibrary.libraries.collectAsStateWithLifecycle()
+                    val musicLibs = remember(remoteLibs) {
+                        remoteLibs.filter { it.hasMusic }.sortedBy { it.deviceName }
+                    }
+                    Ios5StaticText(
+                        "把曲库里所有艺人、专辑、大标题、小标题都过一遍；已经翻译过的自动跳过，" +
+                            "大标题和小标题都齐了就把完整标题拼好写进缓存。会同时打开“在曲库显示译文”。",
+                    )
+                    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Ios5SmallButton(
+                            text = "翻译本地曲库全部元数据",
+                            onClick = {
+                                if (bulk?.running == true) return@Ios5SmallButton
+                                scope.launch {
+                                    val lib = container.localLibrary
+                                    val roots = container.musicRoots
+                                    val plan = withContext(Dispatchers.Default) {
+                                        localBulkPlan(
+                                            "本地曲库",
+                                            listOf(
+                                                BulkTranslationStack(
+                                                    songs = lib.songs,
+                                                    order = albumTrackComparator(pathFirst = false),
+                                                ) { albumId, tracks ->
+                                                    lib.albumMerges.value[albumId]?.let { rows ->
+                                                        mapMergeRows(rows, tracks)
+                                                    }
+                                                },
+                                                BulkTranslationStack(
+                                                    songs = roots.songs,
+                                                    order = albumTrackComparator(pathFirst = true),
+                                                ) { albumId, tracks ->
+                                                    val rows = roots.fileMerges.value[albumId]
+                                                    if (rows != null && mergeEnabledFor(roots.roots.value, tracks)) {
+                                                        mapMergeRows(rows, tracks)
+                                                    } else {
+                                                        null
+                                                    }
+                                                },
+                                            ),
+                                        )
+                                    }
+                                    container.songTranslation.startBulk(plan)
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            tone = Ios5ButtonTone.Blue,
+                        )
+                    }
+                    if (musicLibs.isEmpty()) {
+                        Ios5CellDivider()
+                        Ios5StaticText("还没有发现在线曲库；同一局域网或中继里的设备同步完成后会出现在这里。")
+                    } else {
+                        musicLibs.forEach { remote ->
+                            Ios5CellDivider()
+                            Ios5Cell(
+                                title = "翻译 ${remote.deviceName}",
+                                subtitle = "${remote.songs.size} 首${remote.statusSuffix}",
+                                onClick = {
+                                    if (bulk?.running == true) return@Ios5Cell
+                                    scope.launch {
+                                        val plan = withContext(Dispatchers.Default) {
+                                            remoteBulkPlan(
+                                                label = remote.deviceName,
+                                                library = remote,
+                                                rowsOf = { album -> container.remoteLibrary.albumRowsFor(album) },
+                                            )
+                                        }
+                                        container.songTranslation.startBulk(plan)
+                                    }
+                                },
+                            )
+                        }
+                    }
+                    val job = bulk
+                    if (job != null) {
+                        Ios5CellDivider()
+                        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                            Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                                Ios5ProgressBar(
+                                    progress = if (job.total <= 0) 1f else job.done.toFloat() / job.total,
+                                )
+                            }
+                            Ios5StaticText(
+                                buildString {
+                                    append(job.label).append("：")
+                                    if (job.total == 0) {
+                                        append("没有需要翻译的条目（曲库尚未就绪时也可能为空）")
+                                    } else {
+                                        append(job.done).append(" / ").append(job.total).append(" 条")
+                                        when {
+                                            job.running -> append("，正在翻译…")
+                                            job.waitingForModel -> append("，等待可用模型（已缓存的条目仍会显示）")
+                                            job.done < job.total -> append("，部分条目未完成，可以再点一次重试")
+                                            else -> append("，已完成")
+                                        }
+                                    }
+                                },
+                            )
+                            if (job.running || job.done < job.total) {
+                                Box(
+                                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                                ) {
+                                    Ios5SmallButton(
+                                        text = "停止",
+                                        onClick = { container.songTranslation.cancelBulk() },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
                 ios5Section("批量翻译") {
@@ -767,6 +891,38 @@ fun AiTaskSettingsScreen(
                     )
                 }
 
+                ios5Section("局域网同步") {
+                    val lanSync by container.settingsStore.songTranslationLanSync
+                        .collectAsStateWithLifecycle(initialValue = true)
+                    val syncStatus by container.translationLanSync.status
+                        .collectAsStateWithLifecycle()
+                    Ios5SwitchRow(
+                        title = "和其他设备同步译文",
+                        subtitle = "同一局域网里的 nostalgiaPod 会自动补齐翻译缓存；同一条原文冲突时永远保留本机译文。",
+                        checked = lanSync,
+                        onCheckedChange = {
+                            scope.launch { container.settingsStore.setSongTranslationLanSync(it) }
+                        },
+                    )
+                    if (lanSync) {
+                        Ios5StaticText(
+                            when {
+                                syncStatus.peerName.isBlank() ->
+                                    "本机 ${syncStatus.localCount} 条 · 还没有发现其他设备。"
+                                syncStatus.lastSyncAt <= 0L ->
+                                    "本机 ${syncStatus.localCount} 条 · 已发现 ${syncStatus.peerName}" +
+                                        "（${syncStatus.peerCount} 条），等待合并。"
+                                syncStatus.lastImported <= 0 ->
+                                    "本机 ${syncStatus.localCount} 条 · 已和 ${syncStatus.lastDevice}" +
+                                        " 核对过，没有需要补的条目。"
+                                else ->
+                                    "本机 ${syncStatus.localCount} 条 · 最近从 ${syncStatus.lastDevice}" +
+                                        " 导入了 ${syncStatus.lastImported} 条。"
+                            },
+                        )
+                    }
+                }
+
                 ios5Section("记录") {
                     AiNavRow(
                         title = "翻译历史",
@@ -782,8 +938,8 @@ fun AiTaskSettingsScreen(
                     )
                 }
                 ios5FootNote(
-                    "翻译模式开关在曲库右上角的 文A 键。只翻译当前屏幕上真正出现的元数据，" +
-                        "未命中缓存的先显示原文，译文到达后原地替换。",
+                    "翻译模式开关在曲库右上角的 文A 键。平时只翻译当前屏幕上真正出现的元数据，" +
+                        "未命中缓存的先显示原文，译文到达后原地替换；想一次性翻完整个曲库用上面的整库翻译。",
                 )
             }
 

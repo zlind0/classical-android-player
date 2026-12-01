@@ -35,6 +35,8 @@ class LocalLibraryHttpProvider(
     private val ebookProvider: () -> List<EbookBook>,
     private val ebookRootsProvider: () -> List<com.aurora.music.data.ebook.EbookRoot>,
     private val audiobookProvider: () -> List<AudiobookBook>,
+    /** 翻译缓存同步的读接口；AppContainer 里这个对象比 provider 晚建，所以用 lambda 兜底。 */
+    private val translationProvider: () -> TranslationLibraryProvider? = { null },
 ) : RemoteLibraryProvider {
 
     private val appContext = context.applicationContext
@@ -254,6 +256,24 @@ class LocalLibraryHttpProvider(
             }
             "/library/all" -> {
                 HttpUtil.sendText(out, 200, "OK", "application/json; charset=utf-8", libraryJson())
+                true
+            }
+            // 局域网翻译缓存同步：先问条数，数量不一致再拉全量。
+            "/translation/stats", "/translation/all" -> {
+                val lang = query["lang"].orEmpty()
+                val provider = runCatching { translationProvider() }.getOrNull()
+                val body = if (provider == null || lang.isBlank()) {
+                    null
+                } else if (query["__route"] == "/translation/stats") {
+                    provider.translationStatsJson(lang)
+                } else {
+                    provider.translationEntriesJson(lang)
+                }
+                if (body == null) {
+                    sendNotFound(out)
+                } else {
+                    HttpUtil.sendText(out, 200, "OK", "application/json; charset=utf-8", body)
+                }
                 true
             }
             "/media/music" -> {

@@ -57,6 +57,56 @@ fun mergeEnabledFor(roots: List<MusicRoot>, tracks: List<Song>): Boolean {
     }
 }
 
+// ---- 译文合成：合并组的完整标题 = major 译文 + 空格 + minor 译文 ----
+
+/** 合并组里一首曲子的三段文字：完整标题和它的 (major, minor) 拆分。 */
+data class ComposedTitle(val full: String, val major: String, val minor: String)
+
+/**
+ * 能从 UI 行里合成译文的成员：只取合并组，且 minor 非空、和完整标题不是同一个串。
+ * 单曲行没有拆分信息，照旧单独翻完整标题。
+ */
+fun composedTitlesOf(rows: List<AlbumRow>): List<ComposedTitle> {
+    val out = ArrayList<ComposedTitle>()
+    for (row in rows) {
+        if (row !is AlbumRow.Group) continue
+        val major = row.major.trim()
+        if (major.isEmpty()) continue
+        for (item in row.items) {
+            val minor = item.minor.trim()
+            val full = item.song.title.trim()
+            if (minor.isEmpty() || full.isEmpty() || full == major || full == minor) continue
+            out += ComposedTitle(full = full, major = major, minor = minor)
+        }
+    }
+    return out
+}
+
+/** 队列/阅读器行模型用：major + 每条 (完整标题, minor) → 可合成的成员。 */
+fun composedTitlesOf(major: String, items: List<Pair<String, String>>): List<ComposedTitle> {
+    val mj = major.trim()
+    if (mj.isEmpty()) return emptyList()
+    val out = ArrayList<ComposedTitle>(items.size)
+    for ((fullTitle, minorTitle) in items) {
+        val full = fullTitle.trim()
+        val minor = minorTitle.trim()
+        if (full.isEmpty() || minor.isEmpty() || full == mj || full == minor) continue
+        out += ComposedTitle(full = full, major = mj, minor = minor)
+    }
+    return out
+}
+
+/** 两个部分的译文拼成完整标题译文；和 lib-titlemerge 一样用单个空格分隔。 */
+fun composeTitle(majorTranslated: String, minorTranslated: String): String {
+    val a = majorTranslated.trim()
+    val b = minorTranslated.trim()
+    return when {
+        a.isEmpty() -> b
+        b.isEmpty() -> a
+        else -> "$a $b"
+    }
+}
+
 // ---- 合并表落盘：MergedRow 是 sealed interface，Gson 直存多态反序列化不可靠，
 // 用自有 DTO 中转，深扫时算好存 JSON，启动只读表不再分词。 ----
 

@@ -334,3 +334,14 @@ interface RemoteLibraryProvider {
     /** path 形如 "music?id=..." / "ebook?path=..."，由 EbookCastHttpServer 直接转交。 */
     fun serve(out: java.io.OutputStream, headers: Map<String, String>, query: Map<String, String>): Boolean
 }
+
+/**
+ * 局域网翻译缓存同步的服务端：对端先问 `count` 决定要不要拉全量，再取 `entries`。
+ * 只暴露当前目标语言的条目，和设置页「已缓存 N 条」的口径一致。
+ */
+interface TranslationLibraryProvider {
+    /** 返回 null 表示本机此刻不对外提供（同步开关关闭）。 */
+    fun translationStatsJson(lang: String): String?
+
+    fun translationEntriesJson(lang: String): String?
+}

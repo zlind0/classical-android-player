@@ -87,6 +87,42 @@ class SongTranslationDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, n
         }
     }
 
+    /**
+     * 只在原文不存在时插入（合并组的完整标题由 major/minor 译文合成，不是大模型直接翻的）。
+     * 返回真正写进去的条目：调用方只把这些 key 放进内存缓存，避免和库里已有译文不一致。
+     */
+    fun insertOnly(results: Map<String, String>, targetLang: String): Map<String, String> {
+        if (results.isEmpty()) return emptyMap()
+        val written = LinkedHashMap<String, String>()
+        val now = System.currentTimeMillis()
+        synchronized(writeLock) {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                results.forEach { (source, translated) ->
+                    if (source.isBlank() || translated.isBlank()) return@forEach
+                    val values = ContentValues().apply {
+                        put("source", source)
+                        put("translated", translated)
+                        put("target_lang", targetLang)
+                        put("updated_ms", now)
+                    }
+                    val row = db.insertWithOnConflict(
+                        "translations",
+                        null,
+                        values,
+                        SQLiteDatabase.CONFLICT_IGNORE,
+                    )
+                    if (row >= 0) written[source] = translated
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+        return written
+    }
+
     fun all(targetLang: String): List<Entry> {
         val out = ArrayList<Entry>()
         readableDatabase.rawQuery(
@@ -139,6 +175,83 @@ class SongTranslationDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, n
             "SELECT COUNT(*) FROM translations WHERE target_lang = ?",
             arrayOf(targetLang),
         ).use { c -> return if (c.moveToFirst()) c.getInt(0) else 0 }
+    }
+
+    /** 整表条目数（所有目标语言）。局域网同步只用来展示量级。 */
+    fun countAll(): Int {
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM translations", null).use { c ->
+            return if (c.moveToFirst()) c.getInt(0) else 0
+        }
+    }
+
+    data class MergeResult(val inserted: Int = 0, val replaced: Int = 0) {
+        val added: Int get() = inserted + replaced
+    }
+
+    /**
+     * 局域网同步：把对端当前语言的条目并入本机。
+     *
+     * - 本机没有这个原文：直接插入；
+     * - 本机已有且语言相同：保留本机（冲突时永远不覆盖本机译文）；
+     * - 本机已有但语言不同：用对端的当前语言条目覆盖。旧语言的缓存行对当前语言本来
+     *   就不会命中，留着只会让「当前语言条目数」永远比对方少一条；界面下次翻译同一
+     *   原文时也会把它覆盖掉，这里只是提前补齐。
+     *
+     * 返回值只用于展示/记录同步量。
+     */
+    fun mergeFromPeer(entries: List<Entry>): MergeResult {
+        val incoming = entries
+            .filter { it.source.isNotBlank() && it.translated.isNotBlank() }
+            .distinctBy { it.source }
+        if (incoming.isEmpty()) return MergeResult()
+        var inserted = 0
+        var replaced = 0
+        synchronized(writeLock) {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                val existing = HashMap<String, String>()
+                // SQLite 变量上限 999，分批查已有条目的语言。
+                incoming.map { it.source }.chunked(400).forEach { chunk ->
+                    val placeholders = chunk.joinToString(",") { "?" }
+                    db.rawQuery(
+                        "SELECT source, target_lang FROM translations WHERE source IN ($placeholders)",
+                        chunk.toTypedArray(),
+                    ).use { c ->
+                        while (c.moveToNext()) existing[c.getString(0)] = c.getString(1)
+                    }
+                }
+                val now = System.currentTimeMillis()
+                incoming.forEach { e ->
+                    val localLang = existing[e.source]
+                    val values = ContentValues().apply {
+                        put("source", e.source)
+                        put("translated", e.translated)
+                        put("target_lang", e.targetLang)
+                        put("updated_ms", if (e.updatedMs > 0L) e.updatedMs else now)
+                    }
+                    when {
+                        localLang == null -> {
+                            val row = db.insertWithOnConflict(
+                                "translations",
+                                null,
+                                values,
+                                SQLiteDatabase.CONFLICT_IGNORE,
+                            )
+                            if (row >= 0) inserted += 1
+                        }
+                        localLang == e.targetLang -> Unit // 真冲突：保留本机
+                        else -> if (db.update("translations", values, "source = ?", arrayOf(e.source)) > 0) {
+                            replaced += 1
+                        }
+                    }
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+        return MergeResult(inserted, replaced)
     }
 
     /** 数据库主文件大小（WAL 很小，管理页只做量级展示）。 */

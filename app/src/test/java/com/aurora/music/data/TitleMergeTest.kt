@@ -113,4 +113,60 @@ class TitleMergeTest {
         assertTrue(parseMergeJson("not json").isEmpty())
         assertTrue(parseMergeJson("[{\"type\":\"x\"}]").isEmpty())
     }
+
+    @Test
+    fun composedTitles_onlyGroupsWithRealMinor() {
+        val songs = listOf(
+            song("Symphony No.1 I", 0),
+            song("Symphony No.1 II", 1),
+            song("Standalone", 2),
+        )
+        val rows = listOf(
+            AlbumRow.Group(
+                "Symphony No.1",
+                listOf(
+                    com.aurora.music.data.MergedItem(songs[0], 0, "I"),
+                    com.aurora.music.data.MergedItem(songs[1], 1, "II"),
+                ),
+            ),
+            AlbumRow.Single(songs[2], 2),
+        )
+        val composed = composedTitlesOf(rows)
+        assertEquals(
+            listOf(
+                ComposedTitle("Symphony No.1 I", "Symphony No.1", "I"),
+                ComposedTitle("Symphony No.1 II", "Symphony No.1", "II"),
+            ),
+            composed,
+        )
+    }
+
+    @Test
+    fun composedTitles_skipsDegenerateMembers() {
+        val songs = listOf(song("Same", 0), song("Same Same", 1))
+        val rows = listOf(
+            AlbumRow.Group(
+                "Same",
+                listOf(
+                    com.aurora.music.data.MergedItem(songs[0], 0, ""),      // minor 为空：整标题自己翻
+                    com.aurora.music.data.MergedItem(songs[1], 1, "Same Same"),  // minor == 完整标题：不合成
+                ),
+            ),
+        )
+        assertTrue(composedTitlesOf(rows).isEmpty())
+        // 队列行模型的重载：只按 (完整标题, minor) 过滤
+        assertTrue(composedTitlesOf("Same", listOf("Same" to "", "Same Same" to "Same Same")).isEmpty())
+        assertEquals(
+            listOf(ComposedTitle("Song A", "Song", "A")),
+            composedTitlesOf("Song", listOf("Song A" to "A")),
+        )
+    }
+
+    @Test
+    fun composeTitle_joinsWithSingleSpace() {
+        assertEquals("第五交响曲 第一乐章", composeTitle("第五交响曲", "第一乐章"))
+        assertEquals("第五交响曲", composeTitle("第五交响曲", "  "))
+        assertEquals("第一乐章", composeTitle("", "第一乐章"))
+        assertEquals("A B", composeTitle(" A ", " B "))
+    }
 }

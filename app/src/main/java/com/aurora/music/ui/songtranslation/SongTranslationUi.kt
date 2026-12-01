@@ -6,6 +6,9 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.aurora.music.data.AlbumRow
+import com.aurora.music.data.ComposedTitle
+import com.aurora.music.data.composedTitlesOf
 import com.aurora.music.data.llm.SongTranslationController
 import com.aurora.music.model.Song
 
@@ -62,6 +65,52 @@ fun prefetchSongs(songs: Collection<Song>) {
     prefetchTranslations(
         remember(songs) { songs.flatMap { listOf(it.title, it.artist, it.album) } },
     )
+}
+
+/**
+ * 专辑详情整页预取：合并组只翻 major / minor，并把两者登记成“完整标题的译文来源”，
+ * 完整标题本身不再单独发请求。非合并行（单曲、未开合并的专辑）照旧翻完整标题。
+ */
+@Composable
+fun prefetchAlbumSongs(songs: Collection<Song>, rows: List<AlbumRow>) {
+    val texts = remember(songs, rows) {
+        val out = LinkedHashSet<String>()
+        songs.forEach { out += listOf(it.artist, it.album) }
+        if (rows.isEmpty()) {
+            // 艺人全部歌曲等没有合并表的场景：照旧翻完整标题。
+            songs.forEach { out += it.title }
+        }
+        rows.forEach { row ->
+            when (row) {
+                is AlbumRow.Single -> out += row.song.title
+                is AlbumRow.Group -> row.items.forEach { item ->
+                    out += row.major
+                    // 极端情况下 minor 为空（引擎理论上不会），退回整标题，别漏翻。
+                    if (item.minor.isBlank()) out += item.song.title else out += item.minor
+                }
+            }
+        }
+        out.toList()
+    }
+    prefetchTranslations(texts)
+    registerComposedTitles(remember(rows) { composedTitlesOf(rows) })
+}
+
+/**
+ * 登记合并组：完整标题 → (major, minor)。控制器在两个部分都翻好后合成完整标题译文并落库。
+ * 队列、阅读器音乐面板等已经有合并行的地方直接调用即可。
+ */
+@Composable
+fun registerComposedTitles(titles: Collection<ComposedTitle>) {
+    val controller = LocalSongTranslation.current ?: return
+    val enabled by controller.enabled.collectAsStateWithLifecycle()
+    val cacheReady by controller.cacheReady.collectAsStateWithLifecycle()
+    val targetLanguage by controller.targetLanguage.collectAsStateWithLifecycle()
+    if (!enabled || !cacheReady) return
+    val composed = remember(titles, targetLanguage) { titles.toList() }
+    LaunchedEffect(composed, targetLanguage, cacheReady) {
+        composed.forEach { controller.enqueueComposedTitle(it.full, it.major, it.minor) }
+    }
 }
 
 /** 歌曲行统一入口：标题、艺人、专辑各自作为独立元素。 */

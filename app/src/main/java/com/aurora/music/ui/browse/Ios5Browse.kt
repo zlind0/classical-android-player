@@ -64,6 +64,7 @@ import com.aurora.music.ui.ios5.Ios5HeaderAction
 import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.Ios5SongRow
 import com.aurora.music.ui.ios5.ios5Rows
+import com.aurora.music.ui.songtranslation.prefetchAlbumSongs
 import com.aurora.music.ui.songtranslation.prefetchSongs
 import com.aurora.music.ui.songtranslation.prefetchTranslations
 import com.aurora.music.ui.songtranslation.translatedText
@@ -441,20 +442,9 @@ fun Ios5Detail(
                 }
                 var mergeExpanded by com.aurora.music.ui.rememberEntryExpandedState("merge")
                 // 长列表/折叠组不依赖滚动：整张专辑的曲目、合并标题一次性入队。
-                prefetchSongs(d.tracks)
+                // 合并组只翻 major/minor，完整标题由控制器合成后落库。
+                prefetchAlbumSongs(d.tracks, mergeRows)
                 prefetchTranslations(remember(d.albums) { d.albums.flatMap { listOf(it.title, it.artist) } })
-                prefetchTranslations(
-                    remember(mergeRows) {
-                        mergeRows.flatMap { row ->
-                            when (row) {
-                                is AlbumRow.Group -> listOf(row.major) + row.items.map {
-                                    it.minor.ifBlank { it.song.title }
-                                }
-                                is AlbumRow.Single -> emptyList()
-                            }
-                        }
-                    },
-                )
                 val mergeKey: (AlbumRow) -> String = { row ->
                     when (row) {
                         is AlbumRow.Single -> "s:${row.song.id}"

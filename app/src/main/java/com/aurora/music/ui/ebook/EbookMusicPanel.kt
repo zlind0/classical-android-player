@@ -65,8 +65,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aurora.music.AuroraApplication
 import com.aurora.music.data.UnifiedTtsPrefs
+import com.aurora.music.data.ComposedTitle
+import com.aurora.music.data.composedTitlesOf
 import com.aurora.music.model.Song
 import com.aurora.music.ui.songtranslation.prefetchTranslations
+import com.aurora.music.ui.songtranslation.registerComposedTitles
 import com.aurora.music.ui.songtranslation.translatedSong
 import com.aurora.music.ui.songtranslation.translatedText
 import com.aurora.music.ui.components.TrackArtwork
@@ -105,6 +108,8 @@ internal sealed interface ReaderMusicRow {
         val memberIndices: List<Int>,
         /** 展开后会显示的每条小标题（minor 为空时回落到歌曲标题），用于整页预取。 */
         val memberTitles: List<String>,
+        /** 可合成完整标题译文的成员（major + minor），登记后整标题不再单独翻译。 */
+        val composed: List<ComposedTitle>,
     ) : ReaderMusicRow
 
     data class Track(
@@ -161,6 +166,10 @@ internal fun buildReaderMusicRows(
                             memberTitles = row.items.map { item ->
                                 item.minor.ifBlank { run[item.index].title }
                             },
+                            composed = composedTitlesOf(
+                                row.major,
+                                row.items.map { run[it.index].title to it.minor },
+                            ),
                         )
                         val open = expanded[gkey] ?: (currentIndex in members)
                         if (open) {
@@ -229,6 +238,12 @@ internal fun EbookMusicPanel(
                     is ReaderMusicRow.Track -> listOf(row.title)
                 }
             }
+        },
+    )
+    // 合并组：登记 major/minor，两个部分翻好后合成完整标题，播放页/小横条直接命中。
+    registerComposedTitles(
+        remember(rows) {
+            rows.filterIsInstance<ReaderMusicRow.GroupHeader>().flatMap { it.composed }
         },
     )
     var panelHeightPx by remember { mutableStateOf(0) }

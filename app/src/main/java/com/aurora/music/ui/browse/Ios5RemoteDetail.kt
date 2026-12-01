@@ -60,8 +60,7 @@ import com.aurora.music.ui.ios5.Ios5NavBar
 import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.Ios5SongRow
 import com.aurora.music.ui.ios5.ios5Rows
-import com.aurora.music.ui.songtranslation.prefetchSongs
-import com.aurora.music.ui.songtranslation.prefetchTranslations
+import com.aurora.music.ui.songtranslation.prefetchAlbumSongs
 import com.aurora.music.ui.songtranslation.translatedText
 import com.aurora.music.util.accentFor
 import com.aurora.music.viewmodel.PlayerUiState
@@ -107,19 +106,8 @@ fun Ios5RemoteDetail(
     var expanded by com.aurora.music.ui.rememberEntryExpandedState("remote_merge")
 
     // 长列表/折叠组不依赖滚动：整张远程专辑一次入队。
-    prefetchSongs(shownSongs)
-    prefetchTranslations(
-        remember(mergedRows) {
-            mergedRows.flatMap { row ->
-                when (row) {
-                    is AlbumRow.Group -> listOf(row.major) + row.items.map {
-                        it.minor.ifBlank { it.song.title }
-                    }
-                    is AlbumRow.Single -> emptyList()
-                }
-            }
-        },
-    )
+    // 合并组只翻 major/minor，完整标题由控制器合成后落库。
+    prefetchAlbumSongs(shownSongs, mergedRows)
 
     // 滚动位置按设备 + 实际对象区分，避免不同设备上的同名专辑/艺人互相串位置。
     val listStateKey = "remote_detail:$deviceId:" + when {
