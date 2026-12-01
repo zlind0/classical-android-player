@@ -151,35 +151,72 @@ fun encodeIntroJsonRequest(
     )
 }
 
+/** 第一段：输出规范，作品与乐章导赏共用，用户可在设置里自定义。 */
+const val DEFAULT_SONG_INTRO_OUTPUT_SPEC: String = """你是一位专业古典音乐电台的撰稿人。用户会提供一段古典音乐的元数据，你写的文字会直接交给语音合成（TTS）朗读。
+
+### TTS 语音适配硬性规范（必须严格遵守）
+1. 纯文本段落：绝对禁止使用任何 Markdown 标记、标题、星号、项目符号、数字编号或括号。
+2. 消除生硬外文与缩写：将作品号、速度标记等全部转化为自然中文口语。例如：不要写“Op. 35”，要写“作品第三十五号”；不要写“Largo e maestoso”，要直接意译为“庄严的广板”。
+3. 播音节奏：多用短句和自然过渡词（如“开篇先由”、“紧接着”、“进入主体部分后”、“值得注意的是”），避免书面语的长定语，确保朗读时有自然的呼吸停顿。避免“不是，而是”的句型，避免否定的描述，除非你要否定的是大家的常识。
+4. 只写导赏正文，不要开场白、结束语，也不要复述任务要求，开头是标题的中文翻译，避免“这是”“接下来是”“观众们”等引导词。
+5. 听觉导向：只讲听众在接下来的播放中能直接听出来的声音。如果作曲家在这首曲子里用声音象征具体事物，也可以提及，但大多数曲子或许并不存在这种象征。
+6. 严格防幻觉：元数据可能残缺（如缺少乐团或年份，或出现明显无意义的内容）。绝不编造未提供的乐团名和录音年份。不介绍指挥家和乐团。严禁空洞修饰：禁止使用“情感丰富”、“优美动听”、“史诗般”、“大师级”等套话。任何听感描述必须落实到具体的乐器、动机、和声或配器变化上。
+7. 可以缩短字数的场景：你对该乐章不熟悉；该乐章经常被演奏，大家都非常熟悉。可以增加字数的场景：该乐章中含有典故、歌剧故事等。"""
+
+/** 第二段：作品（单曲或套曲总述）专用提示词。 */
+const val DEFAULT_SONG_INTRO_COMPOSITION_PROMPT: String = """最开始用中文讲一下这首曲子是谁的什么作品，各个成分注意用逗号分隔，不要组成长句。然后花少量篇幅交代作者的生活背景，接着主要讲曲子的创作背景、和音乐本身。控制在 100 到 300 字。"""
+
+/** 第三段：套曲中单个乐章专用提示词。 */
+const val DEFAULT_SONG_INTRO_MOVEMENT_PROMPT: String = """不要重复作品和作曲家背景，直接用中文翻译一下这个乐章的标题。然后只讲该乐章本身的配器、动机、节奏和听感变化，或乐章中含有的故事（如有），如果是歌剧选段，则讲述该段落的大致情节。每个乐章 20 到 60 字。不要介绍其他乐章。"""
+
 /**
- * 在用户系统提示词末尾追加统一 JSON 输出协议说明。
+ * 组合三部分提示词：通用输出规范 → 作品专用提示词 → 乐章专用提示词 → JSON 输出协议。
+ * 作品部分只在需要总述时加入，乐章部分只在本次请求带 movements 时加入，空段落自动跳过。
  */
 fun buildIntroJsonSystemPrompt(
-    baseSystemPrompt: String,
+    outputSpecPrompt: String,
+    compositionPrompt: String,
+    movementPrompt: String,
     hasMovements: Boolean,
     needComposition: Boolean,
-): String = buildString {
-    append(baseSystemPrompt.trim())
-    append("\n\n### 输出格式规范（必须严格遵守）\n")
-    append("用户输入是一段 JSON，包含 `composition`（含 title/artist/album/composer/albumartist）")
-    if (hasMovements) {
-        append("以及 `movements`（每个元素含随机 4 位 `id` 和乐章名 `title`）。\n")
-        when {
-            needComposition -> {
-                append("1. 只输出一个合法 JSON 对象，格式为：`{\"composition\": \"整部作品的详细导赏正文\", \"movements\": {\"<4位id>\": \"该乐章简短导赏\"}}`。\n")
-                append("2. `composition` 为整部作品的创作背景、作者背景与总体风格导赏，严格控制在 100 到 300 字。\n")
-                append("3. `movements` 必须按输入的每一个 `id` 一一对应输出，每个乐章 40 到 100 字，不要重复作品和作曲家背景，先解释该乐章的标题的意思，然后只讲该乐章本身的配器、动机、节奏和听感变化。\n")
-            }
-            else -> {
-                append("1. `need_composition` 为 false，只需输出一个合法 JSON 对象：`{\"movements\": {\"<4位id>\": \"该乐章简短导赏\"}}`。\n")
-                append("2. `movements` 必须按输入的每一个 `id` 一一对应输出，每个乐章 40 到 100 字，不要重复作品和作曲家背景，先解释该乐章的标题的意思，然后只讲该乐章本身的配器、动机、节奏和听感变化。\n")
-            }
-        }
-    } else {
-        append("。\n")
-        append("1. 只输出一个合法 JSON 对象，格式为：`{\"composition\": \"导赏正文\"}`。\n")
+): String {
+    val sections = ArrayList<String>(4)
+    outputSpecPrompt.trim().takeIf { it.isNotEmpty() }?.let { sections.add(it) }
+    if (needComposition) {
+        compositionPrompt.trim().takeIf { it.isNotEmpty() }?.let { sections.add("### 作品导赏要求\n$it") }
     }
-    append("禁止使用 Markdown 代码块（如 ```json）或在 JSON 前后添加任何解释文字；JSON 字符串值内部必须严格遵守纯文本 TTS 规范。")
+    if (hasMovements) {
+        movementPrompt.trim().takeIf { it.isNotEmpty() }?.let { sections.add("### 乐章导赏要求\n$it") }
+    }
+    sections.add(buildIntroJsonFormatSpec(hasMovements, needComposition))
+    return sections.joinToString("\n\n")
+}
+
+/** 只描述 JSON 结构，内容要求由上面三段提示词负责。 */
+private fun buildIntroJsonFormatSpec(hasMovements: Boolean, needComposition: Boolean): String {
+    val rules = ArrayList<String>(4)
+    if (!hasMovements) {
+        rules.add("只输出一个合法 JSON 对象，格式为：`{\"composition\": \"导赏正文\"}`。")
+    } else if (needComposition) {
+        rules.add("只输出一个合法 JSON 对象，格式为：`{\"composition\": \"整部作品的总述\", \"movements\": {\"<4位id>\": \"该乐章的导赏\"}}`。")
+        rules.add("`composition` 写整部作品的总述，`movements` 写各个乐章的导赏。")
+    } else {
+        rules.add("`need_composition` 为 false，只需输出一个合法 JSON 对象：`{\"movements\": {\"<4位id>\": \"该乐章的导赏\"}}`。")
+    }
+    if (hasMovements) {
+        rules.add("`movements` 必须按输入的每一个 `id` 一一对应输出，key 严格使用输入里的 4 位 id，不得增删或改写。")
+    }
+    rules.add("禁止使用 Markdown 代码块（如 ```json）或在 JSON 前后添加任何解释文字；JSON 字符串值内部必须严格遵守纯文本 TTS 规范。")
+    return buildString {
+        append("### 输出格式规范（必须严格遵守）\n")
+        append("用户输入是一段 JSON，包含 `composition`（含 title/artist/album/composer/albumartist）")
+        if (hasMovements) {
+            append("以及 `movements`（每个元素含随机 4 位 `id` 和乐章名 `title`）。\n")
+        } else {
+            append("。\n")
+        }
+        rules.forEachIndexed { index, rule -> append("${index + 1}. $rule\n") }
+    }.trimEnd()
 }
 
 /**

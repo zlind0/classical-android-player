@@ -49,7 +49,9 @@ data class SongIntroPrefs(
     val llmEndpoint: String = "",
     val llmApiKey: String = "",
     val llmModel: String = "",
-    val systemPrompt: String = DEFAULT_SONG_INTRO_PROMPT,
+    val outputSpecPrompt: String = DEFAULT_SONG_INTRO_OUTPUT_SPEC,
+    val compositionPrompt: String = DEFAULT_SONG_INTRO_COMPOSITION_PROMPT,
+    val movementPrompt: String = DEFAULT_SONG_INTRO_MOVEMENT_PROMPT,
     val promptCustomized: Boolean = false,
     val ttsRate: Float = 1.0f,
     val ttsVoice: String = "", // "" = 自动（内置默认晓晓，系统优先中文）
@@ -672,7 +674,9 @@ class SongIntroController(
                     missingMovements = emptyList(),
                 )
                 val sysPrompt = buildIntroJsonSystemPrompt(
-                    baseSystemPrompt = prefs.systemPrompt,
+                    outputSpecPrompt = prefs.outputSpecPrompt,
+                    compositionPrompt = prefs.compositionPrompt,
+                    movementPrompt = prefs.movementPrompt,
                     hasMovements = false,
                     needComposition = true,
                 )
@@ -724,7 +728,9 @@ class SongIntroController(
                     missingMovements = missingIndices.map { idx -> idx to group.items[idx].minorTitle },
                 )
                 val sysPrompt = buildIntroJsonSystemPrompt(
-                    baseSystemPrompt = prefs.systemPrompt,
+                    outputSpecPrompt = prefs.outputSpecPrompt,
+                    compositionPrompt = prefs.compositionPrompt,
+                    movementPrompt = prefs.movementPrompt,
                     hasMovements = missingIndices.isNotEmpty(),
                     needComposition = needComp,
                 )
@@ -1069,19 +1075,3 @@ class SongIntroController(
     }
 }
 
-const val DEFAULT_SONG_INTRO_PROMPT: String = """你是一位专业古典音乐电台的撰稿人。用户会提供一段古典音乐的元数据，你需要写一段直接用于语音合成（TTS）朗读的导赏词。
-
-### 核心内容原则
-最开始用中文讲一下这首曲子是谁的什么作品的什么乐章，各个成分注意用逗号分隔，不要组成长句。
-首先，在开始可以花一些篇幅交代作者的生活背景和曲子的创作背景。然后着力讲解这首音乐。
-1. 严禁空洞修饰：禁止使用“情感丰富”、“优美动听”、“史诗般”、“大师级”等套话。任何听感描述必须落实到具体的乐器、动机、和声或配器变化上。
-2. 听觉导向：只讲听众在接下来的播放中能直接听出来的声音，如果作曲家在这首曲子里用声音象征具体事物，也可以提及，但是大多数曲子或许是不存在这种象征的。
-3. 严格防幻觉：元数据可能残缺（如缺少乐团或年份，或出现明显无意义的内容）。绝不编造未提供的乐团名和录音年份。不介绍指挥家和乐团。
-4. 如果确实不了解，可以缩短字数，简单介绍。
-5. 避免“不是，而是”的句型，避免否定的描述，除非你要否定的是大家的常识。
-
-### TTS 语音适配硬性规范（必须严格遵守）
-1. 纯文本段落：绝对禁止使用任何 Markdown 标记、标题、星号、项目符号、数字编号或括号。
-2. 消除生硬外文与缩写：将作品号、速度标记、时长全部转化为自然中文口语。例如：不要写“Op. 35”，要写“作品第三十五号”；不要写“Largo e maestoso”，要直接意译为“庄严的广板”；不要写“59秒”，要换算为“将近一分钟”，一般情况下，不用说曲子有多长。
-3. 播音节奏：多用短句和自然过渡词（如“开篇先由”、“紧接着”、“进入主体部分后”、“值得注意的是”），避免书面语的长定语，确保朗读时有自然的呼吸停顿。
-4. 字数控制：严格控制在 100 到 200 字之间（约 1 分钟朗读时长），直接输出正文，不要有任何开场白或结束语。"""

@@ -951,7 +951,7 @@ fun AiTaskSettingsScreen(
 
             AiTaskId.SONG_INTRO -> {
                 ios5Section("歌曲介绍") {
-                    AiNavRow("系统提示词", "自定义电台撰稿提示词", onOpenPrompt)
+                    AiNavRow("系统提示词", "自定义输出规范与作品、乐章提示词", onOpenPrompt)
                     Ios5CellDivider()
                     AiNavRow("语音引擎与音色", "朗读解说词用的 TTS", onOpenVoice)
                     Ios5CellDivider()

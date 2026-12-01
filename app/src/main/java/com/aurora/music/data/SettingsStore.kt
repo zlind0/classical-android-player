@@ -475,7 +475,9 @@ class SettingsStore(private val context: Context) {
         val INTRO_ENDPOINT = stringPreferencesKey("intro_llm_endpoint")
         val INTRO_API_KEY = stringPreferencesKey("intro_llm_api_key")
         val INTRO_MODEL = stringPreferencesKey("intro_llm_model")
-        val INTRO_PROMPT = stringPreferencesKey("intro_llm_prompt")
+        val INTRO_OUTPUT_SPEC_PROMPT = stringPreferencesKey("intro_llm_output_spec_prompt")
+        val INTRO_COMPOSITION_PROMPT = stringPreferencesKey("intro_llm_composition_prompt")
+        val INTRO_MOVEMENT_PROMPT = stringPreferencesKey("intro_llm_movement_prompt")
         val INTRO_TTS_RATE = floatPreferencesKey("intro_tts_rate")
         val INTRO_TTS_VOICE = stringPreferencesKey("intro_tts_voice")
         val INTRO_TTS_ENGINE = stringPreferencesKey("intro_tts_engine")
@@ -1093,12 +1095,19 @@ class SettingsStore(private val context: Context) {
     }
 
     val songIntroPrefs: Flow<SongIntroPrefs> = context.dataStore.data.map { p ->
+        val outputSpec = p[Keys.INTRO_OUTPUT_SPEC_PROMPT].takeIf { !it.isNullOrBlank() } ?: DEFAULT_SONG_INTRO_OUTPUT_SPEC
+        val composition = p[Keys.INTRO_COMPOSITION_PROMPT].takeIf { !it.isNullOrBlank() } ?: DEFAULT_SONG_INTRO_COMPOSITION_PROMPT
+        val movement = p[Keys.INTRO_MOVEMENT_PROMPT].takeIf { !it.isNullOrBlank() } ?: DEFAULT_SONG_INTRO_MOVEMENT_PROMPT
         SongIntroPrefs(
             llmEndpoint = p[Keys.INTRO_ENDPOINT].orEmpty(),
             llmApiKey = p[Keys.INTRO_API_KEY].orEmpty(),
             llmModel = p[Keys.INTRO_MODEL].orEmpty(),
-            systemPrompt = p[Keys.INTRO_PROMPT].takeIf { !it.isNullOrBlank() } ?: DEFAULT_SONG_INTRO_PROMPT,
-            promptCustomized = !p[Keys.INTRO_PROMPT].isNullOrBlank(),
+            outputSpecPrompt = outputSpec,
+            compositionPrompt = composition,
+            movementPrompt = movement,
+            promptCustomized = outputSpec != DEFAULT_SONG_INTRO_OUTPUT_SPEC ||
+                composition != DEFAULT_SONG_INTRO_COMPOSITION_PROMPT ||
+                movement != DEFAULT_SONG_INTRO_MOVEMENT_PROMPT,
             ttsRate = (p[Keys.INTRO_TTS_RATE] ?: 1.0f).coerceIn(0.5f, 2.0f),
             ttsVoice = p[Keys.INTRO_TTS_VOICE].orEmpty(),
             ttsEngine = p[Keys.INTRO_TTS_ENGINE].orEmpty(),
@@ -1148,7 +1157,9 @@ class SettingsStore(private val context: Context) {
     suspend fun setIntroEndpoint(v: String) = context.dataStore.edit { it[Keys.INTRO_ENDPOINT] = v.trim().trimEnd('/') }
     suspend fun setIntroApiKey(v: String) = context.dataStore.edit { it[Keys.INTRO_API_KEY] = v.trim() }
     suspend fun setIntroModel(v: String) = context.dataStore.edit { it[Keys.INTRO_MODEL] = v.trim() }
-    suspend fun setIntroPrompt(v: String) = context.dataStore.edit { it[Keys.INTRO_PROMPT] = v }
+    suspend fun setIntroOutputSpecPrompt(v: String) = context.dataStore.edit { it[Keys.INTRO_OUTPUT_SPEC_PROMPT] = v }
+    suspend fun setIntroCompositionPrompt(v: String) = context.dataStore.edit { it[Keys.INTRO_COMPOSITION_PROMPT] = v }
+    suspend fun setIntroMovementPrompt(v: String) = context.dataStore.edit { it[Keys.INTRO_MOVEMENT_PROMPT] = v }
     suspend fun setIntroTtsRate(v: Float) = context.dataStore.edit { it[Keys.INTRO_TTS_RATE] = v.coerceIn(0.5f, 2.0f) }
     suspend fun setIntroTtsVoice(v: String) = context.dataStore.edit { it[Keys.INTRO_TTS_VOICE] = v.trim() }
     suspend fun setIntroTtsEngine(v: String) = context.dataStore.edit { it[Keys.INTRO_TTS_ENGINE] = v.trim() }
