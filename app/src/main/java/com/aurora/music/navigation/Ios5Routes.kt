@@ -102,6 +102,7 @@ object Ios5Routes {
     const val SETTINGS_INTRO_PROMPT = "settings_intro_prompt"
     const val SETTINGS_INTRO_VOICE = "settings_intro_voice"
     const val SETTINGS_INTRO_LOG = "settings_intro_log"
+    const val SETTINGS_INTRO_CACHE = "settings_intro_cache"
 
     // ---- AI 智能 ----
     const val SETTINGS_AI = "settings_ai"

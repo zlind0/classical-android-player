@@ -1,0 +1,218 @@
+package com.aurora.music.data
+
+import com.aurora.music.data.remote.ChatMessage
+import com.aurora.music.model.Song
+import com.google.gson.JsonParser
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.random.Random
+
+class SongIntroLogicTest {
+
+    @Test
+    fun songIntroPrefs_briefMinorIntroEnabledByDefault() {
+        assertTrue(SongIntroPrefs().briefMinorIntro)
+    }
+
+    @Test
+    fun nextModeOnClick_cyclesThreeStates() {
+        assertEquals(SongIntroMode.ONCE, nextModeOnClick(SongIntroMode.OFF))
+        assertEquals(SongIntroMode.ALWAYS_ON, nextModeOnClick(SongIntroMode.ONCE))
+        assertEquals(SongIntroMode.OFF, nextModeOnClick(SongIntroMode.ALWAYS_ON))
+    }
+
+    @Test
+    fun resolveMajorityTag_picksMostFrequent_breaksTiesByLexicographicalFilename() {
+        val tracks = listOf(
+            TrackId3("02_mov2.flac", "M2", "Artist B", "Album A", "Beethoven", ""),
+            TrackId3("01_mov1.flac", "M1", "Artist A", "Album A", "", "Karajan"),
+            TrackId3("03_mov3.flac", "M3", "Artist B", "Album A", "Ludwig van Beethoven", "Bernstein"),
+            TrackId3("04_mov4.flac", "M4", "Artist A", "Album B", "Beethoven", "Karajan"),
+        )
+        // Artist A (2票) vs Artist B (2票) -> 按文件名字母序 01_mov1.flac 靠前，选 Artist A
+        assertEquals("Artist A", resolveMajorityTag(tracks) { it.artist })
+        // Album A (3票) vs Album B (1票) -> 多数胜出
+        assertEquals("Album A", resolveMajorityTag(tracks) { it.album })
+        // Beethoven (2票) vs Ludwig van Beethoven (1票) vs 空(忽略)
+        assertEquals("Beethoven", resolveMajorityTag(tracks) { it.composer })
+        // Karajan (2票) vs Bernstein (1票)
+        assertEquals("Karajan", resolveMajorityTag(tracks) { it.albumArtist })
+
+        val comp = resolveCompositionId3("Symphony No. 5", tracks)
+        assertEquals("Symphony No. 5", comp.title)
+        assertEquals("Artist A", comp.artist)
+        assertEquals("Album A", comp.album)
+        assertEquals("Beethoven", comp.composer)
+        assertEquals("Karajan", comp.albumArtist)
+    }
+
+    @Test
+    fun encodeIntroJsonRequest_singleTrackHasCompositionOnlyAndFiveFields() {
+        val comp = CompositionId3(
+            title = "Clair de lune",
+            artist = "Michelangeli",
+            album = "Debussy",
+            composer = "Claude Debussy",
+            albumArtist = "Arturo Benedetti Michelangeli",
+        )
+        val encoded = encodeIntroJsonRequest(
+            composition = comp,
+            needComposition = true,
+            missingMovements = emptyList(),
+            random = Random(42),
+        )
+        assertTrue(encoded.idToMovementIndex.isEmpty())
+        val obj = JsonParser.parseString(encoded.userJson).asJsonObject
+        assertTrue(obj.get("need_composition").asBoolean)
+        assertFalse(obj.has("movements"))
+        val cObj = obj.getAsJsonObject("composition")
+        assertEquals("Clair de lune", cObj.get("title").asString)
+        assertEquals("Michelangeli", cObj.get("artist").asString)
+        assertEquals("Debussy", cObj.get("album").asString)
+        assertEquals("Claude Debussy", cObj.get("composer").asString)
+        assertEquals("Arturo Benedetti Michelangeli", cObj.get("albumartist").asString)
+        assertFalse(cObj.has("duration_sec"))
+        assertFalse(obj.has("major"))
+        assertFalse(obj.has("minor"))
+    }
+
+    @Test
+    fun encodeIntroJsonRequest_multiMovementUsesRandom4CharIdsAndCapsAt100() {
+        val comp = CompositionId3("Goldberg Variations", "Glenn Gould", "Bach", "J.S. Bach", "Glenn Gould")
+        val movements = (0 until 105).map { i -> i to "Variation ${i + 1}" }
+        val encoded = encodeIntroJsonRequest(
+            composition = comp,
+            needComposition = true,
+            missingMovements = movements,
+            random = Random(123),
+        )
+        assertEquals(MAX_INTRO_MOVEMENTS, encoded.idToMovementIndex.size)
+        val obj = JsonParser.parseString(encoded.userJson).asJsonObject
+        val arr = obj.getAsJsonArray("movements")
+        assertEquals(100, arr.size())
+        val seenIds = HashSet<String>()
+        arr.forEachIndexed { idx, el ->
+            val id = el.asJsonObject.get("id").asString
+            assertEquals(4, id.length)
+            assertTrue(id.all { it in '0'..'9' || it in 'a'..'z' || it in 'A'..'Z' })
+            assertTrue(seenIds.add(id))
+            assertEquals(idx, encoded.idToMovementIndex[id])
+        }
+    }
+
+    @Test
+    fun parseIntroJsonResponse_supportsObjectArrayFenceAndTrailingComma() {
+        val standard = parseIntroJsonResponse(
+            """{"composition":"作品总览。","movements":{"aB3z":"第一乐章。","K9mQ":"第二乐章。"}}""",
+        )
+        assertEquals("作品总览。", standard.composition)
+        assertEquals(mapOf("aB3z" to "第一乐章。", "K9mQ" to "第二乐章。"), standard.movements)
+
+        val fencedWithNoise = parseIntroJsonResponse(
+            """
+            好的，以下是 JSON：
+            ```json
+            {
+              "composition": "**贝多芬**第五交响曲。",
+              "movements": [
+                {"id": "aB3z", "intro": "命运敲门动机。"},
+                {"id": "K9mQ", "text": "抒情变奏主题。"},
+              ],
+            }
+            ```
+            """.trimIndent(),
+        )
+        assertEquals("贝多芬第五交响曲。", fencedWithNoise.composition)
+        assertEquals("命运敲门动机。", fencedWithNoise.movements["aB3z"])
+        assertEquals("抒情变奏主题。", fencedWithNoise.movements["K9mQ"])
+
+        val singleOnly = parseIntroJsonResponse("""{"composition":"月光曲导赏。"}""")
+        assertEquals("月光曲导赏。", singleOnly.composition)
+        assertTrue(singleOnly.movements.isEmpty())
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun parseIntroJsonResponse_emptyThrows() {
+        parseIntroJsonResponse("""{"composition":"","movements":{}}""")
+    }
+
+    @Test
+    fun composePlaybackText_handlesFirstAndSubsequentMovements() {
+        assertEquals(
+            "作品介绍。\n第一乐章介绍。",
+            composePlaybackText("作品介绍。", "第一乐章介绍。", includeComposition = true),
+        )
+        assertEquals(
+            "第二乐章介绍。",
+            composePlaybackText("作品介绍。", "第二乐章介绍。", includeComposition = false),
+        )
+    }
+
+    @Test
+    fun updateActiveCompositionOnManualSkip_preservesSameCompositionClearsOtherwise() {
+        val s1 = Song("1", "Sym 5: I", "A", "Alb", "", 100, albumId = "alb1")
+        val s2 = Song("2", "Sym 5: II", "A", "Alb", "", 100, albumId = "alb1")
+        val s3 = Song("3", "Sym 7: I", "A", "Alb", "", 100, albumId = "alb1")
+        val g1 = MajorGroup("alb1", "Sym 5", 0, listOf(MinorEntry(s1, "I"), MinorEntry(s2, "II")))
+        val g2 = MajorGroup("alb1", "Sym 7", 0, listOf(MinorEntry(s3, "I")))
+
+        val active = g1.majorKey
+        assertNotNull(updateActiveCompositionOnManualSkip(g1.copy(currentIndex = 1), active))
+        assertNull(updateActiveCompositionOnManualSkip(g2, active))
+        assertNull(updateActiveCompositionOnManualSkip(null, active))
+    }
+
+    @Test
+    fun shouldTriggerPrefetch_respectsLeadWindowAndGuards() {
+        assertFalse(shouldTriggerPrefetch(false, false, false, false, true, 180_000, 150_000, 60))
+        assertFalse(shouldTriggerPrefetch(true, true, false, false, true, 180_000, 150_000, 60))
+        assertFalse(shouldTriggerPrefetch(true, false, true, false, true, 180_000, 150_000, 60))
+        assertFalse(shouldTriggerPrefetch(true, false, false, true, true, 180_000, 150_000, 60))
+        assertFalse(shouldTriggerPrefetch(true, false, false, false, false, 180_000, 150_000, 60))
+
+        // 剩 90 秒 > 60 秒提前量：未进入窗口
+        assertFalse(shouldTriggerPrefetch(true, false, false, false, true, 180_000, 90_000, 60))
+        // 剩 60 秒 <= 60 秒：触发
+        assertTrue(shouldTriggerPrefetch(true, false, false, false, true, 180_000, 120_000, 60))
+        // 整曲短于 60 秒（30 秒）：起播即触发
+        assertTrue(shouldTriggerPrefetch(true, false, false, false, true, 30_000, 0, 60))
+        // 自定义 15 秒：剩 20 秒不触发，剩 15 秒触发
+        assertFalse(shouldTriggerPrefetch(true, false, false, false, true, 180_000, 160_000, 15))
+        assertTrue(shouldTriggerPrefetch(true, false, false, false, true, 180_000, 165_000, 15))
+    }
+
+    @Test
+    fun formatLocalPrompt_singleAndMultiTurn() {
+        val single = formatLocalPrompt(
+            listOf(
+                ChatMessage("system", "系统提示"),
+                ChatMessage("user", "标题：Test"),
+            ),
+        )
+        assertEquals("系统提示\n\n标题：Test", single)
+
+        val multi = formatLocalPrompt(
+            listOf(
+                ChatMessage("system", "系统提示"),
+                ChatMessage("user", "M1"),
+                ChatMessage("assistant", "A1"),
+                ChatMessage("user", "M2"),
+            ),
+        )
+        assertTrue(multi.startsWith("系统提示\n\n【前序介绍对话】"))
+        assertTrue(multi.contains("用户：M1"))
+        assertTrue(multi.contains("助手：A1"))
+        assertTrue(multi.endsWith("【当前请求】\nM2"))
+    }
+
+    @Test
+    fun splitSentencesForTts_splitsCleanly() {
+        val text = "第一句介绍。第二句继续！最后一句"
+        val parts = splitSentencesForTts(text)
+        assertEquals(listOf("第一句介绍。", "第二句继续！", "最后一句"), parts)
+    }
+}

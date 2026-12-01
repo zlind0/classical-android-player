@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import com.aurora.music.data.ModelStorage
+import com.aurora.music.data.formatLocalPrompt
+import com.aurora.music.data.remote.ChatMessage
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
@@ -151,7 +153,7 @@ class LlmRuntime(private val context: Context) {
      * 纯文字生成（歌曲介绍、文字翻译等任务）。
      *
      * 和 [translate] 共用同一个常驻引擎；每次请求仍然新建 Conversation，
-     * 请求之间不保留上下文。system 与 user 直接拼成一段文本发给模型，
+     * 请求之间不保留上下文。system 与 user / 多轮对话历史直接拼成一段文本发给模型，
      * 避免依赖不同 LiteRT-LM 版本的 system instruction API。
      */
     @OptIn(ExperimentalApi::class)
@@ -160,6 +162,24 @@ class LlmRuntime(private val context: Context) {
         prefs: LlmGenerationPrefs,
         system: String,
         user: String,
+        onModelReady: () -> Unit = {},
+        onToken: (String) -> Unit,
+    ): String = generate(
+        spec = spec,
+        prefs = prefs,
+        messages = buildList {
+            if (system.isNotBlank()) add(ChatMessage("system", system))
+            add(ChatMessage("user", user))
+        },
+        onModelReady = onModelReady,
+        onToken = onToken,
+    )
+
+    @OptIn(ExperimentalApi::class)
+    suspend fun generate(
+        spec: LlmModelSpec,
+        prefs: LlmGenerationPrefs,
+        messages: List<ChatMessage>,
         onModelReady: () -> Unit = {},
         onToken: (String) -> Unit,
     ): String = withContext(Dispatchers.IO) {
@@ -179,13 +199,7 @@ class LlmRuntime(private val context: Context) {
             )
             onModelReady()
 
-            val prompt = buildString {
-                if (system.isNotBlank()) {
-                    append(system.trim())
-                    append("\n\n")
-                }
-                append(user.trim())
-            }
+            val prompt = formatLocalPrompt(messages)
             val finished = AtomicBoolean(false)
             val settled = CompletableDeferred<Unit>()
             val acc = StringBuilder()

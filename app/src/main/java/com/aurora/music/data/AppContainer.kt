@@ -358,6 +358,7 @@ class AppContainer(context: Context) {
     val artistInfoStore = ArtistInfoStore(appContext)
 
     val songIntroLog = SongIntroLogStore(appContext)
+    val songIntroCache = SongIntroCacheDb(appContext)
     val translationLog = com.aurora.music.data.llm.TranslationLogStore(appContext)
 
     // 曲库元数据翻译：SQLite 原文→译文缓存 + 最近请求记录 + 懒翻译控制器。
@@ -387,10 +388,30 @@ class AppContainer(context: Context) {
         context = appContext,
         store = settingsStore,
         log = songIntroLog,
+        cache = songIntroCache,
         llmModels = llmModels,
         localLlm = llmClient,
         onlineLlm = onlineLlm,
     )
+
+    /** 查某首歌在当前曲库合并表里的整组大作品信息（未合并返回 null）。 */
+    suspend fun resolveMajorGroup(song: Song): MajorGroup? {
+        if (song.id.isBlank()) return null
+        if (song.id.startsWith("remote:")) {
+            return remoteLibrary.majorGroupForSong(song.id)
+        }
+        return withContext(Dispatchers.IO) {
+            if (_librarySource.value == LibrarySource.FILE) {
+                val tracks = musicRoots.albumTracksSorted(song.albumId)
+                if (tracks.isEmpty() || !mergeEnabledFor(musicRoots.roots.value, tracks)) null
+                else findMajorGroup(musicRoots.fileMerges.value[song.albumId], tracks, song)
+            } else {
+                val tracks = localLibrary.albumTracksSorted(song.albumId)
+                if (tracks.isEmpty()) null
+                else findMajorGroup(localLibrary.albumMerges.value[song.albumId], tracks, song)
+            }
+        }
+    }
 
     // 有声书会话态：VM 写当前书/增益，PlaybackService 读（音量乘子/混音焦点）
     val abookSession = com.aurora.music.data.audiobook.AudiobookSession()
@@ -449,6 +470,7 @@ class AppContainer(context: Context) {
         it.sleep = sleepTimer
         sleepTimer.primaryActive = { runCatching { it.playing.value }.getOrDefault(false) }
         songIntro.tts = ttsWorker
+        songIntro.majorGroupResolver = { song -> resolveMajorGroup(song) }
     }
 
     val visualizer = com.aurora.music.playback.VisualizerController(scope)
@@ -744,6 +766,8 @@ class AppContainer(context: Context) {
         scope.launch {
             // 歌曲名翻译最大输出 token 默认值 1024 → 10000（只搬一次）。
             runCatching { settingsStore.migrateSongTranslationMaxTokens() }
+            // 歌曲介绍最大输出 token 默认值 4000 → 100000（只搬一次）。
+            runCatching { settingsStore.migrateSongIntroMaxTokens() }
         }
         scope.launch {
             // 有声书跳过关键字变化只重过滤，不碰 DB

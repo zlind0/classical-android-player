@@ -46,6 +46,33 @@ fun lookupMergedTitle(
     return libLookup(lib, songs.map { it.id }, songId)
 }
 
+/** 从预计算合并表查出包含指定曲目的整组 [MajorGroup]，未合并返回 null。 */
+fun findMajorGroup(
+    lib: List<MergedRow>?,
+    songs: List<Song>,
+    song: Song,
+): MajorGroup? {
+    if (lib == null || songs.isEmpty() || song.id.isBlank()) return null
+    for (row in lib) {
+        if (row !is MergedRow.Group) continue
+        val major = row.major.trim()
+        if (major.isEmpty()) continue
+        val items = row.items.mapNotNull { item ->
+            songs.getOrNull(item.index)?.let { MinorEntry(it, item.minor.trim()) }
+        }
+        val idx = items.indexOfFirst { it.song.id == song.id }
+        if (idx >= 0) {
+            return MajorGroup(
+                albumKey = song.albumId.ifBlank { song.album.trim() },
+                majorTitle = major,
+                currentIndex = idx,
+                items = items,
+            )
+        }
+    }
+    return null
+}
+
 /** 按曲库开关判定这批曲目允不允许合并：全部落在开了开关的库里才并。 */
 fun mergeEnabledFor(roots: List<MusicRoot>, tracks: List<Song>): Boolean {
     if (roots.isEmpty()) return true

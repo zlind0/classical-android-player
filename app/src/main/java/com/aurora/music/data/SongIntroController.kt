@@ -1,9 +1,12 @@
 package com.aurora.music.data
 
 import android.content.Context
+import android.media.MediaMetadataRetriever
+import android.net.Uri
 import com.aurora.music.data.llm.LlmGenerationPrefs
 import com.aurora.music.data.llm.LlmModelStore
 import com.aurora.music.data.llm.service.LlmClient as LocalLlmClient
+import com.aurora.music.data.remote.ChatMessage
 import com.aurora.music.data.remote.LlmClient
 import com.aurora.music.model.Song
 import com.aurora.music.tts.MsVoices
@@ -11,11 +14,12 @@ import com.aurora.music.tts.TtsOwner
 import com.aurora.music.tts.TtsWorker
 import com.aurora.music.tts.isSpeakable
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.ensureActive
@@ -28,7 +32,18 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.jaudiotagger.audio.AudioFileIO
+import org.jaudiotagger.tag.FieldKey
+import java.io.File
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
+
+enum class SongIntroMode { OFF, ONCE, ALWAYS_ON }
+
+enum class IntroKind(val dbValue: String) {
+    DETAILED("detailed"),
+    BRIEF("brief"),
+}
 
 data class SongIntroPrefs(
     val llmEndpoint: String = "",
@@ -40,12 +55,20 @@ data class SongIntroPrefs(
     val ttsVoice: String = "", // "" = 自动（内置默认晓晓，系统优先中文）
     val ttsEngine: String = "", // TTS 引擎："internal" = 内置微软离线，"" = 系统默认引擎，否则为引擎包名
     val ttsPitch: Float = 1.0f,
+    val briefMinorIntro: Boolean = true,
+    val cacheEnabled: Boolean = false,
+    val autoIntroOnManualSkip: Boolean = false,
+    val prefetchLeadSec: Int = 60,
 )
 
 data class SongIntroState(
-    val active: Boolean = false,   // LLM 请求中或 TTS 朗读中（? 显示为停止键）
+    val mode: SongIntroMode = SongIntroMode.OFF,
+    val busy: Boolean = false,     // LLM 请求中或 TTS 朗读中
     val speaking: Boolean = false, // 已有声音在播
-)
+) {
+    val active: Boolean get() = busy
+    val isAlwaysOn: Boolean get() = mode == SongIntroMode.ALWAYS_ON
+}
 
 data class VoiceInfo(
     val name: String,
@@ -71,6 +94,7 @@ class SongIntroController(
     context: Context,
     private val store: SettingsStore,
     private val log: SongIntroLogStore? = null,
+    private val cache: SongIntroCacheDb? = null,
     private val llmModels: LlmModelStore,
     private val localLlm: LocalLlmClient,
     private val onlineLlm: LlmClient,
@@ -96,31 +120,425 @@ class SongIntroController(
 
     var music: IntroMusicControl? = null
 
+    /** 查询曲目所属大作品分组（未合并返回 null）。 */
+    var majorGroupResolver: (suspend (Song) -> MajorGroup?)? = null
+
     private var job: Job? = null
     private var activeSongId: String = ""
+    private var activeToken: Any? = null
+
+    private var activeCompositionKey: MajorKey? = null
+    private var compositionVersion: Long = 0L
+    private var sessionCompositionKey: MajorKey? = null
+    private val sessionCompositionIntros = HashMap<String, String>()
+    private val sessionMovementIntros = HashMap<String, String>()
+    private var groupUpdateJob: Job? = null
+    private var prepared: PreparedIntro? = null
+
+    // ---- 预准备容器：支持后台 JSON 生成 + TTS 预热，切歌时无缝交接给朗读消费者 ----
+
+    private inner class PreparedIntro(
+        val song: Song,
+        val compositionVersion: Long,
+        private val warmTts: Boolean,
+    ) {
+        private val lock = Any()
+        private val emittedSentences = ArrayList<String>()
+        private var finished = false
+        private var consumerChannel: Channel<String>? = null
+        private val warmChannel = Channel<String>(Channel.UNLIMITED)
+
+        val fullText = StringBuilder()
+        var commitCompositionKey: MajorKey? = null
+        var modelLabel: String = ""
+        var userInput: String = ""
+        var ttsPrefs: UnifiedTtsPrefs? = null
+        var configMissingMessage: String? = null
+        var error: Throwable? = null
+
+        val producerDone = CompletableDeferred<Unit>()
+        var producerJob: Job? = null
+        var warmJob: Job? = null
+
+        fun emitSentence(sentence: String) {
+            if (sentence.isEmpty()) return
+            synchronized(lock) {
+                emittedSentences.add(sentence)
+                fullText.append(sentence)
+                val consumer = consumerChannel
+                if (consumer != null) {
+                    consumer.trySend(sentence)
+                } else if (warmTts) {
+                    warmChannel.trySend(sentence)
+                }
+            }
+        }
+
+        fun finish(err: Throwable?) {
+            error = err
+            synchronized(lock) {
+                finished = true
+                consumerChannel?.close()
+                warmChannel.close()
+            }
+            producerDone.complete(Unit)
+        }
+
+        fun attachConsumer(): Channel<String> {
+            warmJob?.cancel()
+            warmJob = null
+            warmChannel.close()
+            return synchronized(lock) {
+                val ch = Channel<String>(Channel.UNLIMITED)
+                for (s in emittedSentences) ch.trySend(s)
+                if (finished) ch.close()
+                consumerChannel = ch
+                ch
+            }
+        }
+
+        fun startWarmWorker(prefsProvider: () -> UnifiedTtsPrefs) {
+            if (!warmTts) return
+            warmJob = scope.launch(Dispatchers.IO) {
+                for (s in warmChannel) {
+                    ensureActive()
+                    tts.warmIntroCache(s, prefsProvider())
+                }
+            }
+        }
+
+        fun cancel() {
+            warmJob?.cancel()
+            warmJob = null
+            producerJob?.cancel()
+            producerJob = null
+            synchronized(lock) {
+                finished = true
+                consumerChannel?.close()
+                warmChannel.close()
+            }
+            producerDone.complete(Unit)
+        }
+    }
 
     // ---- public API ----
 
     fun toggle(song: Song) {
-        if (_state.value.active) cancel() else start(song)
+        when (_state.value.mode) {
+            SongIntroMode.OFF -> {
+                if (song.id.isBlank()) return
+                startManual(song, SongIntroMode.ONCE)
+            }
+            SongIntroMode.ONCE -> {
+                // 不打断正在进行的一次性介绍，仅升级为常开，播完后保持 ON
+                _state.value = _state.value.copy(mode = SongIntroMode.ALWAYS_ON)
+            }
+            SongIntroMode.ALWAYS_ON -> {
+                turnOffAlwaysOn()
+            }
+        }
     }
 
     fun start(song: Song) {
         if (song.id.isBlank()) return
-        // 先清掉上一次残留，再开新任务：cancelAndJoin 保证旧任务收尾（含恢复音乐）
-        // 完成之后，新任务采样的 wasPlaying 才是准的
-        val prev = job
-        job = null
-        activeSongId = ""
-        runCatching { tts.stop(TtsOwner.INTRO) }
-        if (_state.value.active) _state.value = SongIntroState()
-        job = scope.launch {
-            prev?.cancelAndJoin()
-            runIntro(song)
+        val targetMode = if (_state.value.mode == SongIntroMode.ALWAYS_ON) {
+            SongIntroMode.ALWAYS_ON
+        } else {
+            SongIntroMode.ONCE
+        }
+        startManual(song, targetMode)
+    }
+
+    fun hasPrefetchFor(songId: String): Boolean {
+        val p = prepared ?: return false
+        return p.song.id == songId &&
+            p.compositionVersion == compositionVersion &&
+            p.error == null &&
+            p.configMissingMessage == null
+    }
+
+    fun isPrefetchReadyFor(songId: String): Boolean {
+        val p = prepared ?: return false
+        return p.song.id == songId &&
+            p.compositionVersion == compositionVersion &&
+            p.producerDone.isCompleted &&
+            p.error == null &&
+            p.configMissingMessage == null &&
+            p.fullText.isNotBlank()
+    }
+
+    fun clearPrefetch() {
+        prepared?.cancel()
+        prepared = null
+    }
+
+    /** 常开模式下提前准备下一首曲目的介绍文本与 TTS 内存缓存。 */
+    fun prefetchNext(song: Song) {
+        if (_state.value.mode != SongIntroMode.ALWAYS_ON || _state.value.busy || song.id.isBlank()) return
+        if (hasPrefetchFor(song.id)) return
+        clearPrefetch()
+        val prep = PreparedIntro(song, compositionVersion, warmTts = true)
+        prepared = prep
+        prep.producerJob = scope.launch {
+            groupUpdateJob?.join()
+            if (_state.value.mode != SongIntroMode.ALWAYS_ON || prepared !== prep) return@launch
+            produceIntro(prep)
         }
     }
 
-    private suspend fun CoroutineScope.runIntro(song: Song) {
+    /**
+     * 常开模式切歌时调用：先播报下一首的介绍（优先消费预准备结果），播完或失败后回调 [onFinished]。
+     * [onFinished] 参数为 true 表示本任务未被人抢占，调用方应恢复音乐播放。
+     */
+    fun playTransitionIntro(song: Song, onFinished: (shouldResumeMusic: Boolean) -> Unit) {
+        if (song.id.isBlank()) {
+            onFinished(true)
+            return
+        }
+        val prev = job
+        job = null
+        activeSongId = ""
+        activeToken = null
+        runCatching { tts.stop(TtsOwner.INTRO) }
+
+        val adopted = prepared?.takeIf {
+            it.song.id == song.id &&
+                it.compositionVersion == compositionVersion &&
+                it.error == null &&
+                it.configMissingMessage == null
+        }
+        if (adopted != null) {
+            prepared = null
+        } else {
+            clearPrefetch()
+        }
+
+        val token = Any()
+        activeToken = token
+        activeSongId = song.id
+        _state.value = _state.value.copy(busy = true, speaking = false)
+
+        job = scope.launch {
+            var shouldResume = false
+            try {
+                prev?.cancelAndJoin()
+                groupUpdateJob?.join()
+                val prep = adopted ?: PreparedIntro(song, compositionVersion, warmTts = false).also { p ->
+                    p.producerJob = scope.launch { produceIntro(p) }
+                }
+                consumeIntro(prep, lowerMusic = false)
+                shouldResume = (activeToken === token)
+            } catch (ce: CancellationException) {
+                shouldResume = (activeToken === token)
+                throw ce
+            } finally {
+                if (activeToken === token) activeToken = null
+                activeSongId = ""
+                val modeAfter = _state.value.mode
+                _state.value = SongIntroState(mode = modeAfter, busy = false, speaking = false)
+                onFinished(shouldResume)
+            }
+        }
+    }
+
+    /**
+     * 下一首的介绍尚未生成完毕时调用：先让歌曲正常播放，等介绍生成完成后再暂停歌曲并播报，播完恢复播放。
+     */
+    fun playWhenReadyIntro(song: Song, musicControl: IntroMusicControl) {
+        if (song.id.isBlank()) return
+        val prev = job
+        job = null
+        activeSongId = ""
+        activeToken = null
+        runCatching { tts.stop(TtsOwner.INTRO) }
+
+        val adopted = prepared?.takeIf {
+            it.song.id == song.id &&
+                it.compositionVersion == compositionVersion &&
+                it.error == null &&
+                it.configMissingMessage == null
+        }
+        if (adopted != null) {
+            prepared = null
+        } else {
+            clearPrefetch()
+        }
+
+        activeSongId = song.id
+        _state.value = _state.value.copy(busy = true, speaking = false)
+
+        job = scope.launch {
+            var prep: PreparedIntro? = null
+            try {
+                prev?.cancelAndJoin()
+                groupUpdateJob?.join()
+                val p = adopted ?: PreparedIntro(song, compositionVersion, warmTts = true).also { created ->
+                    created.producerJob = scope.launch { produceIntro(created) }
+                }
+                prep = p
+                p.producerDone.await()
+                val missing = p.configMissingMessage
+                if (missing != null) {
+                    _events.emit(missing)
+                    return@launch
+                }
+                val err = p.error
+                if (err != null) {
+                    val msg = err.message?.takeIf { it.isNotBlank() }
+                    runCatching {
+                        log?.add(
+                            SongIntroLogEntry(
+                                timeMs = System.currentTimeMillis(),
+                                model = p.modelLabel,
+                                input = p.userInput,
+                                result = "",
+                                error = msg ?: "请检查网络与接口设置",
+                            ),
+                        )
+                    }
+                    _events.emit(if (msg != null) "介绍失败：$msg" else "介绍失败，请检查网络与接口设置")
+                    return@launch
+                }
+                if (p.fullText.isBlank()) {
+                    _events.emit("没能生成介绍，请稍后重试")
+                    return@launch
+                }
+                consumeIntro(p, lowerMusic = true, musicOverride = musicControl)
+            } catch (ce: CancellationException) {
+                prep?.cancel()
+                val p = prep
+                if (p != null && (p.userInput.isNotBlank() || p.fullText.isNotEmpty())) {
+                    withContext(NonCancellable) {
+                        runCatching {
+                            log?.add(
+                                SongIntroLogEntry(
+                                    timeMs = System.currentTimeMillis(),
+                                    model = p.modelLabel,
+                                    input = p.userInput,
+                                    result = p.fullText.toString(),
+                                    interrupted = true,
+                                ),
+                            )
+                        }
+                    }
+                }
+                throw ce
+            } finally {
+                activeSongId = ""
+                val modeAfter = _state.value.mode
+                _state.value = SongIntroState(mode = modeAfter, busy = false, speaking = false)
+            }
+        }
+    }
+
+    /** 只取消当前正在播报的介绍，保留常开模式（用户手动点播放或关闭自动介绍下的手动切歌）。 */
+    fun cancelCurrentPlaybackOnly() {
+        activeSongId = ""
+        activeToken = null
+        job?.cancel()
+        job = null
+        runCatching { tts.stop(TtsOwner.INTRO) }
+        val keptMode = if (_state.value.mode == SongIntroMode.ALWAYS_ON) {
+            SongIntroMode.ALWAYS_ON
+        } else {
+            SongIntroMode.OFF
+        }
+        _state.value = SongIntroState(mode = keptMode, busy = false, speaking = false)
+    }
+
+    /** 手动切歌但不自动介绍时调用：停掉当前播报、废除旧预准备、按新曲修正当前大作品上下文。 */
+    fun onManualSkip(newSong: Song?) {
+        cancelCurrentPlaybackOnly()
+        clearPrefetch()
+        groupUpdateJob?.cancel()
+        if (newSong == null || newSong.id.isBlank()) {
+            clearActiveCompositionState()
+            return
+        }
+        if (activeCompositionKey == null && sessionCompositionKey == null) return
+        groupUpdateJob = scope.launch {
+            val group = majorGroupResolver?.invoke(newSong)
+            val next = updateActiveCompositionOnManualSkip(group, activeCompositionKey)
+            if (next != activeCompositionKey) {
+                activeCompositionKey = next
+                if (next == null) clearSessionRamCache()
+                compositionVersion++
+            } else if (group == null || group.majorKey != sessionCompositionKey) {
+                clearSessionRamCache()
+            }
+        }
+    }
+
+    /** 中断本次播报并回到 OFF（含清空预准备）。 */
+    fun cancel() {
+        turnOffAlwaysOn()
+    }
+
+    /** 投屏接收端切歌时中断正在进行的介绍播报。 */
+    fun onSongChanged(songId: String) {
+        if (!_state.value.busy) return
+        if (songId.isNotBlank() && songId == activeSongId) return
+        cancelCurrentPlaybackOnly()
+    }
+
+    private fun clearSessionRamCache() {
+        sessionCompositionKey = null
+        sessionCompositionIntros.clear()
+        sessionMovementIntros.clear()
+    }
+
+    private fun clearActiveCompositionState() {
+        if (activeCompositionKey != null || sessionCompositionKey != null) {
+            activeCompositionKey = null
+            clearSessionRamCache()
+            compositionVersion++
+        }
+    }
+
+    private fun turnOffAlwaysOn() {
+        // 保留 activeToken：若此时正好有过渡介绍把新曲按在 0:00，取消后其 finally 仍会恢复音乐播放
+        activeSongId = ""
+        clearPrefetch()
+        val curBusy = _state.value.busy
+        val hadJob = job != null
+        _state.value = SongIntroState(mode = SongIntroMode.OFF, busy = curBusy, speaking = _state.value.speaking)
+        job?.cancel()
+        job = null
+        runCatching { tts.stop(TtsOwner.INTRO) }
+        if (!curBusy || !hadJob) {
+            _state.value = SongIntroState(mode = SongIntroMode.OFF)
+        }
+    }
+
+    private fun startManual(song: Song, initialMode: SongIntroMode) {
+        val prev = job
+        job = null
+        activeSongId = ""
+        activeToken = null
+        clearPrefetch()
+        runCatching { tts.stop(TtsOwner.INTRO) }
+        activeSongId = song.id
+        _state.value = SongIntroState(mode = initialMode, busy = true, speaking = false)
+        job = scope.launch {
+            try {
+                prev?.cancelAndJoin()
+                groupUpdateJob?.join()
+                val prep = PreparedIntro(song, compositionVersion, warmTts = false).also { p ->
+                    p.producerJob = scope.launch { produceIntro(p) }
+                }
+                consumeIntro(prep, lowerMusic = true)
+            } finally {
+                activeSongId = ""
+                val finalMode = when (_state.value.mode) {
+                    SongIntroMode.ALWAYS_ON -> SongIntroMode.ALWAYS_ON
+                    SongIntroMode.ONCE, SongIntroMode.OFF -> SongIntroMode.OFF
+                }
+                _state.value = SongIntroState(mode = finalMode, busy = false, speaking = false)
+            }
+        }
+    }
+
+    private suspend fun produceIntro(prep: PreparedIntro) {
         val prefs = store.songIntroPrefs.first()
         val task = store.aiTaskPrefs(AiTaskId.SONG_INTRO).first()
         val configs = store.onlineLlmConfigs.first()
@@ -131,7 +549,8 @@ class SongIntroController(
         val localEnabled = task.localEnabled && spec != null
         val onlineEnabled = task.onlineEnabled && online != null
         if (!localEnabled && !onlineEnabled) {
-            _events.emit("请先到 设置 → AI智能 → 模型配置 → 歌曲介绍 配置本地或在线模型")
+            prep.configMissingMessage = "请先到 设置 → AI智能 → 模型配置 → 歌曲介绍 配置本地或在线模型"
+            prep.finish(null)
             return
         }
         val localPrefs = spec?.let {
@@ -142,163 +561,383 @@ class SongIntroController(
                 useGpu = mm.useGpu,
             )
         }
-        activeSongId = song.id
-        _state.value = SongIntroState(active = true, speaking = false)
-        val wasPlaying = music?.isPlaying() == true
-        var pausedByIntro = false
-        var duckedByIntro = false
-        suspend fun ensureLowered() {
-            if (pausedByIntro || duckedByIntro || !wasPlaying) return
-            if (music?.duckForIntro() == true) {
-                duckedByIntro = true
-            } else {
-                music?.pause()
-                pausedByIntro = true
-            }
+        val (resolvedTtsPrefs, _) = tts.resolvePrefs()
+        prep.ttsPrefs = resolvedTtsPrefs
+
+        val baseModel = when {
+            task.preferOnline && onlineEnabled -> "${online!!.name} · ${online.model}"
+            localEnabled -> spec!!.shortTitle
+            else -> "${online!!.name} · ${online.model}"
         }
-        var lastModel = ""
-        var lastInput = ""
-        var lastPartial = ""
-        try {
-            // TTS 四项走统一设置（降级提示由 worker 经 notice 透出）；LLM 走 AI 任务配置。
-            val (ttsPrefs, _) = tts.resolvePrefs()
-            val userText = buildUserText(song)
-            lastModel = when {
-                task.preferOnline && onlineEnabled -> "${online!!.name} · ${online.model}"
-                localEnabled -> spec!!.shortTitle
-                else -> "${online!!.name} · ${online.model}"
-            }
-            lastInput = userText
-            val buf = StringBuilder()
-            val sentences = Channel<String>(Channel.UNLIMITED)
-            fun onDelta(delta: String) {
-                ensureActive()
-                buf.append(delta)
-                drainSentences(buf, sentences)
-            }
-            suspend fun streamOnline(sink: (String) -> Unit) {
+        prep.startWarmWorker { prep.ttsPrefs ?: resolvedTtsPrefs }
+
+        suspend fun callLlmJson(systemPrompt: String, userJson: String): String {
+            val messages = listOf(
+                ChatMessage("system", systemPrompt),
+                ChatMessage("user", userJson),
+            )
+
+            suspend fun runOnline(): String {
                 val cfg = online ?: throw IllegalStateException("在线模型未配置")
+                val ctx = kotlinx.coroutines.currentCoroutineContext()
+                val out = StringBuilder()
                 onlineLlm.chatStream(
                     endpoint = cfg.endpoint,
                     apiKey = cfg.apiKey,
                     model = cfg.model,
-                    system = prefs.systemPrompt,
-                    user = userText,
+                    messages = messages,
                     maxTokens = task.maxTokens,
                     temperature = task.temperature,
                 ) { delta ->
-                    sink(delta)
+                    ctx.ensureActive()
+                    out.append(delta)
                     true
                 }
+                return out.toString()
             }
-            suspend fun streamLocal(sink: (String) -> Unit) {
+
+            suspend fun runLocal(): String {
                 val model = spec ?: throw IllegalStateException("本地模型未下载")
-                localLlm.generate(
+                val ctx = kotlinx.coroutines.currentCoroutineContext()
+                return localLlm.generate(
                     spec = model,
                     prefs = localPrefs ?: throw IllegalStateException("本地推理参数缺失"),
-                    system = prefs.systemPrompt,
-                    user = userText,
-                    onToken = sink,
+                    messages = messages,
+                    onToken = { ctx.ensureActive() },
                 )
             }
-            // 首个 token 到达前失败（断网 / 连接超时）才降级；一旦开始出字就保持流式，
-            // 避免把半截主结果和新后端的全文混在一起。
-            suspend fun streamWithFallback(
-                primary: suspend ((String) -> Unit) -> Unit,
-                fallback: suspend ((String) -> Unit) -> Unit,
-            ) {
-                var started = false
-                val pre = StringBuilder()
-                try {
-                    primary { delta ->
-                        if (!started) {
-                            pre.append(delta)
-                            if (pre.isNotEmpty()) {
-                                onDelta(pre.toString())
-                                pre.clear()
-                                started = true
-                            }
-                        } else {
-                            onDelta(delta)
-                        }
-                    }
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (t: Throwable) {
-                    if (started) throw t
-                    fallback { onDelta(it) }
+
+            suspend fun withFallback(
+                primary: suspend () -> String,
+                fallback: suspend () -> String,
+            ): String = try {
+                primary()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                fallback()
+            }
+
+            return withContext(Dispatchers.IO) {
+                if (task.preferOnline && onlineEnabled) {
+                    if (!localEnabled) runOnline() else withFallback(::runOnline, ::runLocal)
+                } else if (localEnabled) {
+                    if (!onlineEnabled) runLocal() else withFallback(::runLocal, ::runOnline)
+                } else {
+                    runOnline()
                 }
             }
-            // producer 绝不对外抛错（取消除外）：网络异常转存，由消费者统一报提示；
-            // 否则 async 的失败会绕过 await 直接按 uncaught 打死进程
-            val streamError = java.util.concurrent.atomic.AtomicReference<Throwable?>(null)
-            val producer = async(Dispatchers.IO) {
-                try {
-                    if (task.preferOnline && onlineEnabled) {
-                        if (!localEnabled) {
-                            streamOnline { onDelta(it) }
-                        } else {
-                            streamWithFallback(
-                                primary = { sink -> streamOnline(sink) },
-                                fallback = { sink -> streamLocal(sink) },
-                            )
-                        }
-                    } else if (localEnabled) {
-                        if (!onlineEnabled) {
-                            streamLocal { onDelta(it) }
-                        } else {
-                            streamWithFallback(
-                                primary = { sink -> streamLocal(sink) },
-                                fallback = { sink -> streamOnline(sink) },
-                            )
-                        }
-                    } else {
-                        streamOnline { onDelta(it) }
+        }
+
+        try {
+            val rawGroup = if (prefs.briefMinorIntro) {
+                runCatching { majorGroupResolver?.invoke(prep.song) }.getOrNull()
+            } else {
+                null
+            }
+            val group = if (rawGroup != null && rawGroup.currentIndex < MAX_INTRO_MOVEMENTS) {
+                rawGroup.copy(items = rawGroup.items.take(MAX_INTRO_MOVEMENTS))
+            } else {
+                null
+            }
+
+            if (group == null) {
+                // 单曲（无 movement）：统一走只含 composition 的 JSON，读写 DETAILED 缓存
+                val cacheKey = prep.song.title.trim()
+                val cached = if (prefs.cacheEnabled && cacheKey.isNotEmpty()) {
+                    withContext(Dispatchers.IO) { runCatching { cache?.get(cacheKey, IntroKind.DETAILED) }.getOrNull() }
+                } else {
+                    null
+                }
+                if (!cached.isNullOrBlank()) {
+                    prep.modelLabel = "缓存"
+                    prep.userInput = cacheKey
+                    prep.commitCompositionKey = null
+                    for (s in splitSentencesForTts(cached)) prep.emitSentence(s)
+                    prep.finish(null)
+                    return
+                }
+
+                val id3 = withContext(Dispatchers.IO) { readTrackId3(prep.song) }
+                val comp = CompositionId3(
+                    title = id3.title,
+                    artist = id3.artist,
+                    album = id3.album,
+                    composer = id3.composer,
+                    albumArtist = id3.albumArtist,
+                )
+                val encoded = encodeIntroJsonRequest(
+                    composition = comp,
+                    needComposition = true,
+                    missingMovements = emptyList(),
+                )
+                val sysPrompt = buildIntroJsonSystemPrompt(
+                    baseSystemPrompt = prefs.systemPrompt,
+                    hasMovements = false,
+                    needComposition = true,
+                )
+                prep.userInput = encoded.userJson
+                prep.modelLabel = baseModel
+
+                val raw = callLlmJson(sysPrompt, encoded.userJson)
+                val parsed = parseIntroJsonResponse(raw)
+                val text = parsed.composition?.takeIf { it.isNotBlank() }
+                    ?: throw IllegalStateException("模型未返回作品介绍")
+                if (prefs.cacheEnabled && cacheKey.isNotEmpty()) {
+                    withContext(Dispatchers.IO) {
+                        runCatching { cache?.put(cacheKey, IntroKind.DETAILED, text, baseModel) }
                     }
-                    val tail = buf.toString().trim()
-                    if (tail.isNotEmpty()) sentences.trySend(sanitize(tail))
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (t: Throwable) {
-                    streamError.set(t)
-                } finally {
-                    buf.clear()
-                    sentences.close()
+                }
+                prep.commitCompositionKey = null
+                for (s in splitSentencesForTts(text)) prep.emitSentence(s)
+                prep.finish(null)
+                return
+            }
+
+            // 套曲（composition + movements）：一次 JSON 请求全部生成，各自入 DETAILED / BRIEF 缓存
+            val majorKey = group.majorKey
+            val includeComposition = (activeCompositionKey != majorKey)
+
+            var compText = lookupCompositionCache(group.majorTitle, majorKey, prefs.cacheEnabled)
+            val moveTexts = HashMap<Int, String>(group.items.size)
+            for ((idx, entry) in group.items.withIndex()) {
+                val m = lookupMovementCache(entry.song.title, majorKey, prefs.cacheEnabled)
+                if (!m.isNullOrBlank()) moveTexts[idx] = m
+            }
+
+            val needComp = includeComposition && compText.isNullOrBlank()
+            val needCurrentMove = moveTexts[group.currentIndex].isNullOrBlank()
+            val missingIndices = if (needComp || needCurrentMove) {
+                group.items.indices.filter { moveTexts[it].isNullOrBlank() }
+            } else {
+                emptyList()
+            }
+
+            if (needComp || missingIndices.isNotEmpty()) {
+                val trackTags = withContext(Dispatchers.IO) {
+                    group.items.map { readTrackId3(it.song) }
+                }
+                val compId3 = resolveCompositionId3(group.majorTitle, trackTags)
+                val encoded = encodeIntroJsonRequest(
+                    composition = compId3,
+                    needComposition = needComp,
+                    missingMovements = missingIndices.map { idx -> idx to group.items[idx].minorTitle },
+                )
+                val sysPrompt = buildIntroJsonSystemPrompt(
+                    baseSystemPrompt = prefs.systemPrompt,
+                    hasMovements = missingIndices.isNotEmpty(),
+                    needComposition = needComp,
+                )
+                prep.userInput = encoded.userJson
+                prep.modelLabel = baseModel + if (includeComposition) " · 作品+乐章" else " · 乐章"
+
+                val raw = callLlmJson(sysPrompt, encoded.userJson)
+                val parsed = parseIntroJsonResponse(raw)
+
+                if (sessionCompositionKey != majorKey) {
+                    clearSessionRamCache()
+                    sessionCompositionKey = majorKey
+                }
+                if (!parsed.composition.isNullOrBlank()) {
+                    compText = parsed.composition
+                    sessionCompositionIntros[group.majorTitle.trim()] = parsed.composition
+                    if (prefs.cacheEnabled) {
+                        withContext(Dispatchers.IO) {
+                            runCatching { cache?.put(group.majorTitle, IntroKind.DETAILED, parsed.composition, baseModel) }
+                        }
+                    }
+                }
+                for ((id, text) in parsed.movements) {
+                    val idx = encoded.idToMovementIndex[id] ?: continue
+                    val entry = group.items.getOrNull(idx) ?: continue
+                    moveTexts[idx] = text
+                    sessionMovementIntros[entry.song.title.trim()] = text
+                    if (prefs.cacheEnabled) {
+                        withContext(Dispatchers.IO) {
+                            runCatching { cache?.put(entry.song.title, IntroKind.BRIEF, text, baseModel) }
+                        }
+                    }
+                }
+            } else {
+                prep.userInput = if (includeComposition) {
+                    "${group.majorTitle}\n${group.currentMinor.minorTitle}"
+                } else {
+                    group.currentMinor.song.title
+                }
+                prep.modelLabel = if (includeComposition) "缓存 · 作品+乐章" else "缓存 · 乐章"
+            }
+
+            val finalText = composePlaybackText(
+                compositionText = compText,
+                movementText = moveTexts[group.currentIndex],
+                includeComposition = includeComposition,
+            )
+            if (finalText.isBlank()) {
+                throw IllegalStateException("模型未返回当前乐章的介绍")
+            }
+            prep.commitCompositionKey = majorKey
+            for (s in splitSentencesForTts(finalText)) prep.emitSentence(s)
+            prep.finish(null)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            prep.finish(t)
+        }
+    }
+
+    private suspend fun lookupCompositionCache(
+        majorTitle: String,
+        majorKey: MajorKey,
+        cacheEnabled: Boolean,
+    ): String? {
+        val k = majorTitle.trim()
+        if (k.isEmpty()) return null
+        if (sessionCompositionKey == majorKey) {
+            sessionCompositionIntros[k]?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        if (!cacheEnabled) return null
+        return withContext(Dispatchers.IO) {
+            runCatching { cache?.get(k, IntroKind.DETAILED) }.getOrNull()
+        }
+    }
+
+    private suspend fun lookupMovementCache(
+        songTitle: String,
+        majorKey: MajorKey,
+        cacheEnabled: Boolean,
+    ): String? {
+        val k = songTitle.trim()
+        if (k.isEmpty()) return null
+        if (sessionCompositionKey == majorKey) {
+            sessionMovementIntros[k]?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        if (!cacheEnabled) return null
+        return withContext(Dispatchers.IO) {
+            runCatching { cache?.get(k, IntroKind.BRIEF) }.getOrNull()
+        }
+    }
+
+    private fun readTrackId3(song: Song): TrackId3 {
+        val sortKey = song.path.takeIf { it.isNotBlank() }?.let { File(it).name }?.ifBlank { song.path }
+            ?: song.title.ifBlank { song.id }
+        var artist = song.artist.trim()
+        var album = song.album.trim()
+        var composer = song.composer.trim()
+        var albumArtist = ""
+
+        if (song.path.isNotBlank()) {
+            val f = File(song.path)
+            if (f.isFile) {
+                runCatching {
+                    val tag = AudioFileIO.read(f).tag
+                    if (tag != null) {
+                        val aa = tag.getFirst(FieldKey.ALBUM_ARTIST).trim()
+                        if (aa.isNotEmpty()) albumArtist = aa
+                        if (composer.isEmpty()) composer = tag.getFirst(FieldKey.COMPOSER).trim()
+                        if (artist.isEmpty()) artist = tag.getFirst(FieldKey.ARTIST).trim()
+                        if (album.isEmpty()) album = tag.getFirst(FieldKey.ALBUM).trim()
+                    }
                 }
             }
-            var spoken = 0
-            val fullText = StringBuilder()
-            // 单流多句：append 只等合成+入队（首句首块即开播），句与句在播放器队列里无缝衔接；
-            // LLM 供句抖动由队列吸收，不再每句重建合成器/AudioTrack
+        } else if (song.streamUrl.startsWith("content://")) {
+            val mmr = MediaMetadataRetriever()
+            try {
+                runCatching {
+                    mmr.setDataSource(appContext, Uri.parse(song.streamUrl))
+                    val aa = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)?.trim().orEmpty()
+                    if (aa.isNotEmpty()) albumArtist = aa
+                    if (composer.isEmpty()) {
+                        composer = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_COMPOSER)?.trim().orEmpty()
+                    }
+                    if (artist.isEmpty()) {
+                        artist = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)?.trim().orEmpty()
+                    }
+                    if (album.isEmpty()) {
+                        album = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)?.trim().orEmpty()
+                    }
+                }
+            } finally {
+                runCatching { mmr.release() }
+            }
+        }
+
+        return TrackId3(
+            sortKey = sortKey,
+            title = song.title.trim(),
+            artist = artist,
+            album = album,
+            composer = composer,
+            albumArtist = albumArtist,
+        )
+    }
+
+    private suspend fun consumeIntro(
+        prep: PreparedIntro,
+        lowerMusic: Boolean,
+        musicOverride: IntroMusicControl? = null,
+    ) {
+        val ctrl = musicOverride ?: music
+        val wasPlaying = if (lowerMusic) ctrl?.isPlaying() == true else false
+        var pausedByIntro = false
+        var duckedByIntro = false
+        suspend fun ensureLowered() {
+            if (!lowerMusic || pausedByIntro || duckedByIntro || !wasPlaying) return
+            if (ctrl?.duckForIntro() == true) {
+                duckedByIntro = true
+            } else {
+                ctrl?.pause()
+                pausedByIntro = true
+            }
+        }
+
+        val sentences = prep.attachConsumer()
+        var spoken = 0
+        val spokenText = StringBuilder()
+
+        try {
             val stream = tts.openStream(TtsOwner.INTRO)
             try {
-                try {
-                    for (s in sentences) {
-                        ensureLowered()
-                        _state.value = SongIntroState(active = true, speaking = true)
-                        fullText.append(s)
-                        lastPartial = fullText.toString()
-                        // 纯标点句（如单个 "。"）直接跳过，不进合成器（硬合产不出音频）。
-                        if (!isSpeakable(s)) continue
-                        val res = stream.append(s, ttsPrefs)
-                        if (res.totalMs > 0) spoken++
+                for (s in sentences) {
+                    if (!isSpeakable(s)) {
+                        spokenText.append(s)
+                        continue
                     }
-                    producer.join()
-                } finally {
-                    producer.cancel()
+                    ensureLowered()
+                    _state.value = _state.value.copy(busy = true, speaking = true)
+                    val ttsPrefs = prep.ttsPrefs ?: tts.resolvePrefs().first
+                    spokenText.append(s)
+                    val res = stream.append(s, ttsPrefs)
+                    if (res.totalMs > 0) spoken++
+                }
+                prep.producerDone.await()
+                prep.configMissingMessage?.let { msg ->
+                    _events.emit(msg)
+                    return
                 }
                 stream.awaitDone()
                 if (!stream.isAlive()) throw CancellationException()
-                streamError.get()?.let { throw it }
-                if (spoken == 0 && streamError.get() == null) _events.emit("没能生成介绍，请稍后重试")
+                prep.error?.let { throw it }
+
+                val finalText = prep.fullText.toString().ifBlank { spokenText.toString() }
+                if (spoken == 0 && prep.error == null) {
+                    _events.emit("没能生成介绍，请稍后重试")
+                } else if (finalText.isNotBlank()) {
+                    val nextKey = prep.commitCompositionKey
+                    if (nextKey == null) {
+                        clearActiveCompositionState()
+                    } else if (activeCompositionKey != nextKey) {
+                        activeCompositionKey = nextKey
+                        compositionVersion++
+                    }
+                }
                 runCatching {
                     log?.add(
                         SongIntroLogEntry(
                             timeMs = System.currentTimeMillis(),
-                            model = lastModel,
-                            input = userText,
-                            result = fullText.toString(),
-                        )
+                            model = prep.modelLabel,
+                            input = prep.userInput,
+                            result = finalText,
+                        ),
                     )
                 }
             } finally {
@@ -306,17 +945,23 @@ class SongIntroController(
                 stream.close()
             }
         } catch (ce: CancellationException) {
-            // 中断也留一条部分记录，方便回看说了哪几句
-            runCatching {
-                log?.add(
-                    SongIntroLogEntry(
-                        timeMs = System.currentTimeMillis(),
-                        model = lastModel,
-                        input = lastInput,
-                        result = lastPartial,
-                        interrupted = true,
-                    )
-                )
+            prep.cancel()
+            // 中断也留一条记录：必须切到 NonCancellable，否则挂起写入会立刻再抛 CancellationException
+            val recordedText = prep.fullText.toString().ifBlank { spokenText.toString() }
+            if (prep.userInput.isNotBlank() || recordedText.isNotEmpty()) {
+                withContext(NonCancellable) {
+                    runCatching {
+                        log?.add(
+                            SongIntroLogEntry(
+                                timeMs = System.currentTimeMillis(),
+                                model = prep.modelLabel,
+                                input = prep.userInput,
+                                result = recordedText,
+                                interrupted = true,
+                            ),
+                        )
+                    }
+                }
             }
             throw ce
         } catch (t: Throwable) {
@@ -325,39 +970,21 @@ class SongIntroController(
                 log?.add(
                     SongIntroLogEntry(
                         timeMs = System.currentTimeMillis(),
-                        model = lastModel,
-                        input = lastInput,
-                        result = lastPartial,
+                        model = prep.modelLabel,
+                        input = prep.userInput,
+                        result = spokenText.toString(),
                         error = msg ?: "请检查网络与接口设置",
-                    )
+                    ),
                 )
             }
             _events.emit(if (msg != null) "介绍失败：$msg" else "介绍失败，请检查网络与接口设置")
         } finally {
-            _state.value = SongIntroState()
-            // 用户在播报期间手动暂停过就不再抢播；仍在暂停态才恢复
             if (duckedByIntro) {
-                music?.unduckAfterIntro()
-            } else if (pausedByIntro && wasPlaying && music?.isPlaying() == false) {
-                music?.resume()
+                ctrl?.unduckAfterIntro()
+            } else if (pausedByIntro && wasPlaying && ctrl?.isPlaying() == false) {
+                ctrl.resume()
             }
         }
-    }
-
-    /** 中断本次播报；音乐之前是被介绍暂停的就恢复（由任务收尾统一处理）。 */
-    fun cancel() {
-        activeSongId = ""
-        job?.cancel()
-        job = null
-        runCatching { tts.stop(TtsOwner.INTRO) }
-        if (_state.value.active) _state.value = SongIntroState()
-    }
-
-    /** 切歌时中断本次播报；之前暂停的音乐会被任务收尾恢复，让新歌继续播。 */
-    fun onSongChanged(songId: String) {
-        if (!_state.value.active) return
-        if (songId.isNotBlank() && songId == activeSongId) return
-        cancel()
     }
 
     suspend fun fetchModels(): Result<List<String>> {
@@ -427,7 +1054,7 @@ class SongIntroController(
     }
 
     fun testTts(sample: String) {
-        if (_state.value.active) {
+        if (_state.value.busy) {
             scope.launch { _events.emit("介绍播报中，请先停止再试听") }
             return
         }
@@ -438,61 +1065,6 @@ class SongIntroController(
                 s.append(sample, tp)
                 s.awaitDone()
             }.onFailure { _events.emit("试听失败：${it.message}") }
-        }
-    }
-
-    // ---- 文本 ----
-
-    private fun buildUserText(song: Song): String {
-        val lines = ArrayList<String>()
-        fun add(k: String, v: String) {
-            val t = v.trim()
-            if (t.isNotEmpty()) lines.add("$k：$t")
-        }
-        add("标题", song.title)
-        add("艺术家", song.artist)
-        add("专辑", song.album)
-        add("作曲家", song.composer)
-        add("流派", song.genre)
-        if (song.trackNumber > 0) lines.add("音轨：${song.trackNumber}")
-        if (song.discNumber > 0) lines.add("碟号：${song.discNumber}")
-        if (song.durationSec > 0) lines.add("时长：${song.durationSec}秒")
-        return lines.joinToString("\n")
-    }
-
-    private fun sanitize(s: String): String {
-        var r = s.trim()
-        r = r.replace("*", "").replace("#", "")
-        r = r.lines().joinToString("\n") { it.trimStart('-', ' ', '·').trimEnd() }.trim()
-        return r
-    }
-
-    // 强标点切句；无标点攒到 60 字按逗号/硬切兜底，保证首句低延迟开播
-    private fun drainSentences(buf: StringBuilder, out: Channel<String>) {
-        var start = 0
-        var i = 0
-        while (i < buf.length) {
-            val c = buf[i]
-            if (c == '。' || c == '！' || c == '？' || c == '!' || c == '?' || c == '；' || c == ';' || c == '\n') {
-                var j = i + 1
-                while (j < buf.length && (buf[j] == '”' || buf[j] == '"' || buf[j] == '\'' || buf[j] == '’' || buf[j] == '♪' || buf[j] == ' ')) j++
-                val s = sanitize(buf.substring(start, j))
-                if (s.isNotEmpty()) out.trySend(s)
-                start = j
-                i = j
-            } else {
-                i++
-            }
-        }
-        if (start > 0) buf.delete(0, start)
-        if (buf.length >= 60) {
-            val cut = (buf.lastIndexOf('，').takeIf { it >= 20 }
-                ?: buf.lastIndexOf(',').takeIf { it >= 20 }
-                ?: buf.lastIndexOf('、').takeIf { it >= 20 }
-                ?: 60).coerceAtMost(buf.length)
-            val s = sanitize(buf.substring(0, cut))
-            if (s.isNotEmpty()) out.trySend(s)
-            buf.delete(0, cut)
         }
     }
 }

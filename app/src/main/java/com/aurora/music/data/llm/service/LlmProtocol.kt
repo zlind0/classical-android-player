@@ -43,6 +43,7 @@ object LlmProtocol {
     const val KEY_AUDIO_PIPE = "audio_pipe"
     const val KEY_PROMPT = "prompt"
     const val KEY_SYSTEM = "system"
+    const val KEY_MESSAGES_JSON = "messages_json"
     const val KEY_STATE = "state"
     const val KEY_MESSAGE = "message"
     const val KEY_TOKEN = "token"

@@ -482,6 +482,10 @@ class SettingsStore(private val context: Context) {
         val INTRO_TTS_PITCH = floatPreferencesKey("intro_tts_pitch")
         val INTRO_TTS_MIGRATED = booleanPreferencesKey("intro_tts_migrated")
         val INTRO_TTS_VOLUME = floatPreferencesKey("intro_tts_volume")
+        val INTRO_BRIEF_MINOR = booleanPreferencesKey("intro_brief_minor")
+        val INTRO_CACHE_ENABLED = booleanPreferencesKey("intro_cache_enabled")
+        val INTRO_AUTO_ON_MANUAL_SKIP = booleanPreferencesKey("intro_auto_on_manual_skip")
+        val INTRO_PREFETCH_LEAD_SEC = intPreferencesKey("intro_prefetch_lead_sec")
         val EBOOK_DUCK_OTHERS = booleanPreferencesKey("ebook_duck_others")
         val EBOOK_MUSIC_LEVEL = floatPreferencesKey("ebook_music_level")
         val ABOOK_ALLOW_MIX = booleanPreferencesKey("abook_allow_mix")
@@ -516,6 +520,8 @@ class SettingsStore(private val context: Context) {
         val AI_TASKS = stringPreferencesKey("ai_tasks")
         /** 歌曲名翻译最大输出 token 默认值 1024 → 10000 的一次性迁移标记。 */
         val SONG_TRANSLATION_MAX_TOKENS_V2 = booleanPreferencesKey("song_translation_max_tokens_v2")
+        /** 歌曲介绍最大输出 token 默认值 4000 → 100000 的一次性迁移标记。 */
+        val SONG_INTRO_MAX_TOKENS_V2 = booleanPreferencesKey("song_intro_max_tokens_v2")
         /** 曲库翻译模式开关：跨页面、跨启动保持。 */
         val SONG_TRANSLATION_ENABLED = booleanPreferencesKey("song_translation_enabled")
         /** 局域网翻译缓存同步：和同一局域网里的其他设备互相补齐译文。 */
@@ -1097,6 +1103,10 @@ class SettingsStore(private val context: Context) {
             ttsVoice = p[Keys.INTRO_TTS_VOICE].orEmpty(),
             ttsEngine = p[Keys.INTRO_TTS_ENGINE].orEmpty(),
             ttsPitch = (p[Keys.INTRO_TTS_PITCH] ?: 1.0f).coerceIn(0.5f, 2.0f),
+            briefMinorIntro = p[Keys.INTRO_BRIEF_MINOR] ?: true,
+            cacheEnabled = p[Keys.INTRO_CACHE_ENABLED] ?: false,
+            autoIntroOnManualSkip = p[Keys.INTRO_AUTO_ON_MANUAL_SKIP] ?: false,
+            prefetchLeadSec = (p[Keys.INTRO_PREFETCH_LEAD_SEC] ?: 60).coerceIn(15, 120),
         )
     }.distinctUntilChanged()
 
@@ -1143,6 +1153,12 @@ class SettingsStore(private val context: Context) {
     suspend fun setIntroTtsVoice(v: String) = context.dataStore.edit { it[Keys.INTRO_TTS_VOICE] = v.trim() }
     suspend fun setIntroTtsEngine(v: String) = context.dataStore.edit { it[Keys.INTRO_TTS_ENGINE] = v.trim() }
     suspend fun setIntroTtsPitch(v: Float) = context.dataStore.edit { it[Keys.INTRO_TTS_PITCH] = v.coerceIn(0.5f, 2.0f) }
+    suspend fun setIntroBriefMinor(v: Boolean) = context.dataStore.edit { it[Keys.INTRO_BRIEF_MINOR] = v }
+    suspend fun setIntroCacheEnabled(v: Boolean) = context.dataStore.edit { it[Keys.INTRO_CACHE_ENABLED] = v }
+    suspend fun setIntroAutoOnManualSkip(v: Boolean) = context.dataStore.edit { it[Keys.INTRO_AUTO_ON_MANUAL_SKIP] = v }
+    suspend fun setIntroPrefetchLeadSec(v: Int) = context.dataStore.edit {
+        it[Keys.INTRO_PREFETCH_LEAD_SEC] = v.coerceIn(15, 120)
+    }
     suspend fun setTtsVolume(v: Float) = context.dataStore.edit { it[Keys.INTRO_TTS_VOLUME] = v.coerceIn(0.2f, 2.0f) }
     suspend fun setDuckOthers(v: Boolean) = context.dataStore.edit { it[Keys.EBOOK_DUCK_OTHERS] = v }
     suspend fun setOwnMusicLevel(v: Float) = context.dataStore.edit { it[Keys.EBOOK_MUSIC_LEVEL] = v.coerceIn(0.05f, 1.0f) }
@@ -1237,6 +1253,20 @@ class SettingsStore(private val context: Context) {
             setAiTask(AiTaskId.SONG_NAME_TRANSLATION, task.copy(maxTokens = 10000))
         }
         context.dataStore.edit { it[Keys.SONG_TRANSLATION_MAX_TOKENS_V2] = true }
+    }
+
+    /**
+     * 歌曲介绍最大输出 token 默认值 4000 → 100000（支持整部百乐章套曲一次输出）。
+     * 只在存的还是旧默认（4000 或 1024）时迁移一次；用户改过其它值的不动。
+     */
+    suspend fun migrateSongIntroMaxTokens() {
+        val p = context.dataStore.data.first()
+        if (p[Keys.SONG_INTRO_MAX_TOKENS_V2] == true) return
+        val task = aiTasks.first()[AiTaskId.SONG_INTRO]
+        if (task != null && (task.maxTokens == 4000 || task.maxTokens == 1024)) {
+            setAiTask(AiTaskId.SONG_INTRO, task.copy(maxTokens = MAX_OUTPUT_TOKENS_LIMIT))
+        }
+        context.dataStore.edit { it[Keys.SONG_INTRO_MAX_TOKENS_V2] = true }
     }
 
     // ---- 有声书多模态翻译（Gemma 4 音频输入） ----
@@ -1426,7 +1456,7 @@ class SettingsStore(private val context: Context) {
                 localEnabled = true,
                 onlineEnabled = endpoint.isNotBlank(),
                 preferOnline = endpoint.isNotBlank(),
-                maxTokens = 4000,
+                maxTokens = MAX_OUTPUT_TOKENS_LIMIT,
                 temperature = 0.7f,
             )
         }

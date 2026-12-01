@@ -476,7 +476,9 @@ fun Ios5App() {
         }
     }
     LaunchedEffect(nowPlayingState.current.id) {
-        container.songIntro.onSongChanged(currentNowPlayingSong().id)
+        if (container.receiveNowPlaying.snapshot() != null) {
+            container.songIntro.onSongChanged(currentNowPlayingSong().id)
+        }
     }
     // 网页投屏常驻（启动即开）：播放器状态与当前清单全局推给网页。
     // 放在 Ios5App 而不是阅读页，没开阅读页时网页也能显示“正在播放 + 当前清单”。
@@ -1459,6 +1461,7 @@ fun Ios5App() {
                                         onOpenPrompt = { tabNav.push(Ios5Routes.SETTINGS_INTRO_PROMPT) },
                                         onOpenVoice = { tabNav.push(Ios5Routes.SETTINGS_INTRO_VOICE) },
                                         onOpenLog = { tabNav.push(Ios5Routes.SETTINGS_INTRO_LOG) },
+                                        onOpenCache = { tabNav.push(Ios5Routes.SETTINGS_INTRO_CACHE) },
                                         onOpenModel = { tabNav.push(Ios5Routes.SETTINGS_INTRO_MODEL) },
                                     )
                                 }
@@ -1483,6 +1486,13 @@ fun Ios5App() {
                                 }
                                 Ios5Routes.SETTINGS_INTRO_LOG -> {
                                     com.aurora.music.ui.screens.settings.SongIntroLogScreen(
+                                        contentPadding = PaddingValues(0.dp),
+                                        onBack = { tabNav.pop() },
+                                        confirm = { confirm(it) },
+                                    )
+                                }
+                                Ios5Routes.SETTINGS_INTRO_CACHE -> {
+                                    com.aurora.music.ui.screens.settings.SongIntroCacheScreen(
                                         contentPadding = PaddingValues(0.dp),
                                         onBack = { tabNav.pop() },
                                         confirm = { confirm(it) },
@@ -1531,6 +1541,7 @@ fun Ios5App() {
                                         onOpenPrompt = { tabNav.push(Ios5Routes.SETTINGS_INTRO_PROMPT) },
                                         onOpenVoice = { tabNav.push(Ios5Routes.SETTINGS_INTRO_VOICE) },
                                         onOpenLog = { tabNav.push(Ios5Routes.SETTINGS_INTRO_LOG) },
+                                        onOpenCache = { tabNav.push(Ios5Routes.SETTINGS_INTRO_CACHE) },
                                         onOpenTranslationLog = {
                                             tabNav.push(Ios5Routes.SETTINGS_AI_TRANSLATION_LOG)
                                         },
@@ -1934,7 +1945,7 @@ fun Ios5App() {
                                 when {
                                     receiveActive -> com.aurora.music.ui.player.Ios5LandscapeCastTransport(
                                         state = nowPlayingState,
-                                        introActive = introState.active,
+                                        introState = introState,
                                         onIntroClick = { onIntroClick() },
                                         onTogglePlay = {
                                             when {
@@ -1980,7 +1991,7 @@ fun Ios5App() {
                                         onToggleShuffle = { playerVM.toggleShuffle() },
                                         onCycleRepeat = { playerVM.cycleRepeat() },
                                         modifier = Modifier.padding(vertical = 2.dp),
-                                        introActive = introState.active,
+                                        introState = introState,
                                         onIntroClick = { onIntroClick() },
                                     )
                                 }
@@ -2042,7 +2053,7 @@ fun Ios5App() {
                         onToggleShuffle = {},
                         onCycleRepeat = {},
                         onOpenQueue = {},
-                        introActive = introState.active,
+                        introState = introState,
                         onIntroClick = { onIntroClick() },
                         mode = nowPlayingMode,
                         sourceCaption = receiveCaption,
@@ -2111,7 +2122,7 @@ fun Ios5App() {
                         onToggleShuffle = { playerVM.toggleShuffle() },
                         onCycleRepeat = { playerVM.cycleRepeat() },
                         onOpenQueue = { showQueue = true },
-                        introActive = introState.active,
+                        introState = introState,
                         onIntroClick = { onIntroClick() },
                     )
                     }

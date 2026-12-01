@@ -117,9 +117,8 @@ class FloatingWindowManager(
             container.castHub.state.collect { onReceiveChanged() }
         }
         scope.launch {
-            // 歌曲介绍（问号）进行中：底栏问号显示成停止键。
             container.songIntro.state.collect { s ->
-                _ui.update { it.copy(introActive = s.active) }
+                _ui.update { it.copy(introState = s) }
             }
         }
         scope.launch {
@@ -314,7 +313,6 @@ class FloatingWindowManager(
         }
         if (id != lastSongId) {
             lastSongId = id
-            container.songIntro.onSongChanged(id)
         }
     }
 
@@ -322,7 +320,7 @@ class FloatingWindowManager(
         if (view != null) return
         // 挂窗之前先把当前来源（本机音乐/听书或投屏接收）刷进 UI 状态，避免首帧是上一首。
         syncState()
-        _ui.update { it.copy(introActive = container.songIntro.state.value.active) }
+        _ui.update { it.copy(introState = container.songIntro.state.value) }
         val sizePx = clampPx(dpToPx(prefs.sizeDp))
         liveSizePx = sizePx
         _sizeDp.value = sizePx / density
@@ -490,18 +488,19 @@ class FloatingWindowManager(
     }
 
     /**
-     * 问号：对本机或投屏接收中的当前曲目启动歌曲介绍；介绍进行中再点即停止。
+     * 问号：三态切换（OFF → 一次性 → 常开 → OFF）。
      * 本机曲目优先从库里取完整元数据（专辑/流派等），取不到再用播放快照兜底。
      */
     private fun toggleIntro() {
         val intro = container.songIntro
-        if (intro.state.value.active) {
-            intro.cancel()
+        val mode = intro.state.value.mode
+        if (mode != com.aurora.music.data.SongIntroMode.OFF) {
+            intro.toggle(Song("", "", "", "", "", 0))
             return
         }
         val receive = container.receiveNowPlaying.snapshot()
         if (receive != null) {
-            intro.start(
+            intro.toggle(
                 Song(
                     id = receive.id,
                     title = receive.title.ifBlank { receive.source.label },
@@ -526,7 +525,7 @@ class FloatingWindowManager(
                 artworkUrl = ms.artUri,
                 durationSec = 0,
             )
-            intro.start(song)
+            intro.toggle(song)
         }
     }
 

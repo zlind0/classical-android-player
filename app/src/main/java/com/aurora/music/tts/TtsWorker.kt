@@ -296,6 +296,34 @@ class TtsWorker(
         }
     }
 
+    /**
+     * 歌曲介绍常开模式预热：把下一首的介绍文本提前合成到内存 LRU 缓存，
+     * 不抢占正在进行的 [TtsOwner.INTRO] 播报（若此时有流活跃则立刻退出）。
+     */
+    suspend fun warmIntroCache(text: String, prefs: UnifiedTtsPrefs) {
+        if (!isSpeakable(text)) return
+        val gain = ttsEffectiveGain(prefs)
+        val rate100 = (prefs.rate * 100).toInt()
+        val pitch100 = (prefs.pitch * 100).toInt()
+        val vol100 = (gain * 100).toInt()
+        for (chunk in Chunker.split(text)) {
+            coroutineContext.ensureActive()
+            if (!isSpeakable(chunk)) continue
+            if (synchronized(activeStreams) { activeStreams[TtsOwner.INTRO] != null }) return
+            val key = ttsChunkKey(prefs.engine, prefs.voice, rate100, pitch100, chunk, vol100)
+            if (cache.get(key) != null) continue
+            val wav = sysLocks[TtsOwner.INTRO]!!.withLock {
+                if (synchronized(activeStreams) { activeStreams[TtsOwner.INTRO] != null }) return@withLock null
+                stopFlags[TtsOwner.INTRO]?.set(false)
+                runCatching {
+                    if (prefs.isInternal) synthInternal(chunk, prefs, TtsOwner.INTRO)
+                    else synthSystem(chunk, prefs, TtsOwner.INTRO)
+                }.getOrNull()
+            } ?: return
+            cache.put(key, wav)
+        }
+    }
+
     // ---- 流内：合成 + 入队 ----
 
     internal suspend fun appendInternal(

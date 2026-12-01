@@ -19,6 +19,9 @@ import com.aurora.music.data.llm.LlmDebug
 import com.aurora.music.data.llm.LlmGenerationPrefs
 import com.aurora.music.data.llm.LlmModelCatalog
 import com.aurora.music.data.llm.LlmRuntime
+import com.aurora.music.data.remote.ChatMessage
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
 import kotlinx.coroutines.CancellationException
@@ -42,6 +45,8 @@ import kotlinx.coroutines.launch
 class LlmService : Service() {
 
     private val runtime by lazy { LlmRuntime(applicationContext) }
+    private val gson = Gson()
+    private val messagesListType = object : TypeToken<List<ChatMessage>>() {}.type
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val clients = CopyOnWriteArraySet<Messenger>()
     private val jobs = ConcurrentHashMap<Long, Job>()
@@ -232,7 +237,13 @@ class LlmService : Service() {
         val requestId = data.getLong(LlmProtocol.KEY_REQUEST_ID)
         val spec = LlmModelCatalog.byId(data.getString(LlmProtocol.KEY_MODEL_ID).orEmpty())
         val prompt = data.getString(LlmProtocol.KEY_PROMPT).orEmpty()
-        if (spec == null || prompt.isBlank()) {
+        val messagesJson = data.getString(LlmProtocol.KEY_MESSAGES_JSON).orEmpty()
+        val messages = if (messagesJson.isNotBlank()) {
+            runCatching { gson.fromJson<List<ChatMessage>>(messagesJson, messagesListType) }.getOrNull().orEmpty()
+        } else {
+            emptyList()
+        }
+        if (spec == null || (prompt.isBlank() && messages.isEmpty())) {
             sendError(reply, requestId, "生成请求参数不完整")
             return
         }
@@ -242,24 +253,36 @@ class LlmService : Service() {
                 if (!runtime.isLoaded(spec, prefs)) {
                     broadcast(LlmProtocol.STATE_LOADING, "正在加载模型…")
                 }
-                val result = runtime.generate(
-                    spec = spec,
-                    prefs = prefs,
-                    system = data.getString(LlmProtocol.KEY_SYSTEM).orEmpty(),
-                    user = prompt,
-                    onModelReady = {
-                        broadcast(LlmProtocol.STATE_READY, "")
-                        send(reply, LlmProtocol.CB_READY) {
-                            putLong(LlmProtocol.KEY_REQUEST_ID, requestId)
-                        }
-                    },
-                    onToken = { delta ->
-                        send(reply, LlmProtocol.CB_TOKEN) {
-                            putLong(LlmProtocol.KEY_REQUEST_ID, requestId)
-                            putString(LlmProtocol.KEY_TOKEN, delta)
-                        }
-                    },
-                )
+                val onReady = {
+                    broadcast(LlmProtocol.STATE_READY, "")
+                    send(reply, LlmProtocol.CB_READY) {
+                        putLong(LlmProtocol.KEY_REQUEST_ID, requestId)
+                    }
+                }
+                val onToken: (String) -> Unit = { delta ->
+                    send(reply, LlmProtocol.CB_TOKEN) {
+                        putLong(LlmProtocol.KEY_REQUEST_ID, requestId)
+                        putString(LlmProtocol.KEY_TOKEN, delta)
+                    }
+                }
+                val result = if (messages.isNotEmpty()) {
+                    runtime.generate(
+                        spec = spec,
+                        prefs = prefs,
+                        messages = messages,
+                        onModelReady = onReady,
+                        onToken = onToken,
+                    )
+                } else {
+                    runtime.generate(
+                        spec = spec,
+                        prefs = prefs,
+                        system = data.getString(LlmProtocol.KEY_SYSTEM).orEmpty(),
+                        user = prompt,
+                        onModelReady = onReady,
+                        onToken = onToken,
+                    )
+                }
                 send(reply, LlmProtocol.CB_DONE) {
                     putLong(LlmProtocol.KEY_REQUEST_ID, requestId)
                     putString(LlmProtocol.KEY_TEXT, result)

@@ -910,6 +910,17 @@ class RemoteLibraryManager(
         return libLookupMergedTitle(mergedLibRows(album), album.songs, songId)
     }
 
+    /** 歌曲介绍用：查远程曲目所在的整部大作品分组（未合并返回 null）。 */
+    fun majorGroupForSong(songId: String): com.aurora.music.data.MajorGroup? {
+        if (!songId.startsWith("remote:")) return null
+        val album = _libraries.value.asSequence()
+            .flatMap { it.albums.asSequence() }
+            .firstOrNull { a -> a.mergeTitles && a.songs.any { it.id == songId } }
+            ?: return null
+        val song = album.songs.firstOrNull { it.id == songId } ?: return null
+        return com.aurora.music.data.findMajorGroup(mergedLibRows(album), album.songs, song)
+    }
+
     // ---- 电子书 ----
 
     fun ebookEntries(): List<RemoteEbookEntry> =

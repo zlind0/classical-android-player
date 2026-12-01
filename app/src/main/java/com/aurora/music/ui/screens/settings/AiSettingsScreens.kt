@@ -38,6 +38,7 @@ import com.aurora.music.data.AiTranslationMode
 import com.aurora.music.data.MAX_OUTPUT_TOKENS_LIMIT
 import com.aurora.music.data.OnlineLlmConfig
 import com.aurora.music.data.SettingsStore
+import com.aurora.music.data.SongIntroPrefs
 import com.aurora.music.data.UnifiedTtsPrefs
 import com.aurora.music.data.llm.BulkTranslationStack
 import com.aurora.music.data.llm.TranslationCache
@@ -399,6 +400,7 @@ fun AiTaskSettingsScreen(
     onOpenPrompt: () -> Unit = {},
     onOpenVoice: () -> Unit = {},
     onOpenLog: () -> Unit = {},
+    onOpenCache: () -> Unit = {},
     onOpenTranslationLog: () -> Unit = {},
     onOpenSongTranslationEntries: () -> Unit = {},
     onOpenSongTranslationLog: () -> Unit = {},
@@ -422,6 +424,10 @@ fun AiTaskSettingsScreen(
     val ttsPrefs by container.settingsStore.unifiedTts.collectAsStateWithLifecycle(
         initialValue = UnifiedTtsPrefs(),
     )
+    val introPrefs by container.settingsStore.songIntroPrefs.collectAsStateWithLifecycle(
+        initialValue = SongIntroPrefs(),
+    )
+    val introCacheStats by container.songIntroCache.stats.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     fun save(next: AiTaskPrefs) = scope.launch { container.settingsStore.setAiTask(taskId, next) }
 
@@ -961,6 +967,13 @@ fun AiTaskSettingsScreen(
                         onValueChange = { scope.launch { container.settingsStore.setIntroTtsRate(it) } },
                     )
                 }
+                songIntroEnhancedSections(
+                    container = container,
+                    prefs = introPrefs,
+                    cacheStats = introCacheStats,
+                    scope = scope,
+                    onOpenCache = onOpenCache,
+                )
                 ios5Section("本地模型") {
                     Ios5StaticText(
                         if (activeLlm != null) "当前本地模型：${activeLlm.title}（${activeLlm.sizeGb}）"

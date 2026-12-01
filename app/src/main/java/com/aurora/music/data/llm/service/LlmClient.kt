@@ -18,6 +18,8 @@ import android.system.OsConstants
 import com.aurora.music.data.llm.LlmDebug
 import com.aurora.music.data.llm.LlmGenerationPrefs
 import com.aurora.music.data.llm.LlmModelSpec
+import com.aurora.music.data.remote.ChatMessage
+import com.google.gson.Gson
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CompletableDeferred
@@ -333,6 +335,8 @@ class LlmClient(private val context: Context) {
         }
     }
 
+    private val gson = Gson()
+
     /**
      * 纯文字生成：歌曲介绍、字幕文字翻译等。模型没加载时服务会先加载再推理。
      */
@@ -342,6 +346,45 @@ class LlmClient(private val context: Context) {
         system: String,
         user: String,
         onReady: () -> Unit = {},
+        onToken: (String) -> Unit,
+    ): String = generateInternal(
+        spec = spec,
+        prefs = prefs,
+        system = system,
+        user = user,
+        messagesJson = null,
+        onReady = onReady,
+        onToken = onToken,
+    )
+
+    suspend fun generate(
+        spec: LlmModelSpec,
+        prefs: LlmGenerationPrefs,
+        messages: List<ChatMessage>,
+        onReady: () -> Unit = {},
+        onToken: (String) -> Unit,
+    ): String {
+        val system = messages.firstOrNull { it.role == "system" }?.content.orEmpty()
+        val user = messages.lastOrNull { it.role == "user" }?.content.orEmpty()
+        val json = gson.toJson(messages)
+        return generateInternal(
+            spec = spec,
+            prefs = prefs,
+            system = system,
+            user = user,
+            messagesJson = json,
+            onReady = onReady,
+            onToken = onToken,
+        )
+    }
+
+    private suspend fun generateInternal(
+        spec: LlmModelSpec,
+        prefs: LlmGenerationPrefs,
+        system: String,
+        user: String,
+        messagesJson: String?,
+        onReady: () -> Unit,
         onToken: (String) -> Unit,
     ): String {
         if (!supported) {
@@ -361,6 +404,9 @@ class LlmClient(private val context: Context) {
                 putLong(LlmProtocol.KEY_REQUEST_ID, requestId)
                 putString(LlmProtocol.KEY_SYSTEM, system)
                 putString(LlmProtocol.KEY_PROMPT, user)
+                if (!messagesJson.isNullOrBlank()) {
+                    putString(LlmProtocol.KEY_MESSAGES_JSON, messagesJson)
+                }
             }
         }
         val job = kotlinx.coroutines.currentCoroutineContext()[Job]

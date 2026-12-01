@@ -136,6 +136,7 @@ fun defaultTitleForRoute(route: String): String {
         Ios5Routes.SETTINGS_INTRO_PROMPT -> "系统提示词"
         Ios5Routes.SETTINGS_INTRO_VOICE -> "语音设置"
         Ios5Routes.SETTINGS_INTRO_LOG -> "解说记录"
+        Ios5Routes.SETTINGS_INTRO_CACHE -> "介绍缓存"
         Ios5Routes.SETTINGS_AI -> "AI智能"
         Ios5Routes.SETTINGS_AI_LOCAL -> "本地模型"
         Ios5Routes.SETTINGS_AI_ONLINE -> "在线大模型"

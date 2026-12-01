@@ -49,7 +49,6 @@ import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FormatListNumbered
-import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.CircularProgressIndicator
@@ -86,6 +85,7 @@ import androidx.core.view.WindowCompat
 import com.aurora.music.AuroraApplication
 import com.aurora.music.R
 import com.aurora.music.data.LibrarySource
+import com.aurora.music.data.SongIntroState
 import com.aurora.music.data.cast.CastContentType
 import com.aurora.music.data.lookupMergedTitle
 import com.aurora.music.data.mergeEnabledFor
@@ -276,7 +276,7 @@ fun Ios5PlayerPage(
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onOpenQueue: () -> Unit,
-    introActive: Boolean = false,
+    introState: SongIntroState = SongIntroState(),
     onIntroClick: () -> Unit = {},
     /** MUSIC 用完整控制；POD/AIRPLAY 接收只保留问号/月亮和音量，右上角变成退出投屏。 */
     mode: NowPlayingMode = NowPlayingMode.MUSIC,
@@ -506,16 +506,13 @@ fun Ios5PlayerPage(
                             ).padding(9.dp),
                     )
                 }
-                Icon(
-                    if (introActive) Icons.Filled.Stop else Icons.Outlined.HelpOutline,
-                    if (introActive) "停止介绍" else "歌曲介绍",
-                    tint = if (introActive) Color(0xFFD63A3A) else Color(0xFF6B7280),
-                    modifier = Modifier.size(40.dp).clip(CircleShape)
-                        .clickable(
-                            indication = null,
-                            interactionSource = remember { MutableInteractionSource() },
-                            onClick = onIntroClick,
-                        ).padding(9.dp),
+                SongIntroButton(
+                    state = introState,
+                    onClick = onIntroClick,
+                    idleColor = Color(0xFF6B7280),
+                    modifier = Modifier.size(40.dp),
+                    iconSize = 22.dp,
+                    showRipple = false,
                 )
                 if (!mode.isReceive) {
                     Icon(
@@ -1017,7 +1014,7 @@ fun Ios5TransportControls(
     scale: Float = 1f,
     // 横屏底栏铺开整宽五组均分；悬浮窗居中紧凑
     spread: Boolean = false,
-    introActive: Boolean = false,
+    introState: SongIntroState = SongIntroState(),
     // null = 不显示介绍键（后台悬浮窗）
     onIntroClick: (() -> Unit)? = null,
 ) {
@@ -1034,11 +1031,12 @@ fun Ios5TransportControls(
         )
         if (!spread) Spacer(Modifier.width(2.dp * scale))
         onIntroClick?.let { cb ->
-            Icon(
-                if (introActive) Icons.Filled.Stop else Icons.Outlined.HelpOutline,
-                if (introActive) "停止介绍" else "歌曲介绍",
-                tint = if (introActive) Color(0xFFD63A3A) else Color(0xFF8E8E93),
-                modifier = Modifier.size(28.dp * scale).clip(CircleShape).clickable(onClick = cb).padding(4.dp * scale),
+            SongIntroButton(
+                state = introState,
+                onClick = cb,
+                idleColor = Color(0xFF8E8E93),
+                modifier = Modifier.size(30.dp * scale),
+                iconSize = 20.dp * scale,
             )
             if (!spread) Spacer(Modifier.width(2.dp * scale))
         }
@@ -1097,7 +1095,7 @@ fun Ios5LandscapeTransport(
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     modifier: Modifier = Modifier,
-    introActive: Boolean = false,
+    introState: SongIntroState = SongIntroState(),
     onIntroClick: (() -> Unit)? = null,
 ) {
     Ios5TransportControls(
@@ -1113,7 +1111,7 @@ fun Ios5LandscapeTransport(
         onCycleRepeat = onCycleRepeat,
         modifier = modifier,
         spread = true,
-        introActive = introActive,
+        introState = introState,
         onIntroClick = onIntroClick,
     )
 }
@@ -1166,7 +1164,7 @@ fun Ios5LandscapeAudiobookTransport(
 @Composable
 fun Ios5LandscapeCastTransport(
     state: PlayerUiState,
-    introActive: Boolean,
+    introState: SongIntroState,
     onIntroClick: () -> Unit,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
@@ -1181,11 +1179,12 @@ fun Ios5LandscapeCastTransport(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceEvenly,
     ) {
-        Icon(
-            if (introActive) Icons.Filled.Stop else Icons.Outlined.HelpOutline,
-            if (introActive) "停止介绍" else "歌曲介绍",
-            tint = if (introActive) Color(0xFFD63A3A) else Color(0xFF8E8E93),
-            modifier = Modifier.size(36.dp).clip(CircleShape).clickable(onClick = onIntroClick).padding(6.dp),
+        SongIntroButton(
+            state = introState,
+            onClick = onIntroClick,
+            idleColor = Color(0xFF8E8E93),
+            modifier = Modifier.size(36.dp),
+            iconSize = 24.dp,
         )
         Icon(
             Icons.Filled.SkipPrevious,

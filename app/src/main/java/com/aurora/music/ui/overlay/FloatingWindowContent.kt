@@ -23,8 +23,6 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,9 +42,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.aurora.music.data.SongIntroState
 import com.aurora.music.ui.components.Artwork
 import com.aurora.music.ui.components.MarqueeText
 import com.aurora.music.ui.ios5.Ios5Sans
+import com.aurora.music.ui.player.SongIntroButton
 import com.aurora.music.viewmodel.RepeatMode
 import kotlin.math.abs
 
@@ -59,8 +59,8 @@ data class FloatingUiState(
     val repeat: RepeatMode = RepeatMode.OFF,
     val liked: Boolean = false,
     val hasTrack: Boolean = false,
-    /** 歌曲介绍（问号）正在进行：显示停止键。 */
-    val introActive: Boolean = false,
+    /** 歌曲介绍三态（OFF / ONCE / ALWAYS_ON + 播报中）。 */
+    val introState: SongIntroState = SongIntroState(),
     /** 书在播：中间封面区域盖同色遮罩并显示当前朗读句。 */
     val bookActive: Boolean = false,
     val bookSentence: String = "",
@@ -183,7 +183,7 @@ fun FloatingWindowContent(
                 ) {
                     FloatingTransportBar(
                         isPlaying = state.isPlaying,
-                        introActive = state.introActive,
+                        introState = state.introState,
                         onIntroClick = onIntroClick,
                         onTogglePlay = onTogglePlay,
                         onNext = onNext,
@@ -200,7 +200,7 @@ fun FloatingWindowContent(
 @Composable
 private fun FloatingTransportBar(
     isPlaying: Boolean,
-    introActive: Boolean,
+    introState: SongIntroState,
     onIntroClick: () -> Unit,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
@@ -212,12 +212,12 @@ private fun FloatingTransportBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceAround,
     ) {
-        Icon(
-            if (introActive) Icons.Filled.Stop else Icons.Outlined.HelpOutline,
-            if (introActive) "停止介绍" else "歌曲介绍",
-            tint = if (introActive) Color(0xFFD63A3A) else Color(0xFF8E8E93),
-            modifier = Modifier.size(34.dp * scale).clip(CircleShape)
-                .clickable(onClick = onIntroClick).padding(6.dp * scale),
+        SongIntroButton(
+            state = introState,
+            onClick = onIntroClick,
+            idleColor = Color(0xFF8E8E93),
+            modifier = Modifier.size(34.dp * scale),
+            iconSize = 22.dp * scale,
         )
         Icon(
             Icons.Filled.SkipPrevious, "上一首", tint = Color.White,

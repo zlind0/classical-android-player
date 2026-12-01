@@ -15,6 +15,11 @@ import kotlin.coroutines.coroutineContext
 
 // OpenAI-compatible chat client for the song-intro feature.
 // Endpoint base like https://api.openai.com/v1 (also works with local Ollama-style gateways).
+data class ChatMessage(
+    val role: String,
+    val content: String,
+)
+
 class LlmClient {
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -83,14 +88,32 @@ class LlmClient {
         maxTokens: Int = 4000,
         temperature: Float = 0.7f,
         onDelta: (String) -> Boolean,
+    ) = chatStream(
+        endpoint = endpoint,
+        apiKey = apiKey,
+        model = model,
+        messages = buildList {
+            if (system.isNotBlank()) add(ChatMessage("system", system))
+            add(ChatMessage("user", user))
+        },
+        maxTokens = maxTokens,
+        temperature = temperature,
+        onDelta = onDelta,
+    )
+
+    suspend fun chatStream(
+        endpoint: String,
+        apiKey: String,
+        model: String,
+        messages: List<ChatMessage>,
+        maxTokens: Int = 4000,
+        temperature: Float = 0.7f,
+        onDelta: (String) -> Boolean,
     ) = withContext(Dispatchers.IO) {
-        val messages = buildList {
-            if (system.isNotBlank()) add(mapOf("role" to "system", "content" to system))
-            add(mapOf("role" to "user", "content" to user))
-        }
+        val wireMessages = messages.map { mapOf("role" to it.role, "content" to it.content) }
         val payload = mapOf(
             "model" to model,
-            "messages" to messages,
+            "messages" to wireMessages,
             "max_tokens" to maxTokens,
             "temperature" to temperature,
             "stream" to true,

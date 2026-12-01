@@ -317,7 +317,7 @@ class NeoUnifiedPlayer(
 
     /** 歌曲介绍临时暂停音乐：不触发卸载，介绍结束再恢复。 */
     fun pauseMusicForIntro() {
-        if (musicPlaying) {
+        if (musicEffectivelyPlaying()) {
             introPausedMusic = true
             runCatching { music.pause() }
         }

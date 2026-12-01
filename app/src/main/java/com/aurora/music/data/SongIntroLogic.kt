@@ -1,0 +1,373 @@
+package com.aurora.music.data
+
+import com.aurora.music.data.remote.ChatMessage
+import com.aurora.music.model.Song
+import com.google.gson.Gson
+import com.google.gson.JsonArray
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import kotlin.random.Random
+
+const val MAX_INTRO_MOVEMENTS: Int = 100
+private const val RANDOM_ID_CHARS = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+private val introJsonGson = Gson()
+
+data class MajorKey(
+    val albumKey: String,
+    val major: String,
+)
+
+data class MinorEntry(
+    val song: Song,
+    val minorTitle: String,
+)
+
+data class MajorGroup(
+    val albumKey: String,
+    val majorTitle: String,
+    val currentIndex: Int,
+    val items: List<MinorEntry>,
+) {
+    val majorKey: MajorKey get() = MajorKey(albumKey, majorTitle)
+    val currentMinor: MinorEntry get() = items[currentIndex]
+}
+
+data class TrackId3(
+    val sortKey: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val composer: String,
+    val albumArtist: String,
+)
+
+data class CompositionId3(
+    val title: String,
+    val artist: String,
+    val album: String,
+    val composer: String,
+    val albumArtist: String,
+)
+
+data class EncodedIntroRequest(
+    val userJson: String,
+    val idToMovementIndex: Map<String, Int>,
+)
+
+data class ParsedIntroResponse(
+    val composition: String?,
+    val movements: Map<String, String>,
+)
+
+/** 点击问号按钮后的三态迁移：未开启 → 一次性 → 常开 → 未开启。 */
+fun nextModeOnClick(current: SongIntroMode): SongIntroMode = when (current) {
+    SongIntroMode.OFF -> SongIntroMode.ONCE
+    SongIntroMode.ONCE -> SongIntroMode.ALWAYS_ON
+    SongIntroMode.ALWAYS_ON -> SongIntroMode.OFF
+}
+
+/**
+ * 少数服从多数选出大作品字段值；忽略空白值；票数相同时挑文件名字母序靠前的条目。
+ */
+fun resolveMajorityTag(
+    entries: List<TrackId3>,
+    selector: (TrackId3) -> String,
+): String {
+    if (entries.isEmpty()) return ""
+    val counts = LinkedHashMap<String, Int>()
+    for (entry in entries.sortedBy { it.sortKey }) {
+        val value = selector(entry).trim()
+        if (value.isNotEmpty()) {
+            counts[value] = (counts[value] ?: 0) + 1
+        }
+    }
+    var bestValue = ""
+    var bestCount = 0
+    for ((value, count) in counts) {
+        if (count > bestCount) {
+            bestCount = count
+            bestValue = value
+        }
+    }
+    return bestValue
+}
+
+fun resolveCompositionId3(title: String, tracks: List<TrackId3>): CompositionId3 =
+    CompositionId3(
+        title = title.trim(),
+        artist = resolveMajorityTag(tracks) { it.artist },
+        album = resolveMajorityTag(tracks) { it.album },
+        composer = resolveMajorityTag(tracks) { it.composer },
+        albumArtist = resolveMajorityTag(tracks) { it.albumArtist },
+    )
+
+/**
+ * 统一构造 JSON 请求：
+ * - 单曲：`composition` + `need_composition: true`（无 `movements`）
+ * - 套曲：`composition` + `need_composition` + `movements`（最多 100 个，不切割），
+ *   每个 movement 分配随机 4 位 `[0-9a-zA-Z]` 唯一 id 防呆。
+ */
+fun encodeIntroJsonRequest(
+    composition: CompositionId3,
+    needComposition: Boolean,
+    missingMovements: List<Pair<Int, String>>,
+    random: Random = Random.Default,
+): EncodedIntroRequest {
+    val compObj = JsonObject().apply {
+        if (composition.title.isNotBlank()) addProperty("title", composition.title.trim())
+        if (composition.artist.isNotBlank()) addProperty("artist", composition.artist.trim())
+        if (composition.album.isNotBlank()) addProperty("album", composition.album.trim())
+        if (composition.composer.isNotBlank()) addProperty("composer", composition.composer.trim())
+        if (composition.albumArtist.isNotBlank()) addProperty("albumartist", composition.albumArtist.trim())
+    }
+    val root = JsonObject().apply {
+        add("composition", compObj)
+        addProperty("need_composition", needComposition)
+    }
+    val idToIndex = LinkedHashMap<String, Int>()
+    if (missingMovements.isNotEmpty()) {
+        val used = HashSet<String>()
+        val arr = JsonArray()
+        for ((index, minorTitle) in missingMovements.take(MAX_INTRO_MOVEMENTS)) {
+            var key: String
+            do {
+                key = buildString(4) {
+                    repeat(4) { append(RANDOM_ID_CHARS[random.nextInt(RANDOM_ID_CHARS.length)]) }
+                }
+            } while (!used.add(key))
+            idToIndex[key] = index
+            arr.add(
+                JsonObject().apply {
+                    addProperty("id", key)
+                    addProperty("title", minorTitle.trim())
+                },
+            )
+        }
+        root.add("movements", arr)
+    }
+    return EncodedIntroRequest(
+        userJson = introJsonGson.toJson(root),
+        idToMovementIndex = idToIndex,
+    )
+}
+
+/**
+ * 在用户系统提示词末尾追加统一 JSON 输出协议说明。
+ */
+fun buildIntroJsonSystemPrompt(
+    baseSystemPrompt: String,
+    hasMovements: Boolean,
+    needComposition: Boolean,
+): String = buildString {
+    append(baseSystemPrompt.trim())
+    append("\n\n### 输出格式规范（必须严格遵守）\n")
+    append("用户输入是一段 JSON，包含 `composition`（含 title/artist/album/composer/albumartist）")
+    if (hasMovements) {
+        append("以及 `movements`（每个元素含随机 4 位 `id` 和乐章名 `title`）。\n")
+        when {
+            needComposition -> {
+                append("1. 只输出一个合法 JSON 对象，格式为：`{\"composition\": \"整部作品的详细导赏正文\", \"movements\": {\"<4位id>\": \"该乐章简短导赏\"}}`。\n")
+                append("2. `composition` 为整部作品的创作背景、作者背景与总体风格导赏，严格控制在 100 到 200 字。\n")
+                append("3. `movements` 必须按输入的每一个 `id` 一一对应输出，每个乐章 40 到 80 字，不要重复作品和作曲家背景，只讲该乐章本身的配器、动机、节奏和听感变化。\n")
+            }
+            else -> {
+                append("1. `need_composition` 为 false，只需输出一个合法 JSON 对象：`{\"movements\": {\"<4位id>\": \"该乐章简短导赏\"}}`。\n")
+                append("2. `movements` 必须按输入的每一个 `id` 一一对应输出，每个乐章 40 到 80 字，不要重复作品和作曲家背景，只讲该乐章本身的配器、动机、节奏和听感变化。\n")
+            }
+        }
+    } else {
+        append("。\n")
+        append("1. 只输出一个合法 JSON 对象，格式为：`{\"composition\": \"导赏正文\"}`。\n")
+    }
+    append("禁止使用 Markdown 代码块（如 ```json）或在 JSON 前后添加任何解释文字；JSON 字符串值内部必须严格遵守纯文本 TTS 规范。")
+}
+
+/**
+ * 容错解析模型返回的 JSON：剥离代码围栏、忽略前后杂文、修复尾逗号、兼容 movements 对象或数组形式。
+ */
+fun parseIntroJsonResponse(raw: String): ParsedIntroResponse {
+    val cleaned = raw.trim()
+        .removePrefix("```json")
+        .removePrefix("```JSON")
+        .removePrefix("```")
+        .removeSuffix("```")
+        .trim()
+    val start = cleaned.indexOf('{')
+    require(start >= 0) { "模型没有返回 JSON" }
+    val end = cleaned.lastIndexOf('}')
+    require(end > start) { "模型返回的 JSON 不完整" }
+
+    val jsonStr = cleaned.substring(start, end + 1)
+        .replace(Regex(",\\s*([}\\]])"), "$1")
+    val element = JsonParser.parseString(jsonStr)
+    require(element.isJsonObject) { "模型返回的不是 JSON 对象" }
+    val obj = element.asJsonObject
+
+    val compText = obj.get("composition")
+        ?.takeIf { it.isJsonPrimitive }
+        ?.let { runCatching { it.asString }.getOrNull() }
+        ?.let(::sanitizeIntroText)
+        ?.takeIf { it.isNotEmpty() }
+
+    val movements = LinkedHashMap<String, String>()
+    val movEl = obj.get("movements")
+    if (movEl != null && movEl.isJsonObject) {
+        movEl.asJsonObject.entrySet().forEach { (k, v) ->
+            if (v.isJsonPrimitive) {
+                val id = k.trim()
+                val text = runCatching { v.asString }.getOrNull()?.let(::sanitizeIntroText).orEmpty()
+                if (id.isNotEmpty() && text.isNotEmpty()) movements[id] = text
+            }
+        }
+    } else if (movEl != null && movEl.isJsonArray) {
+        movEl.asJsonArray.forEach { el ->
+            if (!el.isJsonObject) return@forEach
+            val item = el.asJsonObject
+            val id = item.stringOrNull("id") ?: item.stringOrNull("key") ?: return@forEach
+            val text = item.stringOrNull("intro")
+                ?: item.stringOrNull("description")
+                ?: item.stringOrNull("text")
+                ?: item.stringOrNull("content")
+                ?: return@forEach
+            val cleanId = id.trim()
+            val cleanText = sanitizeIntroText(text)
+            if (cleanId.isNotEmpty() && cleanText.isNotEmpty()) movements[cleanId] = cleanText
+        }
+    }
+
+    require(compText != null || movements.isNotEmpty()) { "回包里没有可用介绍内容" }
+    return ParsedIntroResponse(composition = compText, movements = movements)
+}
+
+private fun JsonObject.stringOrNull(name: String): String? =
+    get(name)?.takeIf { !it.isJsonNull && it.isJsonPrimitive }?.let { runCatching { it.asString }.getOrNull() }
+
+/** 拼装本次实际朗读文本：首次进作品播 composition + movement；后续乐章仅播 movement。 */
+fun composePlaybackText(
+    compositionText: String?,
+    movementText: String?,
+    includeComposition: Boolean,
+): String {
+    val move = movementText?.trim().orEmpty()
+    if (!includeComposition) return move
+    val comp = compositionText?.trim().orEmpty()
+    return when {
+        comp.isEmpty() -> move
+        move.isEmpty() -> comp
+        else -> "$comp\n$move"
+    }
+}
+
+/** 手动切歌但不立即介绍时：停留在同一部大作品则保留 activeKey，否则清空。 */
+fun updateActiveCompositionOnManualSkip(
+    group: MajorGroup?,
+    activeKey: MajorKey?,
+): MajorKey? {
+    if (activeKey == null || group == null) return null
+    return if (group.majorKey == activeKey) activeKey else null
+}
+
+/**
+ * 本地 LiteRT-LM 模型没有独立 messages 数组接口，把多轮对话拼成清晰文本提示。
+ * 单轮对话与原有格式完全一致：`system + "\n\n" + user`。
+ */
+fun formatLocalPrompt(messages: List<ChatMessage>): String {
+    if (messages.isEmpty()) return ""
+    val system = messages.firstOrNull { it.role == "system" }?.content?.trim().orEmpty()
+    val nonSystem = messages.filter { it.role != "system" }
+    if (nonSystem.size <= 1) {
+        val user = nonSystem.firstOrNull()?.content?.trim().orEmpty()
+        return buildString {
+            if (system.isNotEmpty()) {
+                append(system)
+                if (user.isNotEmpty()) append("\n\n")
+            }
+            append(user)
+        }
+    }
+    val history = nonSystem.dropLast(1)
+    val currentUser = nonSystem.last().content.trim()
+    return buildString {
+        if (system.isNotEmpty()) {
+            append(system)
+            append("\n\n")
+        }
+        append("【前序介绍对话】\n")
+        for (msg in history) {
+            val label = if (msg.role == "assistant") "助手" else "用户"
+            append(label)
+            append("：")
+            append(msg.content.trim())
+            append("\n")
+        }
+        append("\n【当前请求】\n")
+        append(currentUser)
+    }.trim()
+}
+
+/** 判断常开模式下当前播放进度是否已进入下一首的提前准备窗口。 */
+fun shouldTriggerPrefetch(
+    alwaysOn: Boolean,
+    busy: Boolean,
+    isAudiobook: Boolean,
+    repeatOne: Boolean,
+    hasNext: Boolean,
+    durationMs: Long,
+    positionMs: Long,
+    leadSec: Int,
+): Boolean {
+    if (!alwaysOn || busy || isAudiobook || repeatOne || !hasNext) return false
+    if (durationMs <= 0L) return false
+    val leadMs = leadSec.coerceIn(15, 120) * 1000L
+    val remainingMs = (durationMs - positionMs.coerceAtLeast(0L)).coerceAtLeast(0L)
+    return remainingMs <= leadMs
+}
+
+fun sanitizeIntroText(s: String): String {
+    var r = s.trim()
+    r = r.replace("*", "").replace("#", "")
+    r = r.lines().joinToString("\n") { it.trimStart('-', ' ', '·').trimEnd() }.trim()
+    return r
+}
+
+/**
+ * 强标点切句；无标点攒到 60 字按逗号/硬切兜底，保证首句低延迟开播。
+ * 流式增量与缓存整段共用同一切句规则，确保预热进 TTS 缓存的切片键完全一致。
+ */
+fun drainIntroSentences(buf: StringBuilder, onSentence: (String) -> Unit) {
+    var start = 0
+    var i = 0
+    while (i < buf.length) {
+        val c = buf[i]
+        if (c == '。' || c == '！' || c == '？' || c == '!' || c == '?' || c == '；' || c == ';' || c == '\n') {
+            var j = i + 1
+            while (j < buf.length && (buf[j] == '”' || buf[j] == '"' || buf[j] == '\'' || buf[j] == '’' || buf[j] == '♪' || buf[j] == ' ')) j++
+            val s = sanitizeIntroText(buf.substring(start, j))
+            if (s.isNotEmpty()) onSentence(s)
+            start = j
+            i = j
+        } else {
+            i++
+        }
+    }
+    if (start > 0) buf.delete(0, start)
+    if (buf.length >= 60) {
+        val cut = (buf.lastIndexOf('，').takeIf { it >= 20 }
+            ?: buf.lastIndexOf(',').takeIf { it >= 20 }
+            ?: buf.lastIndexOf('、').takeIf { it >= 20 }
+            ?: 60).coerceAtMost(buf.length)
+        val s = sanitizeIntroText(buf.substring(0, cut))
+        if (s.isNotEmpty()) onSentence(s)
+        buf.delete(0, cut)
+    }
+}
+
+fun splitSentencesForTts(text: String): List<String> {
+    if (text.isBlank()) return emptyList()
+    val out = ArrayList<String>()
+    val buf = StringBuilder(text)
+    drainIntroSentences(buf) { out.add(it) }
+    val tail = sanitizeIntroText(buf.toString())
+    if (tail.isNotEmpty()) out.add(tail)
+    return out
+}

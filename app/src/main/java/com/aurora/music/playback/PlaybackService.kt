@@ -44,6 +44,9 @@ import com.aurora.music.data.AudioPrefs
 import com.aurora.music.data.DspMode
 import com.aurora.music.data.MusicPlaybackState
 import com.aurora.music.data.SignalPath
+import com.aurora.music.data.SongIntroMode
+import com.aurora.music.data.shouldTriggerPrefetch
+import com.aurora.music.model.Song
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
@@ -158,6 +161,31 @@ class PlaybackService : MediaLibraryService() {
     // v0.8 driving leveler lookahead state: background 1s loudness map for local tracks
     @Volatile private var driveOn: Boolean = false
     @Volatile private var currentClipStartMs: Long = 0L
+
+    // 歌曲介绍常开模式：预准备与切歌拦截状态
+    @Volatile private var introAlwaysOn: Boolean = false
+    @Volatile private var introAutoOnManualSkip: Boolean = false
+    @Volatile private var introPrefetchLeadSec: Int = 60
+    private var introHoldingMediaId: String? = null
+    private var suppressTransitionIndex: Int = C.INDEX_UNSET
+    private var introResumingPlayback = false
+    private var manualJumpPendingId: String? = null
+    private var lastPrefetchRequestedId: String = ""
+
+    private val introMusicControl = object : com.aurora.music.data.IntroMusicControl {
+        override fun isPlaying(): Boolean =
+            player.isPlaying || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
+
+        override fun pause() {
+            val n = neo
+            if (n != null) n.pauseMusicForIntro() else runCatching { player.pause() }
+        }
+
+        override fun resume() {
+            val n = neo
+            if (n != null) n.resumeMusicForIntro() else runCatching { player.play() }
+        }
+    }
     private var driveMapJob: kotlinx.coroutines.Job? = null
     private var driveMapMediaId: String? = null
     // 冷启动前 10 秒不做驾驶响度扫描：恢复播放/设置下发都会触发，
@@ -265,6 +293,17 @@ class PlaybackService : MediaLibraryService() {
 
         player.addListener(object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
+                    if (handleIntroAtEndOfMediaItem()) {
+                        publishMusicState(force = true)
+                        return
+                    }
+                }
+                if (playWhenReady && introHoldingMediaId != null && !introResumingPlayback) {
+                    // 介绍按住新曲等待播报期间用户手动点击播放：立刻停掉介绍并正常开播
+                    introHoldingMediaId = null
+                    container.songIntro.cancelCurrentPlaybackOnly()
+                }
                 if (!playWhenReady) {
                     when (reason) {
                         // 其他音乐 App 抢占：双停，不自动恢复（等系统播放键双恢复）。
@@ -278,6 +317,54 @@ class PlaybackService : MediaLibraryService() {
                     }
                 }
                 publishMusicState(force = true)
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                updatePauseAtEndOfMediaItems()
+                if (suppressTransitionIndex != C.INDEX_UNSET && player.currentMediaItemIndex == suppressTransitionIndex) {
+                    suppressTransitionIndex = C.INDEX_UNSET
+                    return
+                }
+                suppressTransitionIndex = C.INDEX_UNSET
+                val newId = mediaItem?.mediaId.orEmpty()
+                val jumpedForIntro = manualJumpPendingId != null && manualJumpPendingId == newId
+                manualJumpPendingId = null
+                if (newId.isBlank() || newId.startsWith(com.aurora.music.data.audiobook.ABOOK_ID_PREFIX)) {
+                    introHoldingMediaId = null
+                    lastPrefetchRequestedId = ""
+                    container.songIntro.onManualSkip(null)
+                    return
+                }
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) {
+                    val wasPlayingOrHeld = player.playWhenReady || introHoldingMediaId != null || jumpedForIntro
+                    if (introAlwaysOn && introAutoOnManualSkip && wasPlayingOrHeld) {
+                        if (container.songIntro.isPrefetchReadyFor(newId)) {
+                            runCatching {
+                                player.pause()
+                                player.seekTo(0L)
+                            }
+                            publishMusicState(force = true)
+                            startHeldTransitionIntro(newId, mediaItem)
+                        } else {
+                            introHoldingMediaId = null
+                            if (!player.playWhenReady) {
+                                introResumingPlayback = true
+                                runCatching { player.play() }
+                                introResumingPlayback = false
+                            }
+                            publishMusicState(force = true)
+                            startDeferredTransitionIntro(newId, mediaItem)
+                        }
+                    } else {
+                        introHoldingMediaId = null
+                        lastPrefetchRequestedId = ""
+                        launchManualSkipThreadUpdate(newId, mediaItem)
+                    }
+                } else if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
+                    introHoldingMediaId = null
+                    lastPrefetchRequestedId = ""
+                    launchManualSkipThreadUpdate(newId, mediaItem)
+                }
             }
 
             override fun onPlaybackSuppressionReasonChanged(suppressionReason: Int) {
@@ -323,6 +410,11 @@ class PlaybackService : MediaLibraryService() {
                 if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) ||
                     events.contains(Player.EVENT_TIMELINE_CHANGED)
                 ) xfadeBpPending = false
+                if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) ||
+                    events.contains(Player.EVENT_TIMELINE_CHANGED) ||
+                    events.contains(Player.EVENT_REPEAT_MODE_CHANGED) ||
+                    events.contains(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)
+                ) updatePauseAtEndOfMediaItems()
                 if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) syncDrivingLoudnessMap(force = true)
                 if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) ||
                     events.contains(Player.EVENT_MEDIA_METADATA_CHANGED) ||
@@ -381,6 +473,25 @@ class PlaybackService : MediaLibraryService() {
             // 听书混音状态：播放态 + 用户设定的站内保留音量 + duck 开关
             container.ebookTts.playing.collect { playing ->
                 ebookPlaying = playing
+            }
+        }
+        scope.launch {
+            store.songIntroPrefs.collect { p ->
+                introAutoOnManualSkip = p.autoIntroOnManualSkip
+                introPrefetchLeadSec = p.prefetchLeadSec
+            }
+        }
+        scope.launch {
+            container.songIntro.state.collect { st ->
+                val alwaysOn = st.mode == SongIntroMode.ALWAYS_ON
+                if (alwaysOn != introAlwaysOn) {
+                    introAlwaysOn = alwaysOn
+                    updatePauseAtEndOfMediaItems()
+                    if (!alwaysOn) {
+                        lastPrefetchRequestedId = ""
+                        container.songIntro.clearPrefetch()
+                    }
+                }
             }
         }
 
@@ -719,6 +830,7 @@ class PlaybackService : MediaLibraryService() {
         }
         val base = volBase()
         if (kotlin.math.abs(player.volume - base) > 0.01f) player.volume = base
+        maybePrefetchNextIntro()
         maybeBeginXfade()
     }
 
@@ -731,21 +843,53 @@ class PlaybackService : MediaLibraryService() {
 
     private fun musicJumpTo(index: Int) {
         if (index !in 0 until player.mediaItemCount) return
+        val targetId = player.getMediaItemAt(index).mediaId
+        val autoIntro = introAlwaysOn && introAutoOnManualSkip &&
+            !abookActive && !targetId.startsWith(com.aurora.music.data.audiobook.ABOOK_ID_PREFIX)
+        val holdForIntro = autoIntro && container.songIntro.isPrefetchReadyFor(targetId)
+        if (autoIntro) {
+            manualJumpPendingId = targetId
+            if (holdForIntro) runCatching { player.pause() }
+        }
         runCatching {
             player.seekTo(index, 0)
-            player.play()
+            if (!holdForIntro) player.play()
         }
         neo?.onMusicCommand()
         publishMusicState(force = true)
     }
 
     private fun musicNext() {
+        val nextIdx = player.nextMediaItemIndex
+        val targetId = if (nextIdx != C.INDEX_UNSET && nextIdx in 0 until player.mediaItemCount) {
+            player.getMediaItemAt(nextIdx).mediaId
+        } else ""
+        val autoIntro = introAlwaysOn && introAutoOnManualSkip && !abookActive &&
+            targetId.isNotBlank() && !targetId.startsWith(com.aurora.music.data.audiobook.ABOOK_ID_PREFIX) &&
+            (player.playWhenReady || introHoldingMediaId != null)
+        val holdForIntro = autoIntro && container.songIntro.isPrefetchReadyFor(targetId)
+        if (autoIntro) {
+            manualJumpPendingId = targetId
+            if (holdForIntro) runCatching { player.pause() }
+        }
         runCatching { player.seekToNextMediaItem() }
         neo?.onMusicCommand()
         publishMusicState(force = true)
     }
 
     private fun musicPrevious() {
+        val prevIdx = player.previousMediaItemIndex
+        val targetId = if (player.currentPosition <= 4000 && prevIdx != C.INDEX_UNSET && prevIdx in 0 until player.mediaItemCount) {
+            player.getMediaItemAt(prevIdx).mediaId
+        } else ""
+        val autoIntro = introAlwaysOn && introAutoOnManualSkip && !abookActive &&
+            targetId.isNotBlank() && !targetId.startsWith(com.aurora.music.data.audiobook.ABOOK_ID_PREFIX) &&
+            (player.playWhenReady || introHoldingMediaId != null)
+        val holdForIntro = autoIntro && container.songIntro.isPrefetchReadyFor(targetId)
+        if (autoIntro) {
+            manualJumpPendingId = targetId
+            if (holdForIntro) runCatching { player.pause() }
+        }
         runCatching {
             if (player.currentPosition > 4000) player.seekTo(0) else player.seekToPreviousMediaItem()
         }
@@ -961,7 +1105,149 @@ class PlaybackService : MediaLibraryService() {
         if (t >= 1f) { wakeFadeActive = false; player.volume = volBase() }
     }
 
+    private fun shouldPauseForAlwaysOnIntro(): Boolean =
+        introAlwaysOn &&
+            !abookActive &&
+            player.repeatMode != Player.REPEAT_MODE_ONE &&
+            player.hasNextMediaItem() &&
+            player.nextMediaItemIndex != player.currentMediaItemIndex
+
+    private fun updatePauseAtEndOfMediaItems() {
+        val desired = shouldPauseForAlwaysOnIntro()
+        if (player.pauseAtEndOfMediaItems != desired) {
+            player.pauseAtEndOfMediaItems = desired
+        }
+    }
+
+    private fun handleIntroAtEndOfMediaItem(): Boolean {
+        if (!shouldPauseForAlwaysOnIntro()) return false
+        val nextIdx = player.nextMediaItemIndex
+        if (nextIdx == C.INDEX_UNSET || nextIdx !in 0 until player.mediaItemCount) return false
+        val nextItem = player.getMediaItemAt(nextIdx)
+        val nextId = nextItem.mediaId
+        if (nextId.isBlank() || nextId.startsWith(com.aurora.music.data.audiobook.ABOOK_ID_PREFIX)) return false
+        val ready = container.songIntro.isPrefetchReadyFor(nextId)
+        suppressTransitionIndex = nextIdx
+        runCatching { player.seekTo(nextIdx, 0L) }
+        if (ready) {
+            startHeldTransitionIntro(nextId, nextItem)
+        } else {
+            // 介绍还没生成完：先正常播放下一曲，等后台生成完毕再暂停插播介绍
+            introHoldingMediaId = null
+            introResumingPlayback = true
+            runCatching { player.play() }
+            introResumingPlayback = false
+            startDeferredTransitionIntro(nextId, nextItem)
+        }
+        return true
+    }
+
+    private fun maybePrefetchNextIntro() {
+        val nextIdx = player.nextMediaItemIndex
+        val hasNext = nextIdx != C.INDEX_UNSET && nextIdx in 0 until player.mediaItemCount
+        val nextItem = if (hasNext) player.getMediaItemAt(nextIdx) else null
+        val nextId = nextItem?.mediaId.orEmpty()
+        val trigger = shouldTriggerPrefetch(
+            alwaysOn = introAlwaysOn,
+            busy = container.songIntro.state.value.busy || introHoldingMediaId != null,
+            isAudiobook = abookActive,
+            repeatOne = player.repeatMode == Player.REPEAT_MODE_ONE,
+            hasNext = hasNext && nextId.isNotBlank() && !nextId.startsWith(com.aurora.music.data.audiobook.ABOOK_ID_PREFIX),
+            durationMs = player.duration,
+            positionMs = player.currentPosition,
+            leadSec = introPrefetchLeadSec,
+        )
+        if (!trigger) {
+            if (!introAlwaysOn || nextId != lastPrefetchRequestedId) {
+                lastPrefetchRequestedId = ""
+            }
+            return
+        }
+        if (lastPrefetchRequestedId == nextId || container.songIntro.hasPrefetchFor(nextId)) return
+        lastPrefetchRequestedId = nextId
+        scope.launch {
+            val song = resolveIntroSong(nextId, nextItem) ?: return@launch
+            if (!introAlwaysOn || player.nextMediaItemIndex != nextIdx) return@launch
+            container.songIntro.prefetchNext(song)
+        }
+    }
+
+    private suspend fun resolveIntroSong(mediaId: String, mediaItem: MediaItem?): Song? {
+        if (mediaId.isBlank()) return null
+        val fromRepo = withContext(Dispatchers.IO) {
+            runCatching { container.repository.songFor(mediaId) }.getOrNull()
+        }
+        if (fromRepo != null) return fromRepo
+        val md = mediaItem?.mediaMetadata ?: return null
+        val title = md.title?.toString().orEmpty()
+        if (title.isBlank()) return null
+        return Song(
+            id = mediaId,
+            title = title,
+            artist = md.artist?.toString().orEmpty(),
+            album = md.albumTitle?.toString().orEmpty(),
+            artworkUrl = md.artworkUri?.toString().orEmpty(),
+            durationSec = 0,
+            composer = md.composer?.toString().orEmpty(),
+            genre = md.genre?.toString().orEmpty(),
+            discNumber = md.discNumber ?: 0,
+            trackNumber = md.trackNumber ?: 0,
+        )
+    }
+
+    private fun startHeldTransitionIntro(mediaId: String, mediaItem: MediaItem?) {
+        if (mediaId.isBlank()) return
+        introHoldingMediaId = mediaId
+        lastPrefetchRequestedId = ""
+        scope.launch {
+            val song = resolveIntroSong(mediaId, mediaItem)
+            if (introHoldingMediaId != mediaId) return@launch
+            if (song == null) {
+                introHoldingMediaId = null
+                introResumingPlayback = true
+                runCatching { player.play() }
+                introResumingPlayback = false
+                publishMusicState(force = true)
+                return@launch
+            }
+            container.songIntro.playTransitionIntro(song) { shouldResume ->
+                scope.launch {
+                    if (shouldResume &&
+                        introHoldingMediaId == mediaId &&
+                        player.currentMediaItem?.mediaId == mediaId
+                    ) {
+                        introHoldingMediaId = null
+                        introResumingPlayback = true
+                        runCatching { player.play() }
+                        introResumingPlayback = false
+                        publishMusicState(force = true)
+                    } else if (introHoldingMediaId == mediaId) {
+                        introHoldingMediaId = null
+                    }
+                }
+            }
+        }
+    }
+
+    private fun startDeferredTransitionIntro(mediaId: String, mediaItem: MediaItem?) {
+        if (mediaId.isBlank()) return
+        lastPrefetchRequestedId = ""
+        scope.launch {
+            val song = resolveIntroSong(mediaId, mediaItem) ?: return@launch
+            if (!introAlwaysOn || player.currentMediaItem?.mediaId != mediaId) return@launch
+            container.songIntro.playWhenReadyIntro(song, introMusicControl)
+        }
+    }
+
+    private fun launchManualSkipThreadUpdate(mediaId: String, mediaItem: MediaItem?) {
+        scope.launch {
+            val song = resolveIntroSong(mediaId, mediaItem)
+            container.songIntro.onManualSkip(song)
+        }
+    }
+
     private fun maybeBeginXfade() {
+        if (shouldPauseForAlwaysOnIntro()) return
         val fade = crossfadeMs
         if (fade <= 0 || !player.isPlaying) return
         val repeatOne = player.repeatMode == Player.REPEAT_MODE_ONE
@@ -1263,6 +1549,7 @@ class PlaybackService : MediaLibraryService() {
                 .add(SessionCommand(CMD_MUSIC_SEEK, Bundle.EMPTY))
                 .add(SessionCommand(CMD_MUSIC_PAUSE_TEMP, Bundle.EMPTY))
                 .add(SessionCommand(CMD_MUSIC_RESUME_TEMP, Bundle.EMPTY))
+                .add(SessionCommand(CMD_INTRO_PLAY_CURRENT, Bundle.EMPTY))
                 .add(SessionCommand(CMD_BOOK_STARTED, Bundle.EMPTY))
                 .add(SessionCommand(CMD_UNIFIED_TOGGLE, Bundle.EMPTY))
                 .add(SessionCommand(CMD_UNIFIED_NEXT, Bundle.EMPTY))
@@ -1293,6 +1580,33 @@ class PlaybackService : MediaLibraryService() {
                 CMD_MUSIC_SOLO -> neo?.takeSessionForMusic()
                 CMD_MUSIC_PAUSE_TEMP -> neo?.pauseMusicForIntro()
                 CMD_MUSIC_RESUME_TEMP -> neo?.resumeMusicForIntro()
+                CMD_INTRO_PLAY_CURRENT -> {
+                    val item = player.currentMediaItem
+                    val id = item?.mediaId.orEmpty()
+                    if (introAlwaysOn && introAutoOnManualSkip && !abookActive &&
+                        id.isNotBlank() && !id.startsWith(com.aurora.music.data.audiobook.ABOOK_ID_PREFIX)
+                    ) {
+                        if (container.songIntro.isPrefetchReadyFor(id)) {
+                            runCatching {
+                                player.pause()
+                                player.seekTo(0L)
+                            }
+                            publishMusicState(force = true)
+                            startHeldTransitionIntro(id, item)
+                        } else {
+                            introHoldingMediaId = null
+                            if (!player.playWhenReady) {
+                                introResumingPlayback = true
+                                runCatching { player.play() }
+                                introResumingPlayback = false
+                            }
+                            publishMusicState(force = true)
+                            startDeferredTransitionIntro(id, item)
+                        }
+                    } else {
+                        runCatching { player.play() }
+                    }
+                }
                 CMD_BOOK_STARTED -> neo?.onBookStartedFromApp()
                 // 统一语义（阅读页音乐气泡在投屏态）：暂停/播放同时作用于投屏与听书。
                 CMD_UNIFIED_TOGGLE -> neo?.toggle()
@@ -1814,6 +2128,7 @@ class PlaybackService : MediaLibraryService() {
         const val CMD_MUSIC_SEEK = "com.aurora.music.MUSIC_SEEK"
         const val CMD_MUSIC_PAUSE_TEMP = "com.aurora.music.MUSIC_PAUSE_TEMP"
         const val CMD_MUSIC_RESUME_TEMP = "com.aurora.music.MUSIC_RESUME_TEMP"
+        const val CMD_INTRO_PLAY_CURRENT = "com.aurora.music.INTRO_PLAY_CURRENT"
         const val CMD_BOOK_STARTED = "com.aurora.music.BOOK_STARTED"
         const val CMD_UNIFIED_TOGGLE = "com.aurora.music.UNIFIED_TOGGLE"
         const val CMD_UNIFIED_NEXT = "com.aurora.music.UNIFIED_NEXT"
