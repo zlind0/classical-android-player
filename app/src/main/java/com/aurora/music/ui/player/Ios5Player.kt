@@ -45,12 +45,14 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FormatListNumbered
 import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -88,6 +90,7 @@ import com.aurora.music.data.cast.CastContentType
 import com.aurora.music.data.lookupMergedTitle
 import com.aurora.music.data.mergeEnabledFor
 import com.aurora.music.model.Song
+import com.aurora.music.ui.songtranslation.LocalSongTranslation
 import com.aurora.music.ui.songtranslation.translatedSong
 import com.aurora.music.ui.songtranslation.translatedText
 import com.aurora.music.ui.cast.CastPickerCard
@@ -377,6 +380,32 @@ fun Ios5PlayerPage(
                 if (mode.isReceive) {
                     Ios5ExitCastButton(onClick = { onExitCast?.invoke() })
                 } else {
+                    val translation = LocalSongTranslation.current
+                    if (translation != null) {
+                        val translationEnabled by translation.enabled.collectAsStateWithLifecycle()
+                        val translating by translation.busy.collectAsStateWithLifecycle()
+                        Ios5BarKey(
+                            onClick = { translation.toggle() },
+                            dark = true,
+                            horizontalPadding = 8.dp,
+                        ) {
+                            if (translating) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color.White,
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Filled.Translate,
+                                    "翻译",
+                                    tint = if (translationEnabled) Color(0xFF9BD4FF) else Color.White,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(6.dp))
+                    }
                     Ios5BarKey(onClick = onOpenQueue, dark = true, horizontalPadding = 8.dp) {
                         Icon(Icons.AutoMirrored.Filled.QueueMusic, "队列", tint = Color.White, modifier = Modifier.size(20.dp))
                     }

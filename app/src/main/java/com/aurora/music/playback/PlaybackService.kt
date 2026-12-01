@@ -335,6 +335,10 @@ class PlaybackService : MediaLibraryService() {
         mediaSession = MediaLibrarySession.Builder(this, player, MediaCallback())
             .setCustomLayout(buildCustomLayout())
             .build()
+        scope.launch {
+            // 通知栏/外部控制器的翻译键状态跟随站内开关实时刷新。
+            container.songTranslation.enabled.collect { updateCustomLayout() }
+        }
 
         val store = container.settingsStore
         audioEffects = container.audioEffects
@@ -1247,6 +1251,7 @@ class PlaybackService : MediaLibraryService() {
             val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
                 .add(SessionCommand(CMD_SHUFFLE, Bundle.EMPTY))
                 .add(SessionCommand(CMD_REPEAT, Bundle.EMPTY))
+                .add(SessionCommand(CMD_TRANSLATE, Bundle.EMPTY))
                 .add(SessionCommand(CMD_SLEEP_FADE, Bundle.EMPTY))
                 .add(SessionCommand(CMD_MUSIC_TOGGLE, Bundle.EMPTY))
                 .add(SessionCommand(CMD_MUSIC_PAUSE, Bundle.EMPTY))
@@ -1281,6 +1286,7 @@ class PlaybackService : MediaLibraryService() {
                     customCommand.customExtras.getStringArrayList("order"),
                 )
                 CMD_REPEAT -> cycleRepeat()
+                CMD_TRANSLATE -> container.songTranslation.toggle()
                 CMD_MUSIC_TOGGLE -> neo?.musicToggle()
                 CMD_MUSIC_PAUSE -> neo?.musicPause()
                 CMD_MUSIC_PLAY -> neo?.musicPlay()
@@ -1492,7 +1498,16 @@ class PlaybackService : MediaLibraryService() {
             .setDisplayName(getString(R.string.player_repeat))
             .setSessionCommand(SessionCommand(CMD_REPEAT, Bundle.EMPTY))
             .build()
-        return listOf(shuffleBtn, repeatBtn)
+        val translationOn = container.songTranslation.enabled.value
+        val translateBtn = CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+            .setCustomIconResId(
+                if (translationOn) R.drawable.ic_translate_notification_on
+                else R.drawable.ic_translate_notification_off,
+            )
+            .setDisplayName(if (translationOn) "关闭翻译" else "翻译")
+            .setSessionCommand(SessionCommand(CMD_TRANSLATE, Bundle.EMPTY))
+            .build()
+        return listOf(translateBtn, shuffleBtn, repeatBtn)
     }
 
     private fun updateCustomLayout() {
@@ -1786,6 +1801,7 @@ class PlaybackService : MediaLibraryService() {
     companion object {
         const val CMD_SHUFFLE = "com.aurora.music.SHUFFLE"
         const val CMD_REPEAT = "com.aurora.music.REPEAT"
+        const val CMD_TRANSLATE = "com.aurora.music.TRANSLATE"
         const val CMD_SLEEP_FADE = "com.aurora.music.SLEEP_FADE"
         const val CMD_ABOOK_START = "com.aurora.music.ABOOK_START"
         const val CMD_MUSIC_TOGGLE = "com.aurora.music.MUSIC_TOGGLE"
