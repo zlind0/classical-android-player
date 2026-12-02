@@ -779,24 +779,20 @@ class PlayerViewModel(private val app: Application) : AndroidViewModel(app) {
         val idx = startIndex.coerceIn(0, songs.lastIndex)
         val autoIntro = container.songIntro.state.value.isAlwaysOn &&
             introAutoOnManualSkip && !isAbookSong(songs[idx].id)
-        val holdForIntro = autoIntro && container.songIntro.isPrefetchReadyFor(songs[idx].id)
-        if (holdForIntro) runCatching { c.pause() }
+        if (autoIntro) {
+            // 先声明“这次要介绍”再换队列：服务端 transition 才能认出这是介绍请求。
+            runCatching { c.pause() }
+            sendIntroArm(c, songs[idx].id)
+        }
         val delivery = deliverQueue(songs, idx, 0L)
         c.playbackParameters = currentParams()
         c.prepare()
-        if (autoIntro) {
-            if (!holdForIntro) c.play()
-            c.sendCustomCommand(
-                SessionCommand(PlaybackService.CMD_INTRO_PLAY_CURRENT, android.os.Bundle.EMPTY),
-                android.os.Bundle.EMPTY,
-            )
-        } else {
-            c.play()
-        }
+        // 介绍模式：保持暂停在 0:00，等服务端介绍播完/失败后再出声。
+        if (!autoIntro) c.play()
         // fresh context plays in order make sure shuffle is off
         sendShuffle(0)
         lastPosition = null
-        _state.update { it.copy(queue = delivery.songs, currentIndex = delivery.currentIndex, current = songs[idx], positionSec = 0f, isPlaying = !holdForIntro) }
+        _state.update { it.copy(queue = delivery.songs, currentIndex = delivery.currentIndex, current = songs[idx], positionSec = 0f, isPlaying = !autoIntro) }
     }
 
     fun play(song: Song) = playAll(listOf(song), 0)
@@ -1101,22 +1097,16 @@ class PlayerViewModel(private val app: Application) : AndroidViewModel(app) {
         val shuffled = songs.shuffled()
         val autoIntro = container.songIntro.state.value.isAlwaysOn &&
             introAutoOnManualSkip && !isAbookSong(shuffled[0].id)
-        val holdForIntro = autoIntro && container.songIntro.isPrefetchReadyFor(shuffled[0].id)
-        if (holdForIntro) runCatching { c.pause() }
+        if (autoIntro) {
+            runCatching { c.pause() }
+            sendIntroArm(c, shuffled[0].id)
+        }
         val delivery = deliverQueue(shuffled, 0, 0L)
         c.playbackParameters = currentParams()
         c.prepare()
-        if (autoIntro) {
-            if (!holdForIntro) c.play()
-            c.sendCustomCommand(
-                SessionCommand(PlaybackService.CMD_INTRO_PLAY_CURRENT, android.os.Bundle.EMPTY),
-                android.os.Bundle.EMPTY,
-            )
-        } else {
-            c.play()
-        }
+        if (!autoIntro) c.play()
         lastPosition = null
-        _state.update { it.copy(queue = delivery.songs, currentIndex = delivery.currentIndex, current = shuffled[0], positionSec = 0f, isPlaying = !holdForIntro, shuffle = true) }
+        _state.update { it.copy(queue = delivery.songs, currentIndex = delivery.currentIndex, current = shuffled[0], positionSec = 0f, isPlaying = !autoIntro, shuffle = true) }
         // pass the original order so disabling shuffle restores it
         c.sendCustomCommand(
             SessionCommand(PlaybackService.CMD_SHUFFLE, android.os.Bundle().apply {
@@ -1329,6 +1319,14 @@ class PlayerViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleShuffle() = sendShuffle(-1)
+
+    private fun sendIntroArm(c: MediaController, mediaId: String) {
+        if (mediaId.isBlank()) return
+        c.sendCustomCommand(
+            SessionCommand(PlaybackService.CMD_INTRO_ARM, android.os.Bundle().apply { putString("mediaId", mediaId) }),
+            android.os.Bundle.EMPTY,
+        )
+    }
 
     // target 1 on 0 off -1 toggle service physically reorders and restores original order on disable
     private fun sendShuffle(target: Int) {

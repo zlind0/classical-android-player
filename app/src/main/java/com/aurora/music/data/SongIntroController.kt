@@ -137,6 +137,22 @@ class SongIntroController(
     private var groupUpdateJob: Job? = null
     private var prepared: PreparedIntro? = null
 
+    init {
+        // 常开模式持久化：重启后仍按上次的状态工作，否则设置里的自动介绍开关会静默失效。
+        scope.launch {
+            store.introAlwaysOn.collect { on ->
+                val cur = _state.value.mode
+                when {
+                    on && cur != SongIntroMode.ALWAYS_ON ->
+                        _state.value = _state.value.copy(mode = SongIntroMode.ALWAYS_ON)
+                    !on && cur == SongIntroMode.ALWAYS_ON ->
+                        _state.value = _state.value.copy(mode = SongIntroMode.OFF)
+                    else -> Unit
+                }
+            }
+        }
+    }
+
     // ---- 预准备容器：支持后台 JSON 生成 + TTS 预热，切歌时无缝交接给朗读消费者 ----
 
     private inner class PreparedIntro(
@@ -153,7 +169,8 @@ class SongIntroController(
         val fullText = StringBuilder()
         var commitCompositionKey: MajorKey? = null
         var modelLabel: String = ""
-        var userInput: String = ""
+        // 先用歌曲标题占位：若在生成请求前就被取消，日志也能记下是哪首，便于排查
+        var userInput: String = song.title.trim()
         var ttsPrefs: UnifiedTtsPrefs? = null
         var configMissingMessage: String? = null
         var error: Throwable? = null
@@ -234,6 +251,7 @@ class SongIntroController(
             SongIntroMode.ONCE -> {
                 // 不打断正在进行的一次性介绍，仅升级为常开，播完后保持 ON
                 _state.value = _state.value.copy(mode = SongIntroMode.ALWAYS_ON)
+                scope.launch { store.setIntroAlwaysOn(true) }
             }
             SongIntroMode.ALWAYS_ON -> {
                 turnOffAlwaysOn()
@@ -450,6 +468,9 @@ class SongIntroController(
 
     /** 手动切歌但不自动介绍时调用：停掉当前播报、废除旧预准备、按新曲修正当前大作品上下文。 */
     fun onManualSkip(newSong: Song?) {
+        // 换队列（从专辑/列表点歌）产生的 transition 可能晚于新曲介绍的启动，
+        // 这次事件属于同一首，不能取消刚起播的介绍。
+        if (newSong != null && newSong.id.isNotBlank() && newSong.id == activeSongId) return
         cancelCurrentPlaybackOnly()
         clearPrefetch()
         groupUpdateJob?.cancel()
@@ -498,6 +519,7 @@ class SongIntroController(
     }
 
     private fun turnOffAlwaysOn() {
+        scope.launch { store.setIntroAlwaysOn(false) }
         // 保留 activeToken：若此时正好有过渡介绍把新曲按在 0:00，取消后其 finally 仍会恢复音乐播放
         activeSongId = ""
         clearPrefetch()

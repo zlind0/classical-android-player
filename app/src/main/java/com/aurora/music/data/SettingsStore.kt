@@ -487,6 +487,7 @@ class SettingsStore(private val context: Context) {
         val INTRO_BRIEF_MINOR = booleanPreferencesKey("intro_brief_minor")
         val INTRO_CACHE_ENABLED = booleanPreferencesKey("intro_cache_enabled")
         val INTRO_AUTO_ON_MANUAL_SKIP = booleanPreferencesKey("intro_auto_on_manual_skip")
+        val INTRO_ALWAYS_ON = booleanPreferencesKey("intro_always_on")
         val INTRO_PREFETCH_LEAD_SEC = intPreferencesKey("intro_prefetch_lead_sec")
         val EBOOK_DUCK_OTHERS = booleanPreferencesKey("ebook_duck_others")
         val EBOOK_MUSIC_LEVEL = floatPreferencesKey("ebook_music_level")
@@ -1119,6 +1120,11 @@ class SettingsStore(private val context: Context) {
         )
     }.distinctUntilChanged()
 
+    /** 介绍常开（? ON）是否保持：跨进程重启持久化。 */
+    val introAlwaysOn: Flow<Boolean> = context.dataStore.data
+        .map { it[Keys.INTRO_ALWAYS_ON] ?: false }
+        .distinctUntilChanged()
+
     /**
      * 统一 TTS 设置（电子书听书与歌曲介绍共用，两处设置页都是修改入口）：
      * 沿用 intro_tts_* 四键；engine 缺省 = 内置（与电子书旧默认一致），
@@ -1167,6 +1173,7 @@ class SettingsStore(private val context: Context) {
     suspend fun setIntroBriefMinor(v: Boolean) = context.dataStore.edit { it[Keys.INTRO_BRIEF_MINOR] = v }
     suspend fun setIntroCacheEnabled(v: Boolean) = context.dataStore.edit { it[Keys.INTRO_CACHE_ENABLED] = v }
     suspend fun setIntroAutoOnManualSkip(v: Boolean) = context.dataStore.edit { it[Keys.INTRO_AUTO_ON_MANUAL_SKIP] = v }
+    suspend fun setIntroAlwaysOn(v: Boolean) = context.dataStore.edit { it[Keys.INTRO_ALWAYS_ON] = v }
     suspend fun setIntroPrefetchLeadSec(v: Int) = context.dataStore.edit {
         it[Keys.INTRO_PREFETCH_LEAD_SEC] = v.coerceIn(15, 120)
     }

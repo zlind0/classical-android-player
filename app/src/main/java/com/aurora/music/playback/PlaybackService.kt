@@ -170,6 +170,12 @@ class PlaybackService : MediaLibraryService() {
     private var suppressTransitionIndex: Int = C.INDEX_UNSET
     private var introResumingPlayback = false
     private var manualJumpPendingId: String? = null
+    // 从列表/专辑点歌时在换队列之前声明“这次要介绍”的目标曲：transition 一定晚于 ARM，
+    // 因此 PLAYLIST_CHANGED 能立刻认出这是介绍请求，而不是用户跳过旧介绍。
+    private var introArmedMediaId: String? = null
+    // 本次 transition 已经启动介绍的曲目（同步置位，不等 IO 解析歌曲）。
+    // shuffle/neutralize 会对同一首再次发 PLAYLIST_CHANGED，用它避免误取消刚起播的介绍。
+    private var introTargetMediaId: String? = null
     private var lastPrefetchRequestedId: String = ""
 
     private val introMusicControl = object : com.aurora.music.data.IntroMusicControl {
@@ -329,41 +335,41 @@ class PlaybackService : MediaLibraryService() {
                 val newId = mediaItem?.mediaId.orEmpty()
                 val jumpedForIntro = manualJumpPendingId != null && manualJumpPendingId == newId
                 manualJumpPendingId = null
+                val armedForIntro = introArmedMediaId != null && introArmedMediaId == newId
+                if (armedForIntro) introArmedMediaId = null
+                val introTarget = introTargetMediaId
+                if (introTarget != null && introTarget != newId) introTargetMediaId = null
+                val sameIntroTarget = introTarget != null && introTarget == newId
                 if (newId.isBlank() || newId.startsWith(com.aurora.music.data.audiobook.ABOOK_ID_PREFIX)) {
                     introHoldingMediaId = null
+                    introTargetMediaId = null
                     lastPrefetchRequestedId = ""
                     container.songIntro.onManualSkip(null)
                     return
                 }
+                val autoIntroOn = introAlwaysOn && introAutoOnManualSkip && !abookActive
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) {
                     val wasPlayingOrHeld = player.playWhenReady || introHoldingMediaId != null || jumpedForIntro
-                    if (introAlwaysOn && introAutoOnManualSkip && wasPlayingOrHeld) {
-                        if (container.songIntro.isPrefetchReadyFor(newId)) {
-                            runCatching {
-                                player.pause()
-                                player.seekTo(0L)
-                            }
-                            publishMusicState(force = true)
-                            startHeldTransitionIntro(newId, mediaItem)
-                        } else {
-                            introHoldingMediaId = null
-                            if (!player.playWhenReady) {
-                                introResumingPlayback = true
-                                runCatching { player.play() }
-                                introResumingPlayback = false
-                            }
-                            publishMusicState(force = true)
-                            startDeferredTransitionIntro(newId, mediaItem)
-                        }
-                    } else {
+                    if (autoIntroOn && wasPlayingOrHeld && !sameIntroTarget) {
+                        holdForTransitionIntro(newId, mediaItem)
+                    } else if (!sameIntroTarget) {
                         introHoldingMediaId = null
                         lastPrefetchRequestedId = ""
                         launchManualSkipThreadUpdate(newId, mediaItem)
                     }
                 } else if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
-                    introHoldingMediaId = null
-                    lastPrefetchRequestedId = ""
-                    launchManualSkipThreadUpdate(newId, mediaItem)
+                    // ARM 由客户端在 autoIntro 成立时发出，直接信任它，避免服务端开关状态的收集延迟。
+                    if (armedForIntro && !abookActive) {
+                        holdForTransitionIntro(newId, mediaItem)
+                    } else if (sameIntroTarget) {
+                        // shuffle/neutralize 重排队列造成的同曲 transition：介绍已经在进行，不能当成手动切歌。
+                    } else {
+                        introHoldingMediaId = null
+                        lastPrefetchRequestedId = ""
+                        // 客户端为了介绍按了暂停，但服务端条件不满足（如书还在播）：必须把音乐放出来。
+                        if (armedForIntro) runCatching { player.play() }
+                        launchManualSkipThreadUpdate(newId, mediaItem)
+                    }
                 }
             }
 
@@ -844,16 +850,16 @@ class PlaybackService : MediaLibraryService() {
     private fun musicJumpTo(index: Int) {
         if (index !in 0 until player.mediaItemCount) return
         val targetId = player.getMediaItemAt(index).mediaId
-        val autoIntro = introAlwaysOn && introAutoOnManualSkip &&
+        val sameItem = index == player.currentMediaItemIndex
+        val autoIntro = !sameItem && introAlwaysOn && introAutoOnManualSkip &&
             !abookActive && !targetId.startsWith(com.aurora.music.data.audiobook.ABOOK_ID_PREFIX)
-        val holdForIntro = autoIntro && container.songIntro.isPrefetchReadyFor(targetId)
         if (autoIntro) {
             manualJumpPendingId = targetId
-            if (holdForIntro) runCatching { player.pause() }
+            runCatching { player.pause() }
         }
         runCatching {
             player.seekTo(index, 0)
-            if (!holdForIntro) player.play()
+            if (!autoIntro) player.play()
         }
         neo?.onMusicCommand()
         publishMusicState(force = true)
@@ -867,10 +873,10 @@ class PlaybackService : MediaLibraryService() {
         val autoIntro = introAlwaysOn && introAutoOnManualSkip && !abookActive &&
             targetId.isNotBlank() && !targetId.startsWith(com.aurora.music.data.audiobook.ABOOK_ID_PREFIX) &&
             (player.playWhenReady || introHoldingMediaId != null)
-        val holdForIntro = autoIntro && container.songIntro.isPrefetchReadyFor(targetId)
         if (autoIntro) {
+            // 先按住当前曲再 seek：transition 处理前不能有任何新曲声音，介绍在 0:00 之前开始。
             manualJumpPendingId = targetId
-            if (holdForIntro) runCatching { player.pause() }
+            runCatching { player.pause() }
         }
         runCatching { player.seekToNextMediaItem() }
         neo?.onMusicCommand()
@@ -885,10 +891,9 @@ class PlaybackService : MediaLibraryService() {
         val autoIntro = introAlwaysOn && introAutoOnManualSkip && !abookActive &&
             targetId.isNotBlank() && !targetId.startsWith(com.aurora.music.data.audiobook.ABOOK_ID_PREFIX) &&
             (player.playWhenReady || introHoldingMediaId != null)
-        val holdForIntro = autoIntro && container.songIntro.isPrefetchReadyFor(targetId)
         if (autoIntro) {
             manualJumpPendingId = targetId
-            if (holdForIntro) runCatching { player.pause() }
+            runCatching { player.pause() }
         }
         runCatching {
             if (player.currentPosition > 4000) player.seekTo(0) else player.seekToPreviousMediaItem()
@@ -1195,15 +1200,35 @@ class PlaybackService : MediaLibraryService() {
         )
     }
 
+    /**
+     * 自动介绍：先把新曲按在 0:00（不出声），介绍播完/失败后再恢复播放。
+     * 不区分预准备是否就绪：未就绪时现场生成，生成失败由 held 回调兜底恢复音乐。
+     */
+    private fun holdForTransitionIntro(mediaId: String, mediaItem: MediaItem?) {
+        introHoldingMediaId = null
+        runCatching {
+            player.pause()
+            player.seekTo(0L)
+        }
+        publishMusicState(force = true)
+        startHeldTransitionIntro(mediaId, mediaItem)
+    }
+
     private fun startHeldTransitionIntro(mediaId: String, mediaItem: MediaItem?) {
         if (mediaId.isBlank()) return
         introHoldingMediaId = mediaId
+        introTargetMediaId = mediaId
         lastPrefetchRequestedId = ""
         scope.launch {
             val song = resolveIntroSong(mediaId, mediaItem)
-            if (introHoldingMediaId != mediaId) return@launch
+            if (introHoldingMediaId != mediaId) {
+                // 解析期间用户按了播放/又切了歌：本次介绍作废，别留下目标标记。
+                if (introTargetMediaId == mediaId) introTargetMediaId = null
+                return@launch
+            }
             if (song == null) {
                 introHoldingMediaId = null
+                if (introTargetMediaId == mediaId) introTargetMediaId = null
                 introResumingPlayback = true
                 runCatching { player.play() }
                 introResumingPlayback = false
@@ -1224,6 +1249,7 @@ class PlaybackService : MediaLibraryService() {
                     } else if (introHoldingMediaId == mediaId) {
                         introHoldingMediaId = null
                     }
+                    if (introTargetMediaId == mediaId) introTargetMediaId = null
                 }
             }
         }
@@ -1240,6 +1266,8 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private fun launchManualSkipThreadUpdate(mediaId: String, mediaItem: MediaItem?) {
+        // 同曲的介绍已经启动（如队列重排）：这不是手动跳过，不能清掉它的预准备。
+        if (mediaId.isNotBlank() && mediaId == introTargetMediaId) return
         scope.launch {
             val song = resolveIntroSong(mediaId, mediaItem)
             container.songIntro.onManualSkip(song)
@@ -1549,7 +1577,7 @@ class PlaybackService : MediaLibraryService() {
                 .add(SessionCommand(CMD_MUSIC_SEEK, Bundle.EMPTY))
                 .add(SessionCommand(CMD_MUSIC_PAUSE_TEMP, Bundle.EMPTY))
                 .add(SessionCommand(CMD_MUSIC_RESUME_TEMP, Bundle.EMPTY))
-                .add(SessionCommand(CMD_INTRO_PLAY_CURRENT, Bundle.EMPTY))
+                .add(SessionCommand(CMD_INTRO_ARM, Bundle.EMPTY))
                 .add(SessionCommand(CMD_BOOK_STARTED, Bundle.EMPTY))
                 .add(SessionCommand(CMD_UNIFIED_TOGGLE, Bundle.EMPTY))
                 .add(SessionCommand(CMD_UNIFIED_NEXT, Bundle.EMPTY))
@@ -1580,31 +1608,14 @@ class PlaybackService : MediaLibraryService() {
                 CMD_MUSIC_SOLO -> neo?.takeSessionForMusic()
                 CMD_MUSIC_PAUSE_TEMP -> neo?.pauseMusicForIntro()
                 CMD_MUSIC_RESUME_TEMP -> neo?.resumeMusicForIntro()
-                CMD_INTRO_PLAY_CURRENT -> {
-                    val item = player.currentMediaItem
-                    val id = item?.mediaId.orEmpty()
-                    if (introAlwaysOn && introAutoOnManualSkip && !abookActive &&
-                        id.isNotBlank() && !id.startsWith(com.aurora.music.data.audiobook.ABOOK_ID_PREFIX)
-                    ) {
-                        if (container.songIntro.isPrefetchReadyFor(id)) {
-                            runCatching {
-                                player.pause()
-                                player.seekTo(0L)
-                            }
-                            publishMusicState(force = true)
-                            startHeldTransitionIntro(id, item)
-                        } else {
-                            introHoldingMediaId = null
-                            if (!player.playWhenReady) {
-                                introResumingPlayback = true
-                                runCatching { player.play() }
-                                introResumingPlayback = false
-                            }
-                            publishMusicState(force = true)
-                            startDeferredTransitionIntro(id, item)
-                        }
-                    } else {
-                        runCatching { player.play() }
+                CMD_INTRO_ARM -> {
+                    // 换队列之前先声明目标曲：随后的 PLAYLIST_CHANGED 据此走介绍而不是 onManualSkip。
+                    val id = customCommand.customExtras.getString("mediaId").orEmpty()
+                    introTargetMediaId = null
+                    introArmedMediaId = id.ifBlank { null }
+                    if (id.isNotBlank()) {
+                        runCatching { player.pause() }
+                        publishMusicState(force = true)
                     }
                 }
                 CMD_BOOK_STARTED -> neo?.onBookStartedFromApp()
@@ -2138,7 +2149,7 @@ class PlaybackService : MediaLibraryService() {
         const val CMD_MUSIC_SEEK = "com.aurora.music.MUSIC_SEEK"
         const val CMD_MUSIC_PAUSE_TEMP = "com.aurora.music.MUSIC_PAUSE_TEMP"
         const val CMD_MUSIC_RESUME_TEMP = "com.aurora.music.MUSIC_RESUME_TEMP"
-        const val CMD_INTRO_PLAY_CURRENT = "com.aurora.music.INTRO_PLAY_CURRENT"
+        const val CMD_INTRO_ARM = "com.aurora.music.INTRO_ARM"
         const val CMD_BOOK_STARTED = "com.aurora.music.BOOK_STARTED"
         const val CMD_UNIFIED_TOGGLE = "com.aurora.music.UNIFIED_TOGGLE"
         const val CMD_UNIFIED_NEXT = "com.aurora.music.UNIFIED_NEXT"
