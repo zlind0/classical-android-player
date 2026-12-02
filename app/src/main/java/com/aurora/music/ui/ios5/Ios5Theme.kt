@@ -98,13 +98,17 @@ object Ios5Colors {
     val SwitchHandleTop = Color(0xFFFCFCFC)
     val SwitchHandleBottom = Color(0xFFD0D0D0)
 
-    // ---- slider (PSD 442x44 @2x) ----
-    val SliderFillTop = Color(0xFF0D48A8)
-    val SliderFillBottom = Color(0xFF77ADF6)
-    val SliderTrackTop = Color(0xFF909090)
-    val SliderTrackBottom = Color(0xFFDEDEDE)
-    val SliderThumbTop = Color(0xFFFAFAFA)
-    val SliderThumbBottom = Color(0xFFA6A6A6)
+    // ---- slider (PSD youtube controls bar left / bar - right / handle) ----
+    val SliderFillTop = Color(0xFFCDDCF1)
+    val SliderFillUpper = Color(0xFF7DAEF5)
+    val SliderFillLower = Color(0xFF2D6FC6)
+    val SliderFillBottom = Color(0xFF3297EC)
+    val SliderTrackTop = Color(0xFFDADADA)
+    val SliderTrackShadow = Color(0xFFA6A6A6)
+    val SliderTrackUpper = Color(0xFFCCCCCC)
+    val SliderTrackBottom = Color(0xFFFFFFFF)
+    val SliderThumbTop = Color(0xFFFFFFFF)
+    val SliderThumbBottom = Color(0xFF8E8E8E)
 
     // ---- segmented control (PSD "grey tabs bar") ----
     val SegOnTop = Color(0xFF8D9BAF)
@@ -257,10 +261,17 @@ object Ios5Colors {
     val switchOffBrush = Brush.verticalGradient(0f to SwitchOffTop, 1f to SwitchOffBottom)
     val switchHandleBrush = Brush.verticalGradient(0f to SwitchHandleTop, 1f to SwitchHandleBottom)
 
-    val sliderFillBrush = Brush.verticalGradient(0f to SliderFillTop, 1f to SliderFillBottom)
+    val sliderFillBrush = Brush.verticalGradient(
+        0f to SliderFillTop,
+        0.495f to SliderFillUpper,
+        0.505f to SliderFillLower,
+        1f to SliderFillBottom,
+    )
     val sliderTrackBrush = Brush.verticalGradient(
         0f to SliderTrackTop,
-        0.5f to SliderTrackBottom,
+        0.19f to SliderTrackShadow,
+        0.495f to SliderTrackUpper,
+        0.505f to SliderTrackBottom,
         1f to SliderTrackBottom,
     )
     val sliderThumbBrush = Brush.verticalGradient(0f to SliderThumbTop, 1f to SliderThumbBottom)
@@ -326,9 +337,9 @@ object Ios5Dimens {
     val SwitchWidth = 78.dp
     val SwitchHeight = 28.dp
 
-    // slider (PSD 442x44 @2x)
+    // slider (PSD youtube controls: 36x16 @2x -> 18x8dp compact, 22x10dp standard)
     val SliderThumb = 22.dp
-    val SliderTrack = 11.dp
+    val SliderTrack = 10.dp
 
     // segmented (PSD 211x61 @2x)
     val SegmentHeight = 31.dp

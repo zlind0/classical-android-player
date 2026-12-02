@@ -81,8 +81,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -1502,7 +1504,7 @@ fun Ios5Loading() {
 }
 
 /**
- * iOS5 滑杆（PSD 442x44）：深顶浅底的蓝色左填充 + 银灰槽 + 白瓷圆钮。
+ * iOS5 滑杆（PSD youtube controls）：上下光泽分段蓝槽 + 白银槽 + 球面斜光镀铬旋钮。
  */
 @Composable
 fun Ios5Slider(
@@ -1536,7 +1538,7 @@ fun Ios5Slider(
     ) {
         val density = LocalDensity.current
         val thumbD = if (compact) 18.dp else Ios5Dimens.SliderThumb
-        val trackH = if (compact) 6.dp else Ios5Dimens.SliderTrack
+        val trackH = if (compact) 8.dp else Ios5Dimens.SliderTrack
         val thumbPx = with(density) { thumbD.toPx() }
         val wPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
         val centerX = thumbPx / 2 + frac * (wPx - thumbPx)
@@ -1570,46 +1572,182 @@ fun Ios5Slider(
                     },
                 ),
         ) {
-            // 槽：银灰渐变，两端圆形（PSD greybar 22px 高，端头半圆）
-            Box(
+            // 槽：Canvas 高度必须严格等于 trackH，让 sliderTrackBrush / sliderFillBrush 的 0.50 光泽分界准确落在轨道正中
+            Canvas(
                 Modifier.align(Alignment.CenterStart)
                     .fillMaxWidth()
-                    .height(trackH)
-                    .clip(RoundedCornerShape(trackH / 2))
-                    .background(Ios5Colors.sliderTrackBrush)
-                    .border(1.dp, Color(0xFF8E8E8E), RoundedCornerShape(trackH / 2)),
-            )
-            // 左半蓝填充（深顶浅底），左端同样圆形
-            if (centerX > 1f) {
-                Box(
-                    Modifier.align(Alignment.CenterStart)
-                        .height(trackH)
-                        .width(with(density) { centerX.toDp() })
-                        .clip(RoundedCornerShape(trackH / 2))
-                        .background(Ios5Colors.sliderFillBrush),
-                )
+                    .height(trackH),
+            ) {
+                val r = size.height / 2f
+                val pillPath = Path().apply {
+                    addRoundRect(RoundRect(0f, 0f, size.width, size.height, CornerRadius(r, r)))
+                }
+                val borderStroke = 1.5.dp.toPx()
+                clipPath(pillPath) {
+                    drawRect(brush = Ios5Colors.sliderTrackBrush)
+                    drawPath(
+                        path = pillPath,
+                        color = Color(0xFF8E8E8E).copy(alpha = 0.70f),
+                        style = Stroke(width = borderStroke),
+                    )
+                    if (centerX > 1f) {
+                        clipRect(right = centerX.coerceAtMost(size.width)) {
+                            drawRect(brush = Ios5Colors.sliderFillBrush)
+                            drawPath(
+                                path = pillPath,
+                                brush = Brush.verticalGradient(
+                                    0f to Color(0xFF4E8AD5).copy(alpha = 0.65f),
+                                    1f to Color(0xFF1A4E9E).copy(alpha = 0.65f),
+                                ),
+                                style = Stroke(width = borderStroke),
+                            )
+                        }
+                    }
+                }
             }
-            // 圆钮：白瓷渐变 + 阴影
+            // 圆钮：不用硬件 clip(CircleShape) / shadow() 以免在深色界面产生锯齿白边，改用离屏抗锯齿遮罩 + 解析径向阴影
+            val thumbPad = if (compact) 3.dp else 4.dp
+            val padPx = with(density) { thumbPad.toPx() }
             Box(
                 Modifier.align(Alignment.CenterStart)
-                    .offset { IntOffset((centerX - thumbPx / 2).roundToInt(), 0) }
-                    .size(thumbD)
-                    .shadow(2.dp, CircleShape)
-                    .clip(CircleShape)
-                    .background(Ios5Colors.sliderThumbBrush)
-                    .border(1.dp, Color(0xFF8E8E8E), CircleShape),
+                    .offset { IntOffset((centerX - thumbPx / 2 - padPx).roundToInt(), 0) }
+                    .size(thumbD + thumbPad * 2),
             ) {
-                Box(
-                    Modifier.fillMaxSize().background(
-                        Brush.verticalGradient(
-                            0f to Color.White.copy(alpha = 0.75f),
-                            0.45f to Color.Transparent,
-                        ),
-                    ),
-                )
+                Canvas(Modifier.fillMaxSize()) {
+                    drawIos5SliderThumbOuter(radius = thumbPx / 2f, shadowSpread = padPx)
+                }
+                Canvas(
+                    Modifier.fillMaxSize()
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen },
+                ) {
+                    drawIos5SliderThumbInner(radius = thumbPx / 2f)
+                }
             }
         }
     }
+}
+
+private fun DrawScope.drawIos5SliderThumbOuter(radius: Float, shadowSpread: Float) {
+    val shadowCenter = Offset(center.x, center.y + 0.375.dp.toPx())
+    val shadowRadius = radius + shadowSpread * 0.5f
+    val rimFrac = (radius / shadowRadius).coerceIn(0.5f, 0.95f)
+    drawCircle(
+        brush = Brush.radialGradient(
+            0f to Color.Black.copy(alpha = 0.24f),
+            rimFrac to Color.Black.copy(alpha = 0.20f),
+            (rimFrac + (1f - rimFrac) * 0.45f) to Color.Black.copy(alpha = 0.08f),
+            1f to Color.Transparent,
+            center = shadowCenter,
+            radius = shadowRadius,
+        ),
+        center = shadowCenter,
+        radius = shadowRadius,
+    )
+    drawCircle(
+        brush = Brush.verticalGradient(
+            0f to Color(0xFF9A9A9A),
+            1f to Color(0xFF5C5C5C),
+            startY = center.y - radius,
+            endY = center.y + radius,
+        ),
+        radius = radius,
+    )
+    drawCircle(
+        color = Color.Black.copy(alpha = 0.22f),
+        radius = radius,
+        style = Stroke(width = 0.5.dp.toPx()),
+    )
+}
+
+private fun DrawScope.drawIos5SliderThumbInner(radius: Float) {
+    val borderW = 0.85.dp.toPx()
+    val innerR = (radius - borderW).coerceAtLeast(1f)
+    val r = innerR
+    val cx = center.x
+    val cy = center.y
+
+    // 1) 上半部白瓷球面径向底色，同时建立离屏层的精确抗锯齿圆形 alpha 蒙版
+    drawCircle(
+        brush = Brush.radialGradient(
+            0f to Color(0xFFFCFCFC),
+            0.55f to Color(0xFFF2F2F2),
+            0.85f to Color(0xFFD4D4D4),
+            1f to Color(0xFFB8B8B8),
+            center = Offset(cx - 0.18f * r, cy - 0.22f * r),
+            radius = 1.35f * r,
+        ),
+        radius = innerR,
+    )
+
+    // 2) 右下弧形镀铬反射区与柔和斜向暗折（通过 SrcAtop 严格限制在底圆 alpha 内）
+    val startPt = Offset(cx - 0.85f * r, cy + 0.60f * r)
+    val ctrlPt = Offset(cx - 0.08f * r, cy - 0.20f * r)
+    val endPt = Offset(cx + 0.88f * r, cy - 0.45f * r)
+    val lowerRightPath = Path().apply {
+        moveTo(startPt.x, startPt.y)
+        quadraticTo(ctrlPt.x, ctrlPt.y, endPt.x, endPt.y)
+        lineTo(cx + 1.2f * r, cy - 0.45f * r)
+        lineTo(cx + 1.2f * r, cy + 1.2f * r)
+        lineTo(cx - 1.2f * r, cy + 1.2f * r)
+        close()
+    }
+    val horizonCurve = Path().apply {
+        moveTo(startPt.x, startPt.y)
+        quadraticTo(ctrlPt.x, ctrlPt.y, endPt.x, endPt.y)
+    }
+    clipPath(lowerRightPath) {
+        drawRect(
+            brush = Brush.linearGradient(
+                0f to Color(0xFF808080),
+                0.18f to Color(0xFFA2A2A2),
+                0.50f to Color(0xFFCCCCCC),
+                0.78f to Color(0xFFF0F0F0),
+                0.94f to Color(0xFFFAFAFA),
+                1f to Color(0xFFDCDCDC),
+                start = Offset(cx - 0.10f * r, cy - 0.18f * r),
+                end = Offset(cx + 0.12f * r, cy + 0.88f * r),
+            ),
+            blendMode = BlendMode.SrcAtop,
+        )
+        drawPath(
+            path = horizonCurve,
+            brush = Brush.linearGradient(
+                0f to Color(0xFF5A5A5A),
+                1f to Color(0xFF929292),
+                start = Offset(cx - 0.72f * r, cy + 0.55f * r),
+                end = Offset(cx + 0.75f * r, cy - 0.38f * r),
+            ),
+            alpha = 0.72f,
+            style = Stroke(width = r * 0.18f),
+            blendMode = BlendMode.SrcAtop,
+        )
+        drawPath(
+            path = horizonCurve,
+            brush = Brush.linearGradient(
+                0f to Color(0xFF4E4E4E),
+                1f to Color(0xFF828282),
+                start = Offset(cx - 0.72f * r, cy + 0.55f * r),
+                end = Offset(cx + 0.75f * r, cy - 0.38f * r),
+            ),
+            alpha = 0.72f,
+            style = Stroke(width = r * 0.07f),
+            blendMode = BlendMode.SrcAtop,
+        )
+    }
+
+    // 3) 内圈高光金属环
+    val rimW = r * 0.14f
+    drawCircle(
+        brush = Brush.verticalGradient(
+            0f to Color(0xFFEBEBEB).copy(alpha = 0.50f),
+            1f to Color(0xFFD6D6D6).copy(alpha = 0.50f),
+            startY = cy - r,
+            endY = cy + r,
+        ),
+        radius = r - rimW / 2f,
+        style = Stroke(width = rimW),
+        blendMode = BlendMode.SrcAtop,
+    )
 }
 
 @Composable

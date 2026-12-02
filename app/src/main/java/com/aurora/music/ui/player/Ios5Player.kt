@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.media.AudioManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -68,12 +69,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -591,8 +599,12 @@ fun Ios5PlayerPage(
         }
 
         // 黑底：走带键 + 音量，高度 = 最小高度 + 分到的富余，控件收拢居中
+        // 音量行左隙 / 音量与投屏隙 / 投屏与右隙 三者等宽（原最宽右隙 29.5dp * 1.2 = 35.4dp）
+        val airplayVisualInset = 9.5.dp
+        val volumeGap = 35.4.dp
+        val airplayEdgeGap = volumeGap - airplayVisualInset
         Column(
-            Modifier.fillMaxWidth().background(iPodBlack).padding(horizontal = 20.dp)
+            Modifier.fillMaxWidth().background(iPodBlack)
                 .padding(
                     top = 8.dp + bottomExtra / 2,
                     bottom = 18.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + bottomExtra / 2,
@@ -601,23 +613,57 @@ fun Ios5PlayerPage(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(
-                Modifier.fillMaxWidth(),
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
-                Icon(
-                    Icons.Filled.SkipPrevious, "上一首", tint = Color.White,
-                    modifier = Modifier.size(52.dp).clip(CircleShape).clickable(onClick = onPrevious).padding(8.dp),
-                )
-                Icon(
-                    if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                    if (state.isPlaying) "暂停" else "播放", tint = Color.White,
-                    modifier = Modifier.size(72.dp).clip(CircleShape).clickable(onClick = onTogglePlay).padding(8.dp),
-                )
-                Icon(
-                    Icons.Filled.SkipNext, "下一首", tint = Color.White,
-                    modifier = Modifier.size(52.dp).clip(CircleShape).clickable(onClick = onNext).padding(8.dp),
-                )
+                Box(
+                    Modifier.size(width = 56.dp, height = 52.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onPrevious)
+                        .semantics {
+                            contentDescription = "上一首"
+                            role = Role.Button
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Ios5SkipIcon(
+                        forward = false,
+                        modifier = Modifier.size(width = 36.dp, height = 25.5.dp),
+                    )
+                }
+                Box(
+                    Modifier.size(72.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onTogglePlay)
+                        .semantics {
+                            contentDescription = if (state.isPlaying) "暂停" else "播放"
+                            role = Role.Button
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Ios5PlayPauseIcon(
+                        playing = state.isPlaying,
+                        modifier = Modifier
+                            .size(width = 34.dp, height = 30.5.dp)
+                            .padding(start = if (state.isPlaying) 0.dp else 1.5.dp),
+                    )
+                }
+                Box(
+                    Modifier.size(width = 56.dp, height = 52.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onNext)
+                        .semantics {
+                            contentDescription = "下一首"
+                            role = Role.Button
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Ios5SkipIcon(
+                        forward = true,
+                        modifier = Modifier.size(width = 36.dp, height = 25.5.dp),
+                    )
+                }
             }
             Spacer(Modifier.height(12.dp))
             // 音量条：最右侧是投屏 airplay 键，常驻显示（网页没连上时也要能看到/长按拿网址）。
@@ -643,7 +689,9 @@ fun Ios5PlayerPage(
                 if (!gainControl) volume = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()
             }
             Row(
-                Modifier.fillMaxWidth().height(52.dp),
+                Modifier.fillMaxWidth()
+                    .height(52.dp)
+                    .padding(start = volumeGap, end = if (mode.isReceive) volumeGap else airplayEdgeGap),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (gainControl) {
@@ -670,6 +718,7 @@ fun Ios5PlayerPage(
                 // 和上一首/下一首同尺寸。点按/长按都打开投屏选择卡（本机 / 浏览器 / 附近设备）。
                 // 接收端模式没有投屏键：这台设备正在播别人的内容，避免误开本地投屏。
                 if (!mode.isReceive) {
+                    Spacer(Modifier.width(airplayEdgeGap))
                     Icon(
                         Icons.Filled.Airplay,
                         when {
@@ -701,6 +750,7 @@ fun Ios5PlayerPage(
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     modifier = Modifier.fillMaxWidth()
+                        .padding(horizontal = 20.dp)
                         .padding(top = captionPadTop, bottom = captionPadBottom),
                 )
             }
@@ -875,6 +925,95 @@ internal fun Ios5ExitCastButton(onClick: () -> Unit) {
             tint = Color.White,
             modifier = Modifier.size(20.dp),
         )
+    }
+}
+
+/**
+ * iOS5 走带切歌图标（PSD youtube controls #667 'start' / #668 'end'，62.0 x 43.92）：
+ * 竖条 + 两枚紧贴的锐角双三角，带 PSD 上方 0.5dp 暗影。
+ */
+@Composable
+private fun Ios5SkipIcon(
+    forward: Boolean,
+    modifier: Modifier = Modifier,
+    color: Color = Color.White,
+) {
+    Canvas(modifier) {
+        val vw = 62f
+        val vh = 43.92f
+        val s = minOf(size.width / vw, size.height / vh)
+        val ox = (size.width - vw * s) / 2f
+        val oy = (size.height - vh * s) / 2f
+        val path = Path().apply {
+            fun addTri(tipX: Float, baseX: Float) {
+                moveTo(ox + tipX * s, oy + 21.96f * s)
+                lineTo(ox + baseX * s, oy)
+                lineTo(ox + baseX * s, oy + vh * s)
+                close()
+            }
+            fun addBar(x0: Float, x1: Float) {
+                moveTo(ox + x0 * s, oy)
+                lineTo(ox + x1 * s, oy)
+                lineTo(ox + x1 * s, oy + vh * s)
+                lineTo(ox + x0 * s, oy + vh * s)
+                close()
+            }
+            addBar(0f, 8f)
+            addTri(12.25f, 36.08f)
+            addTri(38.17f, 62f)
+        }
+        val shadowDy = -0.5.dp.toPx()
+        val shadowColor = Color.Black.copy(alpha = 0.50f)
+        if (forward) {
+            withTransform({ scale(-1f, 1f, center) }) {
+                translate(top = shadowDy) { drawPath(path, shadowColor) }
+                drawPath(path, color)
+            }
+        } else {
+            translate(top = shadowDy) { drawPath(path, shadowColor) }
+            drawPath(path, color)
+        }
+    }
+}
+
+/**
+ * iOS5 走带播放/暂停图标（PSD youtube controls #669 'play'，57.92 x 52.08）：
+ * 锐角直角三角播放键 / 双锐角竖条暂停键，带 PSD 上方 0.5dp 暗影。
+ */
+@Composable
+private fun Ios5PlayPauseIcon(
+    playing: Boolean,
+    modifier: Modifier = Modifier,
+    color: Color = Color.White,
+) {
+    Canvas(modifier) {
+        val vw = 57.92f
+        val vh = 52.08f
+        val s = minOf(size.width / vw, size.height / vh)
+        val ox = (size.width - vw * s) / 2f
+        val oy = (size.height - vh * s) / 2f
+        val path = Path().apply {
+            if (playing) {
+                fun addBar(x0: Float, x1: Float) {
+                    moveTo(ox + x0 * s, oy)
+                    lineTo(ox + x1 * s, oy)
+                    lineTo(ox + x1 * s, oy + vh * s)
+                    lineTo(ox + x0 * s, oy + vh * s)
+                    close()
+                }
+                addBar(5.96f, 21.96f)
+                addBar(35.96f, 51.96f)
+            } else {
+                moveTo(ox, oy)
+                lineTo(ox, oy + vh * s)
+                lineTo(ox + vw * s, oy + 26.04f * s)
+                close()
+            }
+        }
+        translate(top = -0.5.dp.toPx()) {
+            drawPath(path, Color.Black.copy(alpha = 0.50f))
+        }
+        drawPath(path, color)
     }
 }
 
