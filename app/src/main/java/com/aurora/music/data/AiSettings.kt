@@ -131,7 +131,7 @@ data class AiTaskPrefs(
     val onlineEnabled: Boolean = false,
     val preferOnline: Boolean = false,
     val onlineConfigId: String = OnlineLlmConfig.DEFAULT_ID,
-    val maxTokens: Int = 1024,
+    val maxTokens: Int = 20_000,
     val temperature: Float = 0.3f,
     /** 有声书翻译：直接听音频 or 先本地 ASR 再翻译文字。 */
     val translationMode: String = AiTranslationMode.DIRECT_AUDIO,

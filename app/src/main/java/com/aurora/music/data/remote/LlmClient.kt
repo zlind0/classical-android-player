@@ -85,7 +85,7 @@ class LlmClient {
         model: String,
         system: String,
         user: String,
-        maxTokens: Int = 4000,
+        maxTokens: Int = 20_000,
         temperature: Float = 0.7f,
         onDelta: (String) -> Boolean,
     ) = chatStream(
@@ -106,7 +106,7 @@ class LlmClient {
         apiKey: String,
         model: String,
         messages: List<ChatMessage>,
-        maxTokens: Int = 4000,
+        maxTokens: Int = 20_000,
         temperature: Float = 0.7f,
         onDelta: (String) -> Boolean,
     ) = withContext(Dispatchers.IO) {
@@ -165,7 +165,7 @@ class LlmClient {
         model: String,
         prompt: String,
         wavBytes: ByteArray,
-        maxTokens: Int = 1024,
+        maxTokens: Int = 20_000,
         temperature: Float = 0.3f,
         onToken: (String) -> Unit,
     ): String = withContext(Dispatchers.IO) {

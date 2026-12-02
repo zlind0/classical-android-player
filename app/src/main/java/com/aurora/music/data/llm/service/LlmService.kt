@@ -337,7 +337,7 @@ class LlmService : Service() {
     }
 
     private fun prefsFrom(data: Bundle) = LlmGenerationPrefs(
-        maxOutputTokens = data.getInt(LlmProtocol.KEY_MAX_OUTPUT_TOKENS, 1024),
+        maxOutputTokens = data.getInt(LlmProtocol.KEY_MAX_OUTPUT_TOKENS, 20_000),
         contextTokens = data.getInt(LlmProtocol.KEY_CONTEXT_TOKENS, 8192),
         topK = data.getInt(LlmProtocol.KEY_TOP_K, 64),
         topP = data.getFloat(LlmProtocol.KEY_TOP_P, 0.95f),

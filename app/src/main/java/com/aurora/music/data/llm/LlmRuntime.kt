@@ -353,7 +353,7 @@ class LlmRuntime(private val context: Context) {
 
 /** 一次生成用到的采样 / 长度参数（从设置页快照过来，避免会话中途变化）。 */
 data class LlmGenerationPrefs(
-    val maxOutputTokens: Int = 1024,
+    val maxOutputTokens: Int = 20_000,
     val contextTokens: Int = 8192,
     val topK: Int = 64,
     val topP: Float = 0.95f,

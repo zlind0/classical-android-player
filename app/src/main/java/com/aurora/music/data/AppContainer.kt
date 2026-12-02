@@ -778,8 +778,9 @@ class AppContainer(context: Context) {
             runCatching { settingsStore.migrateSubtitleThreads() }
         }
         scope.launch {
-            // 歌曲名翻译最大输出 token 默认值 1024 → 10000（只搬一次）。
+            // 歌曲名翻译最大输出 token 默认值 1024 → 10000 → 100000（只搬一次）。
             runCatching { settingsStore.migrateSongTranslationMaxTokens() }
+            runCatching { settingsStore.migrateSongTranslationMaxTokensV3() }
             // 歌曲介绍最大输出 token 默认值 4000 → 100000（只搬一次）。
             runCatching { settingsStore.migrateSongIntroMaxTokens() }
         }

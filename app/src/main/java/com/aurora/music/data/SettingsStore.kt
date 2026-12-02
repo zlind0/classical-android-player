@@ -525,6 +525,7 @@ class SettingsStore(private val context: Context) {
         val AI_TASKS = stringPreferencesKey("ai_tasks")
         /** 歌曲名翻译最大输出 token 默认值 1024 → 10000 的一次性迁移标记。 */
         val SONG_TRANSLATION_MAX_TOKENS_V2 = booleanPreferencesKey("song_translation_max_tokens_v2")
+        val SONG_TRANSLATION_MAX_TOKENS_V3 = booleanPreferencesKey("song_translation_max_tokens_v3")
         /** 歌曲介绍最大输出 token 默认值 4000 → 100000 的一次性迁移标记。 */
         val SONG_INTRO_MAX_TOKENS_V2 = booleanPreferencesKey("song_intro_max_tokens_v2")
         /** 曲库翻译模式开关：跨页面、跨启动保持。 */
@@ -1280,7 +1281,7 @@ class SettingsStore(private val context: Context) {
     suspend fun setSubtitleSource(v: String) = context.dataStore.edit { it[Keys.SUB_SOURCE] = v.trim() }
 
     /**
-     * 歌曲名翻译最大输出 token 默认值 1024 → 10000。只在用户没主动改过
+     * 歌曲名翻译最大输出 token 默认值 1024 → 100000。只在用户没主动改过
      * （存的还是旧默认 1024）时搬一次；改过其它值的不动。
      */
     suspend fun migrateSongTranslationMaxTokens() {
@@ -1288,9 +1289,23 @@ class SettingsStore(private val context: Context) {
         if (p[Keys.SONG_TRANSLATION_MAX_TOKENS_V2] == true) return
         val task = aiTasks.first()[AiTaskId.SONG_NAME_TRANSLATION]
         if (task != null && task.maxTokens == 1024) {
-            setAiTask(AiTaskId.SONG_NAME_TRANSLATION, task.copy(maxTokens = 10000))
+            setAiTask(AiTaskId.SONG_NAME_TRANSLATION, task.copy(maxTokens = MAX_OUTPUT_TOKENS_LIMIT))
         }
         context.dataStore.edit { it[Keys.SONG_TRANSLATION_MAX_TOKENS_V2] = true }
+    }
+
+    /**
+     * 歌曲名翻译最大输出 token 默认值 10000 → 100000（上一版默认值）。
+     * 只搬存的还是旧默认 10000 的条目；用户改过其它值的不动。
+     */
+    suspend fun migrateSongTranslationMaxTokensV3() {
+        val p = context.dataStore.data.first()
+        if (p[Keys.SONG_TRANSLATION_MAX_TOKENS_V3] == true) return
+        val task = aiTasks.first()[AiTaskId.SONG_NAME_TRANSLATION]
+        if (task != null && task.maxTokens == 10_000) {
+            setAiTask(AiTaskId.SONG_NAME_TRANSLATION, task.copy(maxTokens = MAX_OUTPUT_TOKENS_LIMIT))
+        }
+        context.dataStore.edit { it[Keys.SONG_TRANSLATION_MAX_TOKENS_V3] = true }
     }
 
     /**
@@ -1317,7 +1332,7 @@ class SettingsStore(private val context: Context) {
         /** 目标翻译时长（秒）：把 VAD 片段尽量拼到这么长，最大 30（Gemma 音频上限） */
         val targetAudioSec: Int = 30,
         /** 单段译文最大输出 token */
-        val maxOutputTokens: Int = 1024,
+        val maxOutputTokens: Int = 20_000,
         /** 模型上下文长度 */
         val contextTokens: Int = 8192,
         /** 采样温度：翻译任务用低温 */
@@ -1337,7 +1352,7 @@ class SettingsStore(private val context: Context) {
             modelId = p[Keys.LLM_MODEL_ID] ?: "",
             source = p[Keys.LLM_SOURCE] ?: "mirror",
             targetAudioSec = (p[Keys.LLM_TARGET_AUDIO_SEC] ?: 30).coerceIn(5, 30),
-            maxOutputTokens = (p[Keys.LLM_MAX_OUTPUT_TOKENS] ?: 1024).coerceIn(128, MAX_OUTPUT_TOKENS_LIMIT),
+            maxOutputTokens = (p[Keys.LLM_MAX_OUTPUT_TOKENS] ?: 20_000).coerceIn(128, MAX_OUTPUT_TOKENS_LIMIT),
             contextTokens = (p[Keys.LLM_CONTEXT_TOKENS] ?: 8192).coerceIn(2048, 32768),
             temperature = (p[Keys.LLM_TEMPERATURE] ?: 0.3f).coerceIn(0f, 2f),
             useGpu = p[Keys.LLM_USE_GPU] ?: true,
@@ -1466,7 +1481,7 @@ class SettingsStore(private val context: Context) {
             localEnabled = true,
             onlineEnabled = false,
             preferOnline = false,
-            maxTokens = 1024,
+            maxTokens = 20_000,
             temperature = 0f,
             lookAheadSec = (p[Keys.SUB_LOOKAHEAD_SEC] ?: 60).coerceIn(20, 300),
             threads = (p[Keys.SUB_THREADS] ?: 4).coerceIn(1, 6),
@@ -1475,7 +1490,7 @@ class SettingsStore(private val context: Context) {
             localEnabled = true,
             onlineEnabled = false,
             preferOnline = false,
-            maxTokens = (p[Keys.LLM_MAX_OUTPUT_TOKENS] ?: 1024).coerceIn(128, MAX_OUTPUT_TOKENS_LIMIT),
+            maxTokens = (p[Keys.LLM_MAX_OUTPUT_TOKENS] ?: 20_000).coerceIn(128, MAX_OUTPUT_TOKENS_LIMIT),
             temperature = (p[Keys.LLM_TEMPERATURE] ?: 0.3f).coerceIn(0f, 2f),
             translationMode = AiTranslationMode.DIRECT_AUDIO,
             targetLanguage = p[Keys.LLM_TARGET_LANGUAGE] ?: "简体中文",
@@ -1502,14 +1517,14 @@ class SettingsStore(private val context: Context) {
             localEnabled = true,
             onlineEnabled = false,
             preferOnline = false,
-            maxTokens = 2048,
+            maxTokens = 20_000,
             temperature = 0.3f,
         )
         AiTaskId.SONG_NAME_TRANSLATION -> AiTaskPrefs(
             localEnabled = true,
             onlineEnabled = false,
             preferOnline = false,
-            maxTokens = 10000,
+            maxTokens = MAX_OUTPUT_TOKENS_LIMIT,
             temperature = 0.2f,
             targetLanguage = "简体中文",
             localBatchSize = 10,
