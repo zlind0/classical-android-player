@@ -98,10 +98,12 @@ fun Ios5SwitchRow(
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, color = Ios5Colors.TextPrimary, fontSize = Ios5Type.CellTitle, fontWeight = FontWeight.Bold, fontFamily = Ios5Sans, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (subtitle.isNotBlank()) {
-                Text(subtitle, color = Ios5Colors.TextSecondary, fontSize = 13.sp, fontFamily = Ios5Sans, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        ScaledListText {
+            Column(Modifier.weight(1f)) {
+                Text(title, color = Ios5Colors.TextPrimary, fontSize = Ios5Type.CellTitle, fontWeight = FontWeight.Bold, fontFamily = Ios5Sans, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (subtitle.isNotBlank()) {
+                    Text(subtitle, color = Ios5Colors.TextSecondary, fontSize = 13.sp, fontFamily = Ios5Sans, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
         Spacer(Modifier.width(10.dp))
@@ -223,15 +225,20 @@ fun Ios5SliderRow(
     value: Float,
     range: ClosedFloatingPointRange<Float>,
     steps: Int = 0,
+    /** “更大字体”自己的滑杆不跟随字号放大，避免拖动时行高变化导致轨道跳动。 */
+    scaleText: Boolean = true,
     // 刻意放 onValueChange 前面：尾随 lambda 永远绑定 onValueChange，历史调用方零改动。
     onValueChangeFinished: () -> Unit = {},
     onValueChange: (Float) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, color = Ios5Colors.TextPrimary, fontSize = Ios5Type.CellTitle, fontWeight = FontWeight.Bold, fontFamily = Ios5Sans, modifier = Modifier.weight(1f))
-            Text(valueLabel, color = Ios5Colors.TextSecondary, fontSize = Ios5Type.CellDetail, fontFamily = Ios5Sans)
+        val label: @Composable () -> Unit = {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, color = Ios5Colors.TextPrimary, fontSize = Ios5Type.CellTitle, fontWeight = FontWeight.Bold, fontFamily = Ios5Sans, modifier = Modifier.weight(1f))
+                Text(valueLabel, color = Ios5Colors.TextSecondary, fontSize = Ios5Type.CellDetail, fontFamily = Ios5Sans)
+            }
         }
+        if (scaleText) ScaledListText(label) else label()
         Ios5Slider(
             value = value,
             onValueChange = onValueChange,
@@ -280,21 +287,23 @@ fun Ios5CheckRow(
     checked: Boolean,
     onClick: () -> Unit,
 ) {
-    Row(
-        Modifier.fillMaxWidth()
-            .heightIn(min = Ios5Dimens.CellHeight)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, color = Ios5Colors.TextPrimary, fontSize = Ios5Type.CellTitle, fontWeight = FontWeight.Bold, fontFamily = Ios5Sans, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (subtitle.isNotBlank()) {
-                Text(subtitle, color = Ios5Colors.TextSecondary, fontSize = 13.sp, fontFamily = Ios5Sans, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    ScaledListText {
+        Row(
+            Modifier.fillMaxWidth()
+                .heightIn(min = Ios5Dimens.CellHeight)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(title, color = Ios5Colors.TextPrimary, fontSize = Ios5Type.CellTitle, fontWeight = FontWeight.Bold, fontFamily = Ios5Sans, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (subtitle.isNotBlank()) {
+                    Text(subtitle, color = Ios5Colors.TextSecondary, fontSize = 13.sp, fontFamily = Ios5Sans, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
             }
-        }
-        if (checked) {
-            Text("✓", color = Ios5Colors.IosBlue, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            if (checked) {
+                Text("✓", color = Ios5Colors.IosBlue, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            }
         }
     }
 }
@@ -309,7 +318,9 @@ fun Ios5TextRow(
     onValueChange: (String) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-        Text(title, color = Ios5Colors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        ScaledListText {
+            Text(title, color = Ios5Colors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        }
         Spacer(Modifier.height(6.dp))
         TextField(
             value = value,
@@ -344,7 +355,9 @@ fun Ios5SegmentRow(
     onSelect: (Int) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
-        Text(title, color = Ios5Colors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, fontFamily = Ios5Sans)
+        ScaledListText {
+            Text(title, color = Ios5Colors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, fontFamily = Ios5Sans)
+        }
         Spacer(Modifier.height(8.dp))
         Row(
             Modifier.fillMaxWidth()

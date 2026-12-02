@@ -41,6 +41,7 @@ import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.Ios5SegmentRow
 import com.aurora.music.ui.ios5.Ios5SettingsPage
 import com.aurora.music.ui.ios5.Ios5StaticText
+import com.aurora.music.ui.ios5.ScaledListText
 import com.aurora.music.ui.ios5.ios5FootNote
 import com.aurora.music.ui.ios5.ios5Rows
 import com.aurora.music.ui.ios5.ios5Section
@@ -187,16 +188,18 @@ private fun StatCell(value: String, label: String, modifier: Modifier) {
 
 @Composable
 private fun RankRowIos5(rank: Int, item: RankedItem, circle: Boolean, unknown: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("$rank", color = Ios5Colors.TextSecondary, fontSize = 16.sp, fontWeight = FontWeight.Black, modifier = Modifier.width(28.dp))
-        Artwork(item.artworkUrl, accentFor(item.id.ifBlank { item.name }), Modifier.size(44.dp), corner = if (circle) 44.dp else 6.dp)
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text(translatedText(item.name.ifBlank { unknown }), color = Ios5Colors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(translatedText(item.subtitle), color = Ios5Colors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Box(Modifier.clip(RoundedCornerShape(50)).background(Ios5Colors.IosBlue.copy(alpha = 0.14f)).padding(horizontal = 10.dp, vertical = 4.dp)) {
-            Text("${item.count}×", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Ios5Colors.IosBlue)
+    ScaledListText {
+        Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("$rank", color = Ios5Colors.TextSecondary, fontSize = 16.sp, fontWeight = FontWeight.Black, modifier = Modifier.width(28.dp))
+            Artwork(item.artworkUrl, accentFor(item.id.ifBlank { item.name }), Modifier.size(44.dp), corner = if (circle) 44.dp else 6.dp)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(translatedText(item.name.ifBlank { unknown }), color = Ios5Colors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(translatedText(item.subtitle), color = Ios5Colors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Box(Modifier.clip(RoundedCornerShape(50)).background(Ios5Colors.IosBlue.copy(alpha = 0.14f)).padding(horizontal = 10.dp, vertical = 4.dp)) {
+                Text("${item.count}×", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Ios5Colors.IosBlue)
+            }
         }
     }
 }

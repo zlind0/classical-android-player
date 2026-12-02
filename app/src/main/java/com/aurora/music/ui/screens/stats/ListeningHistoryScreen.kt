@@ -30,6 +30,7 @@ import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5Empty
 import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.Ios5SettingsPage
+import com.aurora.music.ui.ios5.ScaledListText
 import com.aurora.music.ui.ios5.ios5Rows
 import com.aurora.music.ui.songtranslation.prefetchTranslations
 import com.aurora.music.ui.songtranslation.translatedText
@@ -65,17 +66,19 @@ fun ListeningHistoryScreen(contentPadding: PaddingValues, onBack: () -> Unit, on
         grouped.forEach { (day, events) ->
             item { Ios5SectionTitle(day) }
             ios5Rows(events, key = { "${it.timestamp}-${it.songId}" }) { _, e ->
-                Row(
-                    Modifier.fillMaxWidth().clickable { onPlay(e.songId) }.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Artwork(e.artworkUrl, accentFor(e.songId), Modifier.size(44.dp), corner = 6.dp)
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
+                ScaledListText {
+                    Row(
+                        Modifier.fillMaxWidth().clickable { onPlay(e.songId) }.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Artwork(e.artworkUrl, accentFor(e.songId), Modifier.size(44.dp), corner = 6.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
                             Text(translatedText(e.title), color = Ios5Colors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(translatedText(e.artist), color = Ios5Colors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(translatedText(e.artist), color = Ios5Colors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Text(timeFmt.format(Date(e.timestamp)), color = Ios5Colors.TextSecondary, fontSize = 13.sp)
                     }
-                    Text(timeFmt.format(Date(e.timestamp)), color = Ios5Colors.TextSecondary, fontSize = 13.sp)
                 }
             }
         }

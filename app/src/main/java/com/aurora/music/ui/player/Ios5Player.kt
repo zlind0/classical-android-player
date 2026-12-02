@@ -113,6 +113,7 @@ import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5Sans
 import com.aurora.music.ui.ios5.Ios5Slider
 import com.aurora.music.ui.ios5.Ios5SliderRow
+import com.aurora.music.ui.theme.LocalListTextScale
 import com.aurora.music.viewmodel.PlayerUiState
 import com.aurora.music.viewmodel.RepeatMode
 import kotlin.math.roundToInt
@@ -240,6 +241,7 @@ private fun Ios5PlayerTopBar(
     modifier: Modifier = Modifier,
     trailing: @Composable () -> Unit,
 ) {
+    val metaScale = LocalListTextScale.current
     val gapPx = with(LocalDensity.current) { 6.dp.roundToPx() }
     Layout(
         modifier = modifier,
@@ -251,7 +253,8 @@ private fun Ios5PlayerTopBar(
                 Text(
                     artist.ifBlank { " " },
                     color = Color(0xFF9AA0AB),
-                    fontSize = 13.sp,
+                    fontSize = (13f * metaScale).sp,
+                    lineHeight = (16f * metaScale).sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = Ios5Sans,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
@@ -369,8 +372,10 @@ fun Ios5PlayerPage(
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         // 标题文本区固定高度：从艺人行(44→36)与底部空隙(8→4)省出 12dp 全给标题区，
         // 单/双行共用同一高度，标题栏不随 merged 变化。36(艺人行) + 46(标题区) + 4 + 1(分割线) = 87
-        val titleAreaH = 46.dp
-        val topBase = statusTop + 87.dp
+        val metaScale = LocalListTextScale.current
+        val topBarH = (36f * metaScale).dp
+        val titleAreaH = (46f * metaScale).dp
+        val topBase = statusTop + topBarH + titleAreaH + 4.dp + 1.dp
         val grayBase = 100.dp
         // 底栏最小高度必须和它真正的内容一致：上内边距 8 + 走带行 72 + 间隔 12 + 音量行 52
         // + 下内边距 18 = 162，再加 1dp 分割线。原来写 144 会少 19dp，而 Column 是"最后一个
@@ -400,7 +405,7 @@ fun Ios5PlayerPage(
                 artist = translatedText(song.artist),
                 backLabel = backLabel,
                 onCollapse = onCollapse,
-                modifier = Modifier.fillMaxWidth().height(36.dp + third).padding(horizontal = 8.dp),
+                modifier = Modifier.fillMaxWidth().height(topBarH + third).padding(horizontal = 8.dp),
             ) {
                 if (mode.isReceive) {
                     Ios5ExitCastButton(onClick = { onExitCast?.invoke() })
@@ -451,7 +456,7 @@ fun Ios5PlayerPage(
                         MarqueeText(
                             translatedText(merged.first),
                             color = Color.White,
-                            fontSize = 15.sp, lineHeight = 19.sp,
+                            fontSize = (15f * metaScale).sp, lineHeight = (19f * metaScale).sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = Ios5Sans,
                             modifier = Modifier.fillMaxWidth(),
@@ -460,7 +465,7 @@ fun Ios5PlayerPage(
                         MarqueeText(
                             translatedText(merged.second.ifBlank { song.title }),
                             color = Color(0xFFB9BEC7),
-                            fontSize = 12.sp, lineHeight = 16.sp,
+                            fontSize = (12f * metaScale).sp, lineHeight = (16f * metaScale).sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = Ios5Sans,
                             modifier = Modifier.fillMaxWidth(),
@@ -469,7 +474,7 @@ fun Ios5PlayerPage(
                 } else {
                     MarqueeText(
                         translatedText(song.title.ifBlank { "未在播放" }),
-                        color = Color.White, fontSize = 19.sp, lineHeight = 22.sp,
+                        color = Color.White, fontSize = (19f * metaScale).sp, lineHeight = (22f * metaScale).sp,
                         fontWeight = FontWeight.Bold, fontFamily = Ios5Sans,
                         modifier = Modifier.fillMaxWidth(),
                     )

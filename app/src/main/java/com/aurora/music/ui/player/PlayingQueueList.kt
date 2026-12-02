@@ -45,6 +45,8 @@ import com.aurora.music.ui.songtranslation.registerComposedTitles
 import com.aurora.music.ui.songtranslation.translatedText
 import com.aurora.music.ui.components.formatTime
 import com.aurora.music.ui.ios5.Ios5Colors
+import com.aurora.music.ui.ios5.ScaledListText
+import com.aurora.music.ui.theme.LocalListTextScale
 import com.aurora.titlemerge.MergeInput
 import com.aurora.titlemerge.MergedRow
 import com.aurora.titlemerge.mergeTracks
@@ -172,6 +174,9 @@ internal fun MusicQueueList(
     showTopDivider: Boolean = true,
 ) {
     val density = LocalDensity.current
+    val listScale = LocalListTextScale.current
+    val headerHeight = (34f * listScale).dp
+    val trackHeight = (32f * listScale).dp
     val listState = rememberLazyListState()
     val expanded = remember { mutableStateMapOf<String, Boolean>() }
     val rows = remember(queue, currentIndex, expanded.toMap()) {
@@ -204,7 +209,7 @@ internal fun MusicQueueList(
             ?: rows.indexOfFirst { it is MusicQueueRow.GroupHeader && currentIndex in it.memberIndices }
         if (target >= 0) {
             if (focusThird && panelHeightPx > 0) {
-                val rowPx = with(density) { 34.dp.toPx() }
+                val rowPx = with(density) { headerHeight.toPx() }
                 val targetTop = (panelHeightPx / 3f - headerHeightPx - rowPx / 2f).toInt()
                 listState.scrollToItem(target, -targetTop)
             } else {
@@ -234,51 +239,55 @@ internal fun MusicQueueList(
                         is MusicQueueRow.GroupHeader -> {
                             val open = expanded[row.key] ?: (currentIndex in row.memberIndices)
                             val containsCurrent = currentIndex in row.memberIndices
-                            Row(
-                                Modifier.fillMaxWidth().height(34.dp)
-                                    .clickable { onJump(row.firstIndex) }
-                                    .padding(start = 12.dp, end = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    translatedText(row.major),
-                                    fontSize = 14.sp, fontWeight = FontWeight.Bold,
-                                    color = if (containsCurrent) Ios5Colors.IosBlueBright else titleInk,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Icon(
-                                    if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                                    if (open) "收起" else "展开",
-                                    tint = subInk,
-                                    modifier = Modifier.size(32.dp).clip(RoundedCornerShape(16.dp))
-                                        .clickable {
-                                            expanded[row.key] = !open
-                                        }.padding(7.dp),
-                                )
+                            ScaledListText {
+                                Row(
+                                    Modifier.fillMaxWidth().height(headerHeight)
+                                        .clickable { onJump(row.firstIndex) }
+                                        .padding(start = 12.dp, end = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        translatedText(row.major),
+                                        fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                                        color = if (containsCurrent) Ios5Colors.IosBlueBright else titleInk,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Icon(
+                                        if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                        if (open) "收起" else "展开",
+                                        tint = subInk,
+                                        modifier = Modifier.size(32.dp).clip(RoundedCornerShape(16.dp))
+                                            .clickable {
+                                                expanded[row.key] = !open
+                                            }.padding(7.dp),
+                                    )
+                                }
                             }
                         }
                         is MusicQueueRow.Track -> {
                             val current = row.index == currentIndex
-                            Row(
-                                Modifier.fillMaxWidth().height(32.dp)
-                                    .clickable { onJump(row.index) }
-                                    .padding(start = if (row.inGroup) 24.dp else 12.dp, end = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    translatedText(row.title),
-                                    fontSize = 13.sp,
-                                    fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (current) Ios5Colors.IosBlueBright else titleInk,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (current) {
-                                    Text("♪", fontSize = 12.sp, color = Ios5Colors.IosBlueBright)
-                                    Spacer(Modifier.width(5.dp))
+                            ScaledListText {
+                                Row(
+                                    Modifier.fillMaxWidth().height(trackHeight)
+                                        .clickable { onJump(row.index) }
+                                        .padding(start = if (row.inGroup) 24.dp else 12.dp, end = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        translatedText(row.title),
+                                        fontSize = 13.sp,
+                                        fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (current) Ios5Colors.IosBlueBright else titleInk,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (current) {
+                                        Text("♪", fontSize = 12.sp, color = Ios5Colors.IosBlueBright)
+                                        Spacer(Modifier.width(5.dp))
+                                    }
+                                    Text(formatTime(row.durationSec), fontSize = 11.sp, color = subInk, maxLines = 1)
                                 }
-                                Text(formatTime(row.durationSec), fontSize = 11.sp, color = subInk, maxLines = 1)
                             }
                         }
                     }

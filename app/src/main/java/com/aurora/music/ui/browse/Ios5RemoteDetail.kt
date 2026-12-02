@@ -59,6 +59,7 @@ import com.aurora.music.ui.ios5.Ios5HeaderAction
 import com.aurora.music.ui.ios5.Ios5NavBar
 import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.Ios5SongRow
+import com.aurora.music.ui.ios5.ScaledListText
 import com.aurora.music.ui.ios5.ios5Rows
 import com.aurora.music.ui.songtranslation.prefetchAlbumSongs
 import com.aurora.music.ui.songtranslation.translatedText
@@ -353,33 +354,35 @@ private fun LazyListScope.remoteMergedAlbumRows(
                                 )
                             },
                         ) {
-                            Row(
-                                Modifier.fillMaxWidth()
-                                    .alpha(if (rowPlayable) 1f else 0.45f)
-                                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Ios5RemoteStatusIcon()
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    translatedText(row.major),
-                                    color = if (hasCurrent) Ios5Colors.IosBlue else Ios5Colors.TextPrimary,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                        .clickable(enabled = rowPlayable) { onPlayAt(row.items.first().index) },
-                                )
-                                Icon(
-                                    if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                                    if (open) "收起" else "展开",
-                                    tint = Ios5Colors.TextSecondary,
-                                    modifier = Modifier.size(40.dp)
-                                        .clip(RoundedCornerShape(20.dp))
-                                        .clickable { onToggle(key) }
-                                        .padding(8.dp),
-                                )
+                            ScaledListText {
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .alpha(if (rowPlayable) 1f else 0.45f)
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Ios5RemoteStatusIcon()
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        translatedText(row.major),
+                                        color = if (hasCurrent) Ios5Colors.IosBlue else Ios5Colors.TextPrimary,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                            .clickable(enabled = rowPlayable) { onPlayAt(row.items.first().index) },
+                                    )
+                                    Icon(
+                                        if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                        if (open) "收起" else "展开",
+                                        tint = Ios5Colors.TextSecondary,
+                                        modifier = Modifier.size(40.dp)
+                                            .clip(RoundedCornerShape(20.dp))
+                                            .clickable { onToggle(key) }
+                                            .padding(8.dp),
+                                    )
+                                }
                             }
                         }
                         if (open) {

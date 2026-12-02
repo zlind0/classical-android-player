@@ -49,6 +49,7 @@ import com.aurora.music.ui.ios5.Ios5NavBar
 import com.aurora.music.ui.ios5.Ios5RandomCollectionTrailing
 import com.aurora.music.ui.ios5.Ios5SearchBar
 import com.aurora.music.ui.ios5.Ios5SectionTitle
+import com.aurora.music.ui.ios5.ScaledListText
 import com.aurora.music.ui.ios5.ios5Rows
 import com.aurora.music.ui.tabs.EbookRow
 import com.aurora.music.ui.tabs.authorAndProgress
@@ -236,17 +237,19 @@ fun EbookLibraryScreen(
 
 @Composable
 private fun FolderRow(name: String, count: Int, onClick: () -> Unit, onRandom: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.Filled.Folder, null, tint = Ios5Colors.IosBlue, modifier = Modifier.size(40.dp))
-        Spacer(Modifier.width(10.dp))
-        Text(
-            name, color = Ios5Colors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-        )
-        Ios5RandomCollectionTrailing(count = count, onClick = onRandom)
+    ScaledListText {
+        Row(
+            Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.Folder, null, tint = Ios5Colors.IosBlue, modifier = Modifier.size(40.dp))
+            Spacer(Modifier.width(10.dp))
+            Text(
+                name, color = Ios5Colors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+            )
+            Ios5RandomCollectionTrailing(count = count, onClick = onRandom)
+        }
     }
 }
 
@@ -263,11 +266,13 @@ private fun EbookCheckRow(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            if (checked) "☑" else "☐",
-            color = if (checked) Ios5Colors.IosBlue else Ios5Colors.TextSecondary,
-            fontSize = 22.sp, modifier = Modifier.padding(end = 8.dp),
-        )
+        ScaledListText {
+            Text(
+                if (checked) "☑" else "☐",
+                color = if (checked) Ios5Colors.IosBlue else Ios5Colors.TextSecondary,
+                fontSize = 22.sp, modifier = Modifier.padding(end = 8.dp),
+            )
+        }
         EbookRow(title = title, subtitle = subtitle, coverPath = coverPath, accentKey = accentKey, onClick = onClick)
     }
 }

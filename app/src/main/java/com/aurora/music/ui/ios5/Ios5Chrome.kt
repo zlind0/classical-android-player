@@ -824,44 +824,46 @@ fun Ios5Cell(
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val available = LocalRemoteAvailable.current
-    Row(
-        Modifier.fillMaxWidth()
-            .heightIn(min = Ios5Dimens.CellHeight)
-            .alpha(if (available) 1f else 0.45f)
-            .clickable(enabled = available, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        leading?.invoke()
-        if (leading != null) Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            // iOS5 列表主标题统一粗体（cell textLabel = Helvetica-Bold）
-            Text(
-                title,
-                color = Ios5Colors.TextPrimary,
-                fontSize = Ios5Type.CellTitle,
-                fontWeight = FontWeight.Bold,
-                fontFamily = Ios5Sans,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (subtitle.isNotBlank()) {
+    ScaledListText {
+        Row(
+            Modifier.fillMaxWidth()
+                .heightIn(min = Ios5Dimens.CellHeight)
+                .alpha(if (available) 1f else 0.45f)
+                .clickable(enabled = available, onClick = onClick)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            leading?.invoke()
+            if (leading != null) Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                // iOS5 列表主标题统一粗体（cell textLabel = Helvetica-Bold）
                 Text(
-                    subtitle,
-                    color = Ios5Colors.TextSecondary,
-                    fontSize = Ios5Type.CellDetail,
+                    title,
+                    color = Ios5Colors.TextPrimary,
+                    fontSize = Ios5Type.CellTitle,
+                    fontWeight = FontWeight.Bold,
                     fontFamily = Ios5Sans,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        subtitle,
+                        color = Ios5Colors.TextSecondary,
+                        fontSize = Ios5Type.CellDetail,
+                        fontFamily = Ios5Sans,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
+            if (count.isNotBlank()) {
+                Text(count, color = Ios5Colors.IosBlue, fontSize = Ios5Type.CellTitle, fontFamily = Ios5Sans)
+                if (showChevron) Spacer(Modifier.width(6.dp))
+            }
+            trailing?.invoke()
+            if (showChevron) Ios5Chevron()
         }
-        if (count.isNotBlank()) {
-            Text(count, color = Ios5Colors.IosBlue, fontSize = Ios5Type.CellTitle, fontFamily = Ios5Sans)
-            if (showChevron) Spacer(Modifier.width(6.dp))
-        }
-        trailing?.invoke()
-        if (showChevron) Ios5Chevron()
     }
 }
 
@@ -1451,48 +1453,50 @@ fun Ios5SongRow(
         song.copy(title = translatedText(song.title))
     }
     val available = song.available && remoteAvailable
-    Row(
-        Modifier.fillMaxWidth()
-            .clickable(enabled = available, onClick = onClick)
-            .alpha(if (available) 1f else 0.45f)
-            .padding(horizontal = 12.dp, vertical = 5.dp)
-            .heightIn(min = Ios5Dimens.CellHeight),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (remote) {
-            androidx.compose.runtime.CompositionLocalProvider(
-                com.aurora.music.ui.components.LocalRemoteOpenProgress provides openProgress,
-            ) {
-                com.aurora.music.ui.components.Ios5RemoteStatusIcon()
+    ScaledListText {
+        Row(
+            Modifier.fillMaxWidth()
+                .clickable(enabled = available, onClick = onClick)
+                .alpha(if (available) 1f else 0.45f)
+                .padding(horizontal = 12.dp, vertical = 5.dp)
+                .heightIn(min = Ios5Dimens.CellHeight),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (remote) {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    com.aurora.music.ui.components.LocalRemoteOpenProgress provides openProgress,
+                ) {
+                    com.aurora.music.ui.components.Ios5RemoteStatusIcon()
+                }
+                Spacer(Modifier.width(8.dp))
             }
-            Spacer(Modifier.width(8.dp))
-        }
-        if (showArtwork) {
-            Artwork(song.artworkUrl, song.accent, Modifier.size(42.dp), corner = 4.dp)
-            Spacer(Modifier.width(10.dp))
-        }
-        Column(Modifier.weight(1f)) {
-            Text(
-                display.title.ifBlank { "未知曲目" },
-                color = if (isCurrent) Ios5Colors.IosBlue else Ios5Colors.TextPrimary,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = Ios5Sans,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (showSubtitle) {
-                val sub = listOf(display.artist, display.album).filter { it.isNotBlank() }.joinToString(" — ")
-                if (sub.isNotBlank()) {
-                    Text(sub, color = Ios5Colors.TextSecondary, fontSize = 13.sp, fontFamily = Ios5Sans, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (showArtwork) {
+                Artwork(song.artworkUrl, song.accent, Modifier.size(42.dp), corner = 4.dp)
+                Spacer(Modifier.width(10.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    display.title.ifBlank { "未知曲目" },
+                    color = if (isCurrent) Ios5Colors.IosBlue else Ios5Colors.TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = Ios5Sans,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (showSubtitle) {
+                    val sub = listOf(display.artist, display.album).filter { it.isNotBlank() }.joinToString(" — ")
+                    if (sub.isNotBlank()) {
+                        Text(sub, color = Ios5Colors.TextSecondary, fontSize = 13.sp, fontFamily = Ios5Sans, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
+            if (isCurrent && isPlaying) {
+                Text("♪", color = Ios5Colors.IosBlue, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(formatTime(song.durationSec), color = Ios5Colors.TextSecondary, fontSize = 13.sp)
         }
-        if (isCurrent && isPlaying) {
-            Text("♪", color = Ios5Colors.IosBlue, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.width(6.dp))
-        }
-        Text(formatTime(song.durationSec), color = Ios5Colors.TextSecondary, fontSize = 13.sp)
     }
 }
 

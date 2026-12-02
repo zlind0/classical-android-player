@@ -862,7 +862,8 @@
     <string name="appearance_custom">自定义</string>
     <string name="appearance_material_you">Material You</string>
     <string name="appearance_section_display">显示</string>
-    <string name="appearance_font_size">字号</string>
+    <string name="appearance_larger_font">更大字体</string>
+    <string name="appearance_larger_font_note">只放大列表内容，以及正在播放中显示的艺人、专辑和标题。</string>
     <string name="appearance_hide_status_landscape">横屏隐藏状态栏</string>
     <string name="appearance_hide_status_landscape_sub">旋转后全屏播放布局</string>
     <string name="appearance_corners">圆角</string>

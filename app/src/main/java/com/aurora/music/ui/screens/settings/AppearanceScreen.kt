@@ -120,6 +120,7 @@ fun AppearanceScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
     val strThemeSection = stringResource(R.string.appearance_section_theme)
     val strAccentSection = stringResource(R.string.appearance_section_accent)
     val strDisplaySection = stringResource(R.string.appearance_section_display)
+    val strLargerFontNote = stringResource(R.string.appearance_larger_font_note)
     val strPlayerSection = stringResource(R.string.appearance_section_player)
     val strFloatingSection = stringResource(R.string.appearance_section_floating)
     val strMiniSection = stringResource(R.string.appearance_section_mini)
@@ -199,8 +200,14 @@ fun AppearanceScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
                 scope.launch { store.setHideStatusBarLandscape(v) }
             }
             Ios5CellDivider()
-            Ios5SliderRow(stringResource(R.string.appearance_font_size), "${(prefs.fontScale * 100).roundToInt()}%", prefs.fontScale, 0.85f..1.3f) { v ->
-                scope.launch { store.setFontScale(v) }
+            Ios5SliderRow(
+                stringResource(R.string.appearance_larger_font),
+                "${(prefs.largeFontScale * 100).roundToInt()}%",
+                prefs.largeFontScale,
+                1f..2f,
+                scaleText = false,
+            ) { v ->
+                scope.launch { store.setLargeFontScale(v) }
             }
             if (prefs.themeStyle == ThemeStyle.AURORA) {
                 Ios5CellDivider()
@@ -218,6 +225,7 @@ fun AppearanceScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
                 }
             }
         }
+        ios5FootNote(strLargerFontNote)
 
         ios5Section(strPlayerSection) {
             Ios5SegmentRow(

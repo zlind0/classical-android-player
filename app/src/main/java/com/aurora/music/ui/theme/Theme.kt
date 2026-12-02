@@ -70,6 +70,9 @@ private val LightColors = lightColorScheme(
 
 val LocalUiPrefs = staticCompositionLocalOf { UiPrefs() }
 
+/** 列表内容 / 正在播放元数据专用字号倍率，100% = 1f。 */
+val LocalListTextScale = staticCompositionLocalOf { 1f }
+
 private fun onAccent(seed: Color): Color = if (seed.luminance() > 0.5f) Color(0xFF1A1016) else Color.White
 
 private fun ColorScheme.withAccent(seed: Color, dark: Boolean): ColorScheme {
@@ -135,13 +138,15 @@ fun AuroraTheme(
     }
     MaterialTheme(
         colorScheme = colors,
-        typography = auroraTypography(uiPrefs.fontScale, uiPrefs.themeStyle),
+        // “字号”设置已移除：它原先控制的全局字体固定保持 100%。
+        typography = auroraTypography(1f, uiPrefs.themeStyle),
         shapes = auroraShapes(uiPrefs.cornerStyle, uiPrefs.themeStyle),
     ) {
         // content renders outside any m3 surface so set default content color else text falls back to black
         CompositionLocalProvider(
             LocalContentColor provides colors.onBackground,
             LocalUiPrefs provides uiPrefs,
+            LocalListTextScale provides uiPrefs.largeFontScale.coerceIn(1f, 2f),
             content = content,
         )
     }

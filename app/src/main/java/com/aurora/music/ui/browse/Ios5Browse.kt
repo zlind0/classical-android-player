@@ -63,6 +63,7 @@ import com.aurora.music.ui.ios5.Ios5ActionsHeader
 import com.aurora.music.ui.ios5.Ios5HeaderAction
 import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.Ios5SongRow
+import com.aurora.music.ui.ios5.ScaledListText
 import com.aurora.music.ui.ios5.ios5Rows
 import com.aurora.music.ui.songtranslation.prefetchAlbumSongs
 import com.aurora.music.ui.songtranslation.prefetchSongs
@@ -537,30 +538,32 @@ fun Ios5Detail(
                                     val hasCurrent = segRow.items.any { it.song.id == player.current.id }
                                     item(key = gkey) {
                                         Ios5Group(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
-                                            Row(
-                                                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                Text(
-                                                    translatedText(segRow.major),
-                                                    color = if (hasCurrent) com.aurora.music.ui.ios5.Ios5Colors.IosBlue
-                                                    else com.aurora.music.ui.ios5.Ios5Colors.TextPrimary,
-                                                    fontSize = 16.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f)
-                                                        .clickable { onPlaySongs(d.tracks, segRow.items.first().index) },
-                                                )
-                                                Icon(
-                                                    if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                                                    if (open) "收起" else "展开",
-                                                    tint = com.aurora.music.ui.ios5.Ios5Colors.TextSecondary,
-                                                    modifier = Modifier.size(40.dp).clip(RoundedCornerShape(20.dp))
-                                                        .clickable {
-                                                            mergeExpanded = if (open) mergeExpanded - gkey else mergeExpanded + gkey
-                                                        }.padding(8.dp),
-                                                )
+                                            ScaledListText {
+                                                Row(
+                                                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                ) {
+                                                    Text(
+                                                        translatedText(segRow.major),
+                                                        color = if (hasCurrent) com.aurora.music.ui.ios5.Ios5Colors.IosBlue
+                                                        else com.aurora.music.ui.ios5.Ios5Colors.TextPrimary,
+                                                        fontSize = 16.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f)
+                                                            .clickable { onPlaySongs(d.tracks, segRow.items.first().index) },
+                                                    )
+                                                    Icon(
+                                                        if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                                        if (open) "收起" else "展开",
+                                                        tint = com.aurora.music.ui.ios5.Ios5Colors.TextSecondary,
+                                                        modifier = Modifier.size(40.dp).clip(RoundedCornerShape(20.dp))
+                                                            .clickable {
+                                                                mergeExpanded = if (open) mergeExpanded - gkey else mergeExpanded + gkey
+                                                            }.padding(8.dp),
+                                                    )
+                                                }
                                             }
                                             if (open) {
                                                 Ios5CellDivider()

@@ -36,6 +36,7 @@ import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5Empty
 import com.aurora.music.ui.ios5.Ios5NavBar
 import com.aurora.music.ui.ios5.Ios5SectionTitle
+import com.aurora.music.ui.ios5.ScaledListText
 import com.aurora.music.ui.ios5.ios5Rows
 import com.aurora.music.util.accentFor
 
@@ -209,35 +210,37 @@ internal fun AudiobookRow(
     remote: Boolean = false,
 ) {
     val available = com.aurora.music.ui.components.LocalRemoteAvailable.current
-    Row(
-        Modifier.fillMaxWidth()
-            .clickable(enabled = available, onClick = onClick)
-            .alpha(if (available) 1f else 0.45f)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (remote) {
-            com.aurora.music.ui.components.Ios5RemoteStatusIcon()
-            Spacer(Modifier.width(8.dp))
-        }
-        Artwork(
-            url = coverPath,
-            accent = accentFor(accentKey),
-            modifier = Modifier.size(44.dp),
-            corner = 6.dp,
-            placeholderRes = R.drawable.audiobook,
-        )
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                title.ifBlank { "未知书名" },
-                color = Ios5Colors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-            if (subtitle.isNotBlank()) {
-                Text(subtitle, color = Ios5Colors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    ScaledListText {
+        Row(
+            Modifier.fillMaxWidth()
+                .clickable(enabled = available, onClick = onClick)
+                .alpha(if (available) 1f else 0.45f)
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (remote) {
+                com.aurora.music.ui.components.Ios5RemoteStatusIcon()
+                Spacer(Modifier.width(8.dp))
             }
+            Artwork(
+                url = coverPath,
+                accent = accentFor(accentKey),
+                modifier = Modifier.size(44.dp),
+                corner = 6.dp,
+                placeholderRes = R.drawable.audiobook,
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    title.ifBlank { "未知书名" },
+                    color = Ios5Colors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                if (subtitle.isNotBlank()) {
+                    Text(subtitle, color = Ios5Colors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Text("›", color = Ios5Colors.TextSecondary.copy(alpha = 0.6f), fontSize = 24.sp, fontWeight = FontWeight.Light)
         }
-        Text("›", color = Ios5Colors.TextSecondary.copy(alpha = 0.6f), fontSize = 24.sp, fontWeight = FontWeight.Light)
     }
 }

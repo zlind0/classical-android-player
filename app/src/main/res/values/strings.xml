@@ -865,7 +865,8 @@
     <string name="appearance_custom">Custom</string>
     <string name="appearance_material_you">Material You</string>
     <string name="appearance_section_display">Display</string>
-    <string name="appearance_font_size">Font size</string>
+    <string name="appearance_larger_font">Larger text</string>
+    <string name="appearance_larger_font_note">Only enlarges list content and the artist, album and title shown while playing.</string>
     <string name="appearance_hide_status_landscape">Hide status bar in landscape</string>
     <string name="appearance_hide_status_landscape_sub">Full-screen playback layout when rotated</string>
     <string name="appearance_corners">Corners</string>

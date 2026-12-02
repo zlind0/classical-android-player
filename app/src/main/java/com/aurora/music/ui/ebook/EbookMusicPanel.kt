@@ -73,6 +73,8 @@ import com.aurora.music.ui.songtranslation.registerComposedTitles
 import com.aurora.music.ui.songtranslation.NowPlayingTranslationScope
 import com.aurora.music.ui.songtranslation.translatedSong
 import com.aurora.music.ui.songtranslation.translatedText
+import com.aurora.music.ui.ios5.ScaledListText
+import com.aurora.music.ui.theme.LocalListTextScale
 import com.aurora.music.ui.components.TrackArtwork
 import com.aurora.music.ui.components.formatTime
 import com.aurora.music.ui.ios5.Ios5Colors
@@ -252,6 +254,9 @@ internal fun EbookMusicPanel(
     var headerHeightPx by remember { mutableStateOf(0) }
     // 只在面板刚出现时定位一次；之后点歌/切歌/展开都不再动列表
     var positioned by remember { mutableStateOf(false) }
+    val listScale = LocalListTextScale.current
+    val headerHeight = (34f * listScale).dp
+    val trackHeight = (32f * listScale).dp
 
     LaunchedEffect(panelHeightPx, headerHeightPx, rows.isNotEmpty()) {
         if (positioned) return@LaunchedEffect
@@ -261,7 +266,7 @@ internal fun EbookMusicPanel(
             ?: rows.indexOfFirst { it is ReaderMusicRow.GroupHeader && state.currentIndex in it.memberIndices }
         if (target >= 0) {
             if (focusThird) {
-                val rowPx = with(density) { 34.dp.toPx() }
+                val rowPx = with(density) { headerHeight.toPx() }
                 // 面板内 1/3 高度 - 头部高度 - 半个行高 = 列表内需要让目标行顶部停留的位置
                 val targetTop = (panelHeightPx / 3f - headerHeightPx - rowPx / 2f).toInt()
                 listState.scrollToItem(target, -targetTop)
@@ -372,51 +377,55 @@ internal fun EbookMusicPanel(
                                 is ReaderMusicRow.GroupHeader -> {
                                     val open = expanded[row.key] ?: (state.currentIndex in row.memberIndices)
                                     val containsCurrent = state.currentIndex in row.memberIndices
-                                    Row(
-                                        Modifier.fillMaxWidth().height(34.dp)
-                                            .clickable { onJump(row.firstIndex) }
-                                            .padding(start = 12.dp, end = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            translatedText(row.major),
-                                            fontSize = 14.sp, fontWeight = FontWeight.Bold,
-                                            color = if (containsCurrent) Ios5Colors.IosBlueBright else titleInk,
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        Icon(
-                                            if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                                            if (open) "收起" else "展开",
-                                            tint = subInk,
-                                            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(16.dp))
-                                                .clickable {
-                                                    expanded[row.key] = !open
-                                                }.padding(7.dp),
-                                        )
+                                    ScaledListText {
+                                        Row(
+                                            Modifier.fillMaxWidth().height(headerHeight)
+                                                .clickable { onJump(row.firstIndex) }
+                                                .padding(start = 12.dp, end = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                translatedText(row.major),
+                                                fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                                                color = if (containsCurrent) Ios5Colors.IosBlueBright else titleInk,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            Icon(
+                                                if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                                if (open) "收起" else "展开",
+                                                tint = subInk,
+                                                modifier = Modifier.size(32.dp).clip(RoundedCornerShape(16.dp))
+                                                    .clickable {
+                                                        expanded[row.key] = !open
+                                                    }.padding(7.dp),
+                                            )
+                                        }
                                     }
                                 }
                                 is ReaderMusicRow.Track -> {
                                     val current = row.index == state.currentIndex
-                                    Row(
-                                        Modifier.fillMaxWidth().height(32.dp)
-                                            .clickable { onJump(row.index) }
-                                            .padding(start = if (row.inGroup) 24.dp else 12.dp, end = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(
-                                            translatedText(row.title),
-                                            fontSize = 13.sp,
-                                            fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
-                                            color = if (current) Ios5Colors.IosBlueBright else titleInk,
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        if (current) {
-                                            Text("♪", fontSize = 12.sp, color = Ios5Colors.IosBlueBright)
-                                            Spacer(Modifier.width(5.dp))
+                                    ScaledListText {
+                                        Row(
+                                            Modifier.fillMaxWidth().height(trackHeight)
+                                                .clickable { onJump(row.index) }
+                                                .padding(start = if (row.inGroup) 24.dp else 12.dp, end = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                translatedText(row.title),
+                                                fontSize = 13.sp,
+                                                fontWeight = if (current) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (current) Ios5Colors.IosBlueBright else titleInk,
+                                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            if (current) {
+                                                Text("♪", fontSize = 12.sp, color = Ios5Colors.IosBlueBright)
+                                                Spacer(Modifier.width(5.dp))
+                                            }
+                                            Text(formatTime(row.durationSec), fontSize = 11.sp, color = subInk, maxLines = 1)
                                         }
-                                        Text(formatTime(row.durationSec), fontSize = 11.sp, color = subInk, maxLines = 1)
                                     }
                                 }
                             }

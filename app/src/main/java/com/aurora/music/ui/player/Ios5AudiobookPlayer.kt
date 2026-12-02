@@ -90,6 +90,8 @@ import com.aurora.music.ui.ios5.Ios5Sans
 import com.aurora.music.ui.ios5.Ios5Slider
 import com.aurora.music.ui.ios5.Ios5SliderRow
 import com.aurora.music.ui.ios5.Ios5Switch
+import com.aurora.music.ui.ios5.ScaledListText
+import com.aurora.music.ui.theme.LocalListTextScale
 import com.aurora.music.viewmodel.PlayerUiState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.roundToInt
@@ -438,13 +440,14 @@ fun Ios5AudiobookPlayerPage(
     ) {
         val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        val titleAreaH = 46.dp
-        // 顶栏定高 statusTop+87（36 行 + 46 标题 + 4 间距 + 1 分割线），灰条预留 100，
-        // 黑底内容 174（66 第一行 + 10 间距 + 72 第二行 + 26 上下垫）；
+        val metaScale = LocalListTextScale.current
+        val topBarH = (36f * metaScale).dp
+        val titleAreaH = (46f * metaScale).dp
+        // 顶栏高度随元数据字号增长，灰条预留 100，黑底内容 174（固定控件区）；
         // 这些只决定封面缩小的时机，不参与等式——等式由 weight 保证
         val coverSide = minOf(
             maxWidth,
-            maxHeight - statusTop - 87.dp - 100.dp - 174.dp - navBottom,
+            maxHeight - statusTop - topBarH - titleAreaH - 4.dp - 1.dp - 100.dp - 174.dp - navBottom,
         ).coerceAtLeast(0.dp)
         // 返回键最宽不超过整栏 36%（和导航栏 Ios5NavBarLayout 的侧键上限一致）
         val backMaxWidth = maxWidth * 0.36f
@@ -456,7 +459,7 @@ fun Ios5AudiobookPlayerPage(
                     .padding(top = statusTop),
             ) {
                 Row(
-                    Modifier.fillMaxWidth().height(36.dp).padding(horizontal = 8.dp),
+                    Modifier.fillMaxWidth().height(topBarH).padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Ios5BackButton(
@@ -468,7 +471,8 @@ fun Ios5AudiobookPlayerPage(
                     Text(
                         book.displayTitle.ifBlank { " " },
                         color = Color(0xFF9AA0AB),
-                        fontSize = 13.sp,
+                        fontSize = (13f * metaScale).sp,
+                        lineHeight = (16f * metaScale).sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = Ios5Sans,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
@@ -484,7 +488,7 @@ fun Ios5AudiobookPlayerPage(
                 ) {
                     MarqueeText(
                         song.title.ifBlank { "未在播放" },
-                        color = Color.White, fontSize = 19.sp, lineHeight = 22.sp,
+                        color = Color.White, fontSize = (19f * metaScale).sp, lineHeight = (22f * metaScale).sp,
                         fontWeight = FontWeight.Bold, fontFamily = Ios5Sans,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -1003,40 +1007,42 @@ internal fun ChapterBubble(
             ) {
                 itemsIndexed(book.chapters, key = { i, c -> "$i:${c.path}" }) { i, c ->
                     val available = chapterAvailable(i)
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .clickable(enabled = available) { onSelect(i) }
-                            .background(if (i == currentIndex) Color(0xFF0A60D6).copy(alpha = 0.12f) else Color.Transparent)
-                            .padding(horizontal = 16.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            "${i + 1}",
-                            color = when {
-                                !available -> Color(0xFFC7C7CC)
-                                i == currentIndex -> Color(0xFF0A60D6)
-                                else -> Color(0xFF8E8E93)
-                            },
-                            fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                            modifier = Modifier.width(32.dp),
-                        )
-                        Text(
-                            c.displayTitle,
-                            color = when {
-                                !available -> Color(0xFFB0B0B5)
-                                i == currentIndex -> Color(0xFF0A60D6)
-                                else -> Color.Black
-                            },
-                            fontSize = 15.sp, fontWeight = FontWeight.Bold,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (c.durationSec > 0) {
+                    ScaledListText {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clickable(enabled = available) { onSelect(i) }
+                                .background(if (i == currentIndex) Color(0xFF0A60D6).copy(alpha = 0.12f) else Color.Transparent)
+                                .padding(horizontal = 16.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Text(
-                                formatTime(c.durationSec),
-                                color = if (available) Color(0xFF8E8E93) else Color(0xFFC7C7CC),
-                                fontSize = 13.sp,
+                                "${i + 1}",
+                                color = when {
+                                    !available -> Color(0xFFC7C7CC)
+                                    i == currentIndex -> Color(0xFF0A60D6)
+                                    else -> Color(0xFF8E8E93)
+                                },
+                                fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                                modifier = Modifier.width(32.dp),
                             )
+                            Text(
+                                c.displayTitle,
+                                color = when {
+                                    !available -> Color(0xFFB0B0B5)
+                                    i == currentIndex -> Color(0xFF0A60D6)
+                                    else -> Color.Black
+                                },
+                                fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (c.durationSec > 0) {
+                                Text(
+                                    formatTime(c.durationSec),
+                                    color = if (available) Color(0xFF8E8E93) else Color(0xFFC7C7CC),
+                                    fontSize = 13.sp,
+                                )
+                            }
                         }
                     }
                 }

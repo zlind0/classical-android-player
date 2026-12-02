@@ -53,6 +53,7 @@ import com.aurora.music.ui.ios5.Ios5Loading
 import com.aurora.music.ui.ios5.Ios5NavBar
 import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.Ios5SongRow
+import com.aurora.music.ui.ios5.ScaledListText
 import com.aurora.music.ui.ios5.ios5Rows
 import com.aurora.music.ui.songtranslation.prefetchSongs
 import com.aurora.music.ui.songtranslation.prefetchTranslations
@@ -270,23 +271,25 @@ private fun ShelfRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         items(covers, key = { it.id }) { a ->
-            Column(
-                Modifier.width(120.dp)
-                    .clickable(onClick = { onOpen(a) }),
-            ) {
-                Artwork(
-                    a.artworkUrl, accentFor(a.id), Modifier.size(120.dp).clip(RoundedCornerShape(8.dp)),
-                    corner = 8.dp,
-                )
-                Text(
-                    translatedText(a.title), fontSize = 13.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold,
-                    color = com.aurora.music.ui.ios5.Ios5Colors.TextPrimary,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp),
-                )
-                Text(
-                    translatedText(a.artist), fontSize = 12.sp, lineHeight = 14.sp, color = com.aurora.music.ui.ios5.Ios5Colors.TextSecondary,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
+            ScaledListText {
+                Column(
+                    Modifier.width(120.dp)
+                        .clickable(onClick = { onOpen(a) }),
+                ) {
+                    Artwork(
+                        a.artworkUrl, accentFor(a.id), Modifier.size(120.dp).clip(RoundedCornerShape(8.dp)),
+                        corner = 8.dp,
+                    )
+                    Text(
+                        translatedText(a.title), fontSize = 13.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold,
+                        color = com.aurora.music.ui.ios5.Ios5Colors.TextPrimary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp),
+                    )
+                    Text(
+                        translatedText(a.artist), fontSize = 12.sp, lineHeight = 14.sp, color = com.aurora.music.ui.ios5.Ios5Colors.TextSecondary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
@@ -500,16 +503,18 @@ fun SettingsTab(
                             Modifier.size(52.dp), corner = 26.dp,
                         )
                         Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                (session?.username ?: "").ifBlank { "本地听众" },
-                                fontWeight = FontWeight.Bold, fontSize = 17.sp,
-                                color = com.aurora.music.ui.ios5.Ios5Colors.TextPrimary,
-                            )
-                            Text(
-                                "本机音乐库", fontSize = 13.sp,
-                                color = com.aurora.music.ui.ios5.Ios5Colors.TextSecondary,
-                            )
+                        ScaledListText {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    (session?.username ?: "").ifBlank { "本地听众" },
+                                    fontWeight = FontWeight.Bold, fontSize = 17.sp,
+                                    color = com.aurora.music.ui.ios5.Ios5Colors.TextPrimary,
+                                )
+                                Text(
+                                    "本机音乐库", fontSize = 13.sp,
+                                    color = com.aurora.music.ui.ios5.Ios5Colors.TextSecondary,
+                                )
+                            }
                         }
                     }
                     Ios5CellDivider()

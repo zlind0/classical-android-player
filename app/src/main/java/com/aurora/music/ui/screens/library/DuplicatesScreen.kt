@@ -32,6 +32,7 @@ import com.aurora.music.ui.ios5.Ios5Loading
 import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.Ios5SettingsPage
 import com.aurora.music.ui.ios5.Ios5StaticText
+import com.aurora.music.ui.ios5.ScaledListText
 import com.aurora.music.ui.ios5.ios5FootNote
 import com.aurora.music.ui.ios5.ios5Section
 import com.aurora.music.ui.songtranslation.prefetchTranslations
@@ -104,20 +105,22 @@ private fun GroupRows(group: DuplicateGroup, currentSongId: String, onPlay: (Son
     }
     Ios5CellDivider()
     group.songs.forEachIndexed { i, s ->
-        Row(
-            Modifier.fillMaxWidth().clickable { onPlay(s) }.padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Artwork(s.artworkUrl, s.accent, Modifier.size(40.dp), corner = 6.dp)
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(translatedText(s.album.ifBlank { unknownAlbum }), color = Ios5Colors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(specLine(s, unknownFormat), color = Ios5Colors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (s.id == currentSongId) {
-                Text("♪", color = Ios5Colors.IosBlue, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp))
-            } else {
-                Text(playingDesc, color = Ios5Colors.TextSecondary, fontSize = 11.sp, maxLines = 1, modifier = Modifier.padding(start = 6.dp))
+        ScaledListText {
+            Row(
+                Modifier.fillMaxWidth().clickable { onPlay(s) }.padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Artwork(s.artworkUrl, s.accent, Modifier.size(40.dp), corner = 6.dp)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(translatedText(s.album.ifBlank { unknownAlbum }), color = Ios5Colors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(specLine(s, unknownFormat), color = Ios5Colors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (s.id == currentSongId) {
+                    Text("♪", color = Ios5Colors.IosBlue, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp))
+                } else {
+                    Text(playingDesc, color = Ios5Colors.TextSecondary, fontSize = 11.sp, maxLines = 1, modifier = Modifier.padding(start = 6.dp))
+                }
             }
         }
         if (i < group.songs.size - 1) Ios5CellDivider()

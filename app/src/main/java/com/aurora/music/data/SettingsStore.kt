@@ -256,6 +256,8 @@ data class UiPrefs(
     val accentPreset: Int = 0,
     val accentColor: Long = 0xFFFF2E7EL,
     val fontScale: Float = 1f,
+    // 只放大列表内容与正在播放元数据，100% = 关闭
+    val largeFontScale: Float = 1f,
     val cornerStyle: Int = CornerStyle.DEFAULT,
     val playerSeekStyle: Int = SeekStyle.WAVEFORM,
     val playerWaveBars: Int = 60,
@@ -456,6 +458,7 @@ class SettingsStore(private val context: Context) {
         val UI_ACCENT_PRESET = intPreferencesKey("ui_accent_preset")
         val UI_ACCENT_COLOR = longPreferencesKey("ui_accent_color")
         val UI_FONT_SCALE = floatPreferencesKey("ui_font_scale")
+        val UI_LARGE_FONT_SCALE = floatPreferencesKey("ui_large_font_scale")
         val UI_CORNER_STYLE = intPreferencesKey("ui_corner_style")
         val UI_PLAYER_SEEK = intPreferencesKey("ui_player_seek")
         val UI_PLAYER_WAVE_BARS = intPreferencesKey("ui_player_wave_bars")
@@ -554,6 +557,7 @@ class SettingsStore(private val context: Context) {
             accentPreset = p[Keys.UI_ACCENT_PRESET] ?: 0,
             accentColor = p[Keys.UI_ACCENT_COLOR] ?: 0xFFFF2E7EL,
             fontScale = p[Keys.UI_FONT_SCALE] ?: 1f,
+            largeFontScale = (p[Keys.UI_LARGE_FONT_SCALE] ?: 1f).coerceIn(1f, 2f),
             cornerStyle = p[Keys.UI_CORNER_STYLE] ?: CornerStyle.DEFAULT,
             playerSeekStyle = p[Keys.UI_PLAYER_SEEK] ?: SeekStyle.WAVEFORM,
             playerWaveBars = p[Keys.UI_PLAYER_WAVE_BARS] ?: 60,
@@ -1091,6 +1095,7 @@ class SettingsStore(private val context: Context) {
     suspend fun setAccentPreset(v: Int) = context.dataStore.edit { it[Keys.UI_ACCENT_PRESET] = v }
     suspend fun setAccentColor(v: Long) = context.dataStore.edit { it[Keys.UI_ACCENT_COLOR] = v }
     suspend fun setFontScale(v: Float) = context.dataStore.edit { it[Keys.UI_FONT_SCALE] = v }
+    suspend fun setLargeFontScale(v: Float) = context.dataStore.edit { it[Keys.UI_LARGE_FONT_SCALE] = v.coerceIn(1f, 2f) }
     suspend fun setCornerStyle(v: Int) = context.dataStore.edit { it[Keys.UI_CORNER_STYLE] = v }
     suspend fun setPlayerSeekStyle(v: Int) = context.dataStore.edit { it[Keys.UI_PLAYER_SEEK] = v }
     suspend fun setPlayerWaveBars(v: Int) = context.dataStore.edit { it[Keys.UI_PLAYER_WAVE_BARS] = v }

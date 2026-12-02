@@ -141,6 +141,7 @@ import com.aurora.music.ui.ios5.Ios5Slider
 import com.aurora.music.ui.ios5.Ios5SliderRow
 import com.aurora.music.ui.ios5.Ios5StaticText
 import com.aurora.music.ui.ios5.Ios5SwitchRow
+import com.aurora.music.ui.ios5.ScaledListText
 import com.aurora.music.ui.ios5.ios5FootNote
 import com.aurora.music.ui.ios5.ios5Rows
 import com.aurora.music.ui.ios5.ios5Section
@@ -1790,35 +1791,37 @@ internal fun EbookTocPage(
             ) {
             item { Ios5SectionTitle(book.title) }
             ios5Rows(rows, key = { it.first }) { _, (i, e) ->
-                Row(
-                    Modifier.fillMaxWidth()
-                        .clickable { onJump(e.chapterIndex, e.blockIndex) }
-                        .padding(start = (12 + (e.level - 1) * 16).dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val current = i == currentEntry
-                    if (hasChildren[i]) {
-                        val ex = expanded(i)
+                ScaledListText {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clickable { onJump(e.chapterIndex, e.blockIndex) }
+                            .padding(start = (12 + (e.level - 1) * 16).dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val current = i == currentEntry
+                        if (hasChildren[i]) {
+                            val ex = expanded(i)
+                            Text(
+                                if (ex) "▾" else "▸",
+                                fontSize = 16.sp,
+                                color = com.aurora.music.ui.ios5.Ios5Colors.TextSecondary,
+                                modifier = Modifier.width(22.dp).clickable {
+                                    if (toggled.containsKey(i)) toggled.remove(i) else toggled[i] = true
+                                }.padding(vertical = 2.dp),
+                            )
+                        } else {
+                            Spacer(Modifier.width(22.dp))
+                        }
                         Text(
-                            if (ex) "▾" else "▸",
-                            fontSize = 16.sp,
-                            color = com.aurora.music.ui.ios5.Ios5Colors.TextSecondary,
-                            modifier = Modifier.width(22.dp).clickable {
-                                if (toggled.containsKey(i)) toggled.remove(i) else toggled[i] = true
-                            }.padding(vertical = 2.dp),
+                            e.title.ifBlank { "（无标题）" },
+                            fontSize = if (e.level <= 2) 15.sp else 14.sp,
+                            fontWeight = if (e.level == 1) FontWeight.Bold else FontWeight.Normal,
+                            color = if (current) com.aurora.music.ui.ios5.Ios5Colors.IosBlue
+                            else com.aurora.music.ui.ios5.Ios5Colors.TextPrimary,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
-                    } else {
-                        Spacer(Modifier.width(22.dp))
                     }
-                    Text(
-                        e.title.ifBlank { "（无标题）" },
-                        fontSize = if (e.level <= 2) 15.sp else 14.sp,
-                        fontWeight = if (e.level == 1) FontWeight.Bold else FontWeight.Normal,
-                        color = if (current) com.aurora.music.ui.ios5.Ios5Colors.IosBlue
-                        else com.aurora.music.ui.ios5.Ios5Colors.TextPrimary,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
                 }
             }
             }

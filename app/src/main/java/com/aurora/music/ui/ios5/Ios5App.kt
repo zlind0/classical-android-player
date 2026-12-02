@@ -115,6 +115,7 @@ import com.aurora.music.ui.search.Ios5SearchPage
 import com.aurora.music.ui.songtranslation.LocalSongTranslation
 import com.aurora.music.ui.songtranslation.NowPlayingTranslationScope
 import com.aurora.music.ui.songtranslation.translatedText
+import com.aurora.music.ui.theme.LocalListTextScale
 import com.aurora.music.ui.tabs.ArtistsTab
 import com.aurora.music.ui.tabs.AudiobooksTab
 import com.aurora.music.ui.tabs.EbooksTab
@@ -1716,6 +1717,7 @@ fun Ios5App() {
             if (landscape) {
                 // ---- 横向：顶整条栏 + 中部（左主界面 + 右播放侧栏）+ 底整条栏 ----
                 // 系统三按钮控制条背后一律黑色：顶/底栏黑底延伸进 insets 区，内容避让
+                val metaScale = LocalListTextScale.current
                 val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
                 val navEnd = WindowInsets.navigationBars.asPaddingValues().calculateEndPadding(LocalLayoutDirection.current)
                 val topSpec = topBarHost.spec
@@ -1723,7 +1725,7 @@ fun Ios5App() {
                     // 右栏宽严格等于中部可用高度：进度条是透明浮层不占高度，
                     // 一分不扣全给封面，封面永远正方形铺满（极端窄屏时以宽度为上限兜底）
                     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                    val topBarH = statusTop + 46.dp
+                    val topBarH = statusTop + (46f * metaScale).dp
                     val bottomBarH = 60.dp + navBottom
                     val middleH = (maxHeight - topBarH - bottomBarH).coerceAtLeast(0.dp)
                     val panelWidth = minOf(middleH, maxWidth).coerceAtLeast(0.dp)
@@ -1737,7 +1739,7 @@ fun Ios5App() {
                             ),
                         ).padding(top = statusTop, end = navEnd),
                     ) {
-                        Row(Modifier.fillMaxWidth().height(46.dp)) {
+                        Row(Modifier.fillMaxWidth().height((46f * metaScale).dp)) {
                             Box(Modifier.weight(1f).fillMaxHeight()) {
                                 val curTitle = topSpec?.title
                                     ?: ios5Tabs.firstOrNull { it.route == tabHighlight }?.label.orEmpty()
@@ -1844,7 +1846,7 @@ fun Ios5App() {
                                             isAbook -> abookTitle.ifBlank { " " }
                                             else -> translatedText(song.artist).ifBlank { " " }
                                         },
-                                        color = Color(0xFF9AA0AB), fontSize = 10.sp, lineHeight = 12.sp,
+                                        color = Color(0xFF9AA0AB), fontSize = (10f * metaScale).sp, lineHeight = (12f * metaScale).sp,
                                         fontWeight = FontWeight.Bold,
                                         fontFamily = Ios5Sans,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
@@ -1853,14 +1855,14 @@ fun Ios5App() {
                                     if (merged != null) {
                                         Text(
                                             translatedText(merged.first), color = Color.White,
-                                            fontSize = 14.sp, lineHeight = 17.sp, fontWeight = FontWeight.Bold,
+                                            fontSize = (14f * metaScale).sp, lineHeight = (17f * metaScale).sp, fontWeight = FontWeight.Bold,
                                             fontFamily = Ios5Sans,
                                             maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                                             modifier = Modifier.fillMaxWidth(),
                                         )
                                         Text(
                                             translatedText(merged.second.ifBlank { song.title }),
-                                            color = Color(0xFFB9BEC7), fontSize = 11.sp, lineHeight = 13.sp,
+                                            color = Color(0xFFB9BEC7), fontSize = (11f * metaScale).sp, lineHeight = (13f * metaScale).sp,
                                             fontWeight = FontWeight.Bold,
                                             fontFamily = Ios5Sans,
                                             maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
@@ -1869,7 +1871,7 @@ fun Ios5App() {
                                     } else {
                                         Text(
                                             translatedText(song.title.ifBlank { "未在播放" }),
-                                            color = Color.White, fontSize = 14.sp, lineHeight = 17.sp,
+                                            color = Color.White, fontSize = (14f * metaScale).sp, lineHeight = (17f * metaScale).sp,
                                             fontWeight = FontWeight.Bold, fontFamily = Ios5Sans,
                                             maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                                             modifier = Modifier.fillMaxWidth(),

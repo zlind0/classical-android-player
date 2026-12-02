@@ -60,6 +60,8 @@ import com.aurora.music.ui.ios5.Ios5Group
 import com.aurora.music.ui.ios5.ios5Rows
 import com.aurora.music.ui.ios5.Ios5NavBar
 import com.aurora.music.ui.ios5.Ios5SectionTitle
+import com.aurora.music.ui.ios5.ScaledListText
+import com.aurora.music.ui.theme.LocalListTextScale
 import com.aurora.music.ui.songtranslation.prefetchSongs
 import kotlin.math.roundToInt
 
@@ -81,7 +83,8 @@ fun QueueScreen(
     val played = (currentIndex - 1 downTo 0).toList()
     // 队列是长列表：打开页面就把整条队列入队翻译，不依赖滚动。
     prefetchSongs(queue)
-    val rowHeight = 64.dp
+    val listScale = LocalListTextScale.current
+    val rowHeight = (64f * listScale).dp
     val rowPx = with(LocalDensity.current) { rowHeight.toPx() }
 
     var dragIndex by remember { mutableIntStateOf(-1) }
@@ -120,18 +123,20 @@ fun QueueScreen(
                 item { Ios5SectionTitle(strNowPlaying) }
                 item {
                     Ios5Group(Modifier.padding(horizontal = 12.dp)) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            TrackArtwork(current, Modifier.size(52.dp), corner = 8.dp)
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(translatedText(current.title), color = Ios5Colors.IosBlue, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(translatedText(current.artist), color = Ios5Colors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            if (isPlaying) {
-                                Text("♪", color = Ios5Colors.IosBlue, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        ScaledListText {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TrackArtwork(current, Modifier.size(52.dp), corner = 8.dp)
+                                Spacer(Modifier.width(10.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(translatedText(current.title), color = Ios5Colors.IosBlue, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(translatedText(current.artist), color = Ios5Colors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                if (isPlaying) {
+                                    Text("♪", color = Ios5Colors.IosBlue, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
@@ -228,48 +233,50 @@ private fun QueueTrackRow(
     dragHandle: Modifier?,
 ) {
     val display = translatedSong(song)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .height(rowHeight)
-            .zIndex(if (dragging) 1f else 0f)
-            .graphicsLayer {
-                translationY = dragOffset
-                if (dragging) { shadowElevation = 16f; scaleX = 1.02f; scaleY = 1.02f }
+    ScaledListText {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(rowHeight)
+                .zIndex(if (dragging) 1f else 0f)
+                .graphicsLayer {
+                    translationY = dragOffset
+                    if (dragging) { shadowElevation = 16f; scaleX = 1.02f; scaleY = 1.02f }
+                }
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (index != null) {
+                Text("$index", color = Ios5Colors.TextSecondary, fontSize = 13.sp, modifier = Modifier.width(26.dp))
+                Spacer(Modifier.width(8.dp))
             }
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (index != null) {
-            Text("$index", color = Ios5Colors.TextSecondary, fontSize = 13.sp, modifier = Modifier.width(26.dp))
-            Spacer(Modifier.width(8.dp))
-        }
-        Artwork(song.artworkUrl, song.accent, Modifier.size(44.dp), corner = 6.dp)
-        Spacer(Modifier.width(10.dp))
-        val alpha = if (dimmed) 0.6f else 1f
-        Column(Modifier.weight(1f)) {
-            Text(
-                display.title, color = Ios5Colors.TextPrimary.copy(alpha = alpha), fontSize = 15.sp, fontWeight = FontWeight.Bold,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-            Text(display.artist, color = Ios5Colors.TextSecondary.copy(alpha = alpha), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Text(formatTime(song.durationSec), color = Ios5Colors.TextSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp))
-        if (onRemove != null) {
-            Icon(
-                Icons.Filled.Close, stringResource(R.string.queue_remove),
-                tint = Ios5Colors.TextSecondary,
-                modifier = Modifier.size(32.dp).clip(CircleShape).clickable(onClick = onRemove).padding(7.dp),
-            )
-        }
-        if (dragHandle != null) {
-            Icon(
-                Icons.Filled.DragHandle, stringResource(R.string.queue_reorder),
-                tint = Ios5Colors.TextSecondary,
-                modifier = Modifier.size(34.dp).padding(6.dp).then(dragHandle),
-            )
+            Artwork(song.artworkUrl, song.accent, Modifier.size(44.dp), corner = 6.dp)
+            Spacer(Modifier.width(10.dp))
+            val alpha = if (dimmed) 0.6f else 1f
+            Column(Modifier.weight(1f)) {
+                Text(
+                    display.title, color = Ios5Colors.TextPrimary.copy(alpha = alpha), fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                Text(display.artist, color = Ios5Colors.TextSecondary.copy(alpha = alpha), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Text(formatTime(song.durationSec), color = Ios5Colors.TextSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp))
+            if (onRemove != null) {
+                Icon(
+                    Icons.Filled.Close, stringResource(R.string.queue_remove),
+                    tint = Ios5Colors.TextSecondary,
+                    modifier = Modifier.size(32.dp).clip(CircleShape).clickable(onClick = onRemove).padding(7.dp),
+                )
+            }
+            if (dragHandle != null) {
+                Icon(
+                    Icons.Filled.DragHandle, stringResource(R.string.queue_reorder),
+                    tint = Ios5Colors.TextSecondary,
+                    modifier = Modifier.size(34.dp).padding(6.dp).then(dragHandle),
+                )
+            }
         }
     }
 }
