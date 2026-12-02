@@ -1118,7 +1118,7 @@ class SettingsStore(private val context: Context) {
             ttsPitch = (p[Keys.INTRO_TTS_PITCH] ?: 1.0f).coerceIn(0.5f, 2.0f),
             briefMinorIntro = p[Keys.INTRO_BRIEF_MINOR] ?: true,
             cacheEnabled = p[Keys.INTRO_CACHE_ENABLED] ?: false,
-            autoIntroOnManualSkip = p[Keys.INTRO_AUTO_ON_MANUAL_SKIP] ?: false,
+            autoIntroOnManualSkip = p[Keys.INTRO_AUTO_ON_MANUAL_SKIP] ?: true,
             prefetchLeadSec = (p[Keys.INTRO_PREFETCH_LEAD_SEC] ?: 60).coerceIn(15, 120),
             coldStartMode = IntroColdStartMode.fromDbValue(p[Keys.INTRO_COLD_START_MODE]),
         )

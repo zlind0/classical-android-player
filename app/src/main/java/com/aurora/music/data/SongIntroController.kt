@@ -77,7 +77,7 @@ data class SongIntroPrefs(
     val ttsPitch: Float = 1.0f,
     val briefMinorIntro: Boolean = true,
     val cacheEnabled: Boolean = false,
-    val autoIntroOnManualSkip: Boolean = false,
+    val autoIntroOnManualSkip: Boolean = true,
     val prefetchLeadSec: Int = 60,
     val coldStartMode: IntroColdStartMode = IntroColdStartMode.PLAY_THEN_INTRO,
 )

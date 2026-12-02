@@ -116,7 +116,7 @@ class PlayerViewModel(private val app: Application) : AndroidViewModel(app) {
     @Volatile private var abookOrder: List<String> = emptyList()
     // 有声书快进/快退步长秒（全局设置，service 拦截与 VM 共用）
     @Volatile private var abookSeekSec: Int = 30
-    @Volatile private var introAutoOnManualSkip: Boolean = false
+    @Volatile private var introAutoOnManualSkip: Boolean = true
     private var openRestoreAttempted = false
     private var lastPersistMs = 0L
     // 最近一次写入 UI 的进度样本（用于单次 0 位置防抖）

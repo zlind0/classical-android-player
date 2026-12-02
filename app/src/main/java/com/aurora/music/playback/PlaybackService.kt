@@ -165,7 +165,7 @@ class PlaybackService : MediaLibraryService() {
 
     // 歌曲介绍常开模式：预准备与切歌拦截状态
     @Volatile private var introAlwaysOn: Boolean = false
-    @Volatile private var introAutoOnManualSkip: Boolean = false
+    @Volatile private var introAutoOnManualSkip: Boolean = true
     @Volatile private var introPrefetchLeadSec: Int = 60
     @Volatile private var introColdStartMode: IntroColdStartMode = IntroColdStartMode.PLAY_THEN_INTRO
     private var introHoldingMediaId: String? = null
