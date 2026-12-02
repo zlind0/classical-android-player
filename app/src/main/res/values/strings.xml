@@ -284,7 +284,7 @@
     <string name="eq_delay_right">Right delay</string>
     <string name="eq_trim_left">Left trim</string>
     <string name="eq_trim_right">Right trim</string>
-    <string name="eq_driving">Driving mode</string>
+    <string name="eq_driving">Auto quiet boost</string>
     <string name="eq_drive_summary_fmt">%1$s · %2$.0f / %3$.0f LUFS</string>
     <string name="eq_drive_natural_hint">Gentle: target −16 LUFS, floor −30 LUFS, max +12 dB at 1.5 dB/s after 6 s.</string>
     <string name="eq_drive_balanced_hint">Target −16 LUFS, floor −28 LUFS, max +20 dB at 2 dB/s after 5 s.</string>

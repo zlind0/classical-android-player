@@ -84,6 +84,7 @@ import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aurora.music.AuroraApplication
 import com.aurora.music.R
+import com.aurora.music.data.AudioPrefs
 import com.aurora.music.navigation.Ios5Routes
 import com.aurora.music.navigation.Ios5TabNavViewModel
 import com.aurora.music.navigation.Ios5TabNavigator
@@ -94,6 +95,7 @@ import com.aurora.music.navigation.defaultTitleForRoute
 import com.aurora.music.navigation.ios5TabRoutes
 import com.aurora.music.navigation.ios5Tabs
 import com.aurora.music.navigation.parseIos5Route
+import com.aurora.music.playback.buildDrivingParams
 import com.aurora.music.ui.browse.Ios5AlbumsBrowse
 import com.aurora.music.ui.browse.Ios5Detail
 import com.aurora.music.ui.browse.Ios5FolderLevel
@@ -369,6 +371,11 @@ fun Ios5App() {
     val abookPrefs by container.settingsStore.audiobookPrefs.collectAsStateWithLifecycle(
         initialValue = com.aurora.music.data.SettingsStore.AudiobookPrefs(),
     )
+    // 播放页自动弱音增强旋钮：与设置页共用同一组 DSP key，档位/抬升幅度实时同步。
+    val audioPrefs by container.settingsStore.audioPrefs.collectAsStateWithLifecycle(
+        initialValue = AudioPrefs(),
+    )
+    val driveMaxBoostDb = remember(audioPrefs) { buildDrivingParams(audioPrefs).maxBoostDb }
     val sessionReady by container.sessionReady.collectAsStateWithLifecycle()
     val uiPrefs by container.settingsStore.uiPrefs.collectAsStateWithLifecycle(initialValue = com.aurora.music.data.UiPrefs())
     val remoteLibraries by container.remoteLibrary.libraries.collectAsStateWithLifecycle()
@@ -430,6 +437,9 @@ fun Ios5App() {
     fun onIntroClick() {
         val s = currentNowPlayingSong()
         if (s.id.isNotEmpty()) container.songIntro.toggle(s)
+    }
+    fun onToggleDriveMode() {
+        scope.launch { container.settingsStore.toggleDspDriveMode() }
     }
     val introState by container.songIntro.state.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
@@ -1947,6 +1957,9 @@ fun Ios5App() {
                                         state = nowPlayingState,
                                         introState = introState,
                                         onIntroClick = { onIntroClick() },
+                                        driveMode = audioPrefs.dspDriveMode,
+                                        driveMaxBoostDb = driveMaxBoostDb,
+                                        onToggleDriveMode = { onToggleDriveMode() },
                                         onTogglePlay = {
                                             when {
                                                 podMusicReceive != null -> container.castReceiver.togglePlay()
@@ -1993,6 +2006,9 @@ fun Ios5App() {
                                         modifier = Modifier.padding(vertical = 2.dp),
                                         introState = introState,
                                         onIntroClick = { onIntroClick() },
+                                        driveMode = audioPrefs.dspDriveMode,
+                                        driveMaxBoostDb = driveMaxBoostDb,
+                                        onToggleDriveMode = { onToggleDriveMode() },
                                     )
                                 }
                             }
@@ -2055,6 +2071,9 @@ fun Ios5App() {
                         onOpenQueue = {},
                         introState = introState,
                         onIntroClick = { onIntroClick() },
+                        driveMode = audioPrefs.dspDriveMode,
+                        driveMaxBoostDb = driveMaxBoostDb,
+                        onToggleDriveMode = { onToggleDriveMode() },
                         mode = nowPlayingMode,
                         sourceCaption = receiveCaption,
                         onExitCast = {
@@ -2124,6 +2143,9 @@ fun Ios5App() {
                         onOpenQueue = { showQueue = true },
                         introState = introState,
                         onIntroClick = { onIntroClick() },
+                        driveMode = audioPrefs.dspDriveMode,
+                        driveMaxBoostDb = driveMaxBoostDb,
+                        onToggleDriveMode = { onToggleDriveMode() },
                     )
                     }
                 }

@@ -85,6 +85,7 @@ import androidx.core.view.WindowCompat
 import com.aurora.music.AuroraApplication
 import com.aurora.music.R
 import com.aurora.music.data.LibrarySource
+import com.aurora.music.data.DrivingMode
 import com.aurora.music.data.SongIntroState
 import com.aurora.music.data.cast.CastContentType
 import com.aurora.music.data.fileAlbumKey
@@ -291,6 +292,9 @@ fun Ios5PlayerPage(
     onOpenQueue: () -> Unit,
     introState: SongIntroState = SongIntroState(),
     onIntroClick: () -> Unit = {},
+    driveMode: Int = DrivingMode.OFF,
+    driveMaxBoostDb: Float = 20f,
+    onToggleDriveMode: () -> Unit = {},
     /** MUSIC 用完整控制；POD/AIRPLAY 接收只保留问号/月亮和音量，右上角变成退出投屏。 */
     mode: NowPlayingMode = NowPlayingMode.MUSIC,
     /** 接收模式底部居中的灰色来源说明。 */
@@ -525,6 +529,15 @@ fun Ios5PlayerPage(
                     idleColor = Color(0xFF6B7280),
                     modifier = Modifier.size(40.dp),
                     iconSize = 22.dp,
+                    showRipple = false,
+                )
+                AutoQuietButton(
+                    mode = driveMode,
+                    maxBoostDb = driveMaxBoostDb,
+                    onClick = onToggleDriveMode,
+                    idleColor = Color(0xFF6B7280),
+                    modifier = Modifier.size(40.dp),
+                    iconSize = 26.dp,
                     showRipple = false,
                 )
                 if (!mode.isReceive) {
@@ -1030,6 +1043,10 @@ fun Ios5TransportControls(
     introState: SongIntroState = SongIntroState(),
     // null = 不显示介绍键（后台悬浮窗）
     onIntroClick: (() -> Unit)? = null,
+    driveMode: Int = DrivingMode.OFF,
+    driveMaxBoostDb: Float = 20f,
+    // null = 不显示自动弱音增强旋钮（后台悬浮窗）
+    onToggleDriveMode: (() -> Unit)? = null,
 ) {
     Row(
         if (spread) modifier.fillMaxWidth() else modifier,
@@ -1050,6 +1067,17 @@ fun Ios5TransportControls(
                 idleColor = Color(0xFF8E8E93),
                 modifier = Modifier.size(30.dp * scale),
                 iconSize = 20.dp * scale,
+            )
+            if (!spread) Spacer(Modifier.width(2.dp * scale))
+        }
+        onToggleDriveMode?.let { cb ->
+            AutoQuietButton(
+                mode = driveMode,
+                maxBoostDb = driveMaxBoostDb,
+                onClick = cb,
+                idleColor = Color(0xFF8E8E93),
+                modifier = Modifier.size(34.dp * scale),
+                iconSize = 26.dp * scale,
             )
             if (!spread) Spacer(Modifier.width(2.dp * scale))
         }
@@ -1110,6 +1138,9 @@ fun Ios5LandscapeTransport(
     modifier: Modifier = Modifier,
     introState: SongIntroState = SongIntroState(),
     onIntroClick: (() -> Unit)? = null,
+    driveMode: Int = DrivingMode.OFF,
+    driveMaxBoostDb: Float = 20f,
+    onToggleDriveMode: (() -> Unit)? = null,
 ) {
     Ios5TransportControls(
         isPlaying = state.isPlaying,
@@ -1126,6 +1157,9 @@ fun Ios5LandscapeTransport(
         spread = true,
         introState = introState,
         onIntroClick = onIntroClick,
+        driveMode = driveMode,
+        driveMaxBoostDb = driveMaxBoostDb,
+        onToggleDriveMode = onToggleDriveMode,
     )
 }
 
@@ -1186,6 +1220,9 @@ fun Ios5LandscapeCastTransport(
     modifier: Modifier = Modifier,
     canNext: Boolean = true,
     canPrevious: Boolean = true,
+    driveMode: Int = DrivingMode.OFF,
+    driveMaxBoostDb: Float = 20f,
+    onToggleDriveMode: () -> Unit = {},
 ) {
     Row(
         modifier.fillMaxWidth(),
@@ -1198,6 +1235,14 @@ fun Ios5LandscapeCastTransport(
             idleColor = Color(0xFF8E8E93),
             modifier = Modifier.size(36.dp),
             iconSize = 24.dp,
+        )
+        AutoQuietButton(
+            mode = driveMode,
+            maxBoostDb = driveMaxBoostDb,
+            onClick = onToggleDriveMode,
+            idleColor = Color(0xFF8E8E93),
+            modifier = Modifier.size(40.dp),
+            iconSize = 28.dp,
         )
         Icon(
             Icons.Filled.SkipPrevious,

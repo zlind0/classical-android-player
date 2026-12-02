@@ -281,7 +281,7 @@
     <string name="eq_delay_right">右延迟</string>
     <string name="eq_trim_left">左微调</string>
     <string name="eq_trim_right">右微调</string>
-    <string name="eq_driving">驾驶模式</string>
+    <string name="eq_driving">自动弱音增强</string>
     <string name="eq_drive_summary_fmt">%1$s · %2$.0f / %3$.0f LUFS</string>
     <string name="eq_drive_natural_hint">柔和：目标 −16 LUFS，底线 −30 LUFS，持续 6 秒后以 1.5 dB/s 最高抬升 +12 dB。</string>
     <string name="eq_drive_balanced_hint">均衡：目标 −16 LUFS，底线 −28 LUFS，持续 5 秒后以 2.0 dB/s 最高抬升 +20 dB。</string>

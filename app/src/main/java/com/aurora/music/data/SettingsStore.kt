@@ -1054,6 +1054,21 @@ class SettingsStore(private val context: Context) {
     suspend fun setDspHarmEnabled(v: Boolean) = context.dataStore.edit { it[Keys.DSP_HARM_EN] = v }
     suspend fun setDspAlignEnabled(v: Boolean) = context.dataStore.edit { it[Keys.DSP_ALIGN_EN] = v }
     suspend fun setDspDriveLastMode(v: Int) = context.dataStore.edit { it[Keys.DSP_DRIVE_LAST] = v }
+
+    /**
+     * 播放页旋钮只切换开关：开 → 关（记住档位），关 → 上次档位（默认 Natural）。
+     * 档位本身由设置页决定，这里不再循环档位。
+     */
+    suspend fun toggleDspDriveMode() = context.dataStore.edit { p ->
+        val cur = p[Keys.DSP_DRIVE_MODE] ?: DrivingMode.OFF
+        if (cur == DrivingMode.OFF) {
+            p[Keys.DSP_DRIVE_MODE] =
+                p[Keys.DSP_DRIVE_LAST]?.takeIf { it != DrivingMode.OFF } ?: DrivingMode.NATURAL
+        } else {
+            p[Keys.DSP_DRIVE_LAST] = cur
+            p[Keys.DSP_DRIVE_MODE] = DrivingMode.OFF
+        }
+    }
     suspend fun setReplayGainLast(v: Int) = context.dataStore.edit { it[Keys.RG_LAST] = v }
     suspend fun setDspCorrLastId(v: String) = context.dataStore.edit { it[Keys.DSP_CORR_LAST] = v }
 
