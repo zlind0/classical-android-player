@@ -179,6 +179,9 @@ class PlaybackService : MediaLibraryService() {
     // shuffle/neutralize 会对同一首再次发 PLAYLIST_CHANGED，用它避免误取消刚起播的介绍。
     private var introTargetMediaId: String? = null
     private var lastPrefetchRequestedId: String = ""
+    private var trackedNextIntroMediaId: String? = null
+    private var trackedNextIntroCurrentId: String = ""
+    private var syncNextIntroJob: kotlinx.coroutines.Job? = null
 
     private val introMusicControl = object : com.aurora.music.data.IntroMusicControl {
         override fun isPlaying(): Boolean =
@@ -422,7 +425,10 @@ class PlaybackService : MediaLibraryService() {
                     events.contains(Player.EVENT_TIMELINE_CHANGED) ||
                     events.contains(Player.EVENT_REPEAT_MODE_CHANGED) ||
                     events.contains(Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)
-                ) updatePauseAtEndOfMediaItems()
+                ) {
+                    updatePauseAtEndOfMediaItems()
+                    syncNextIntroTarget()
+                }
                 if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) syncDrivingLoudnessMap(force = true)
                 if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) ||
                     events.contains(Player.EVENT_MEDIA_METADATA_CHANGED) ||
@@ -500,6 +506,7 @@ class PlaybackService : MediaLibraryService() {
                         lastPrefetchRequestedId = ""
                         container.songIntro.clearPrefetch()
                     }
+                    syncNextIntroTarget()
                 }
             }
         }
@@ -1141,7 +1148,39 @@ class PlaybackService : MediaLibraryService() {
         return true
     }
 
+    private fun syncNextIntroTarget() {
+        val currentId = player.currentMediaItem?.mediaId.orEmpty()
+        val nextIdx = player.nextMediaItemIndex
+        val validNext = introAlwaysOn &&
+            !abookActive &&
+            player.repeatMode != Player.REPEAT_MODE_ONE &&
+            nextIdx != C.INDEX_UNSET &&
+            nextIdx in 0 until player.mediaItemCount &&
+            nextIdx != player.currentMediaItemIndex
+        val nextItem = if (validNext) player.getMediaItemAt(nextIdx) else null
+        val nextId = nextItem?.mediaId?.takeIf {
+            it.isNotBlank() && !it.startsWith(com.aurora.music.data.audiobook.ABOOK_ID_PREFIX)
+        }
+        if (nextId == trackedNextIntroMediaId && currentId == trackedNextIntroCurrentId) return
+        if (nextId != trackedNextIntroMediaId && lastPrefetchRequestedId != nextId) {
+            lastPrefetchRequestedId = ""
+        }
+        trackedNextIntroMediaId = nextId
+        trackedNextIntroCurrentId = currentId
+        syncNextIntroJob?.cancel()
+        if (nextId == null) {
+            container.songIntro.setNextSong(null, currentSongId = currentId)
+            return
+        }
+        syncNextIntroJob = scope.launch {
+            val song = resolveIntroSong(nextId, nextItem)
+            if (trackedNextIntroMediaId != nextId) return@launch
+            container.songIntro.setNextSong(song, currentSongId = currentId)
+        }
+    }
+
     private fun maybePrefetchNextIntro() {
+        syncNextIntroTarget()
         val nextIdx = player.nextMediaItemIndex
         val hasNext = nextIdx != C.INDEX_UNSET && nextIdx in 0 until player.mediaItemCount
         val nextItem = if (hasNext) player.getMediaItemAt(nextIdx) else null

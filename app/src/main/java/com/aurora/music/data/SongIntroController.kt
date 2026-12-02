@@ -29,7 +29,9 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jaudiotagger.audio.AudioFileIO
@@ -84,8 +86,11 @@ data class SongIntroPrefs(
 
 data class SongIntroState(
     val mode: SongIntroMode = SongIntroMode.OFF,
-    val busy: Boolean = false,     // LLM 请求中或 TTS 朗读中
-    val speaking: Boolean = false, // 已有声音在播
+    val busy: Boolean = false,           // 当前曲子介绍任务进行中（请求中或朗读中）
+    val speaking: Boolean = false,       // 已有声音在播
+    val requesting: Boolean = false,     // 当前曲子的介绍正在请求中
+    val nextRequesting: Boolean = false, // 下一首曲子的介绍正在请求中
+    val nextCached: Boolean = false,     // 下一首曲子的介绍已缓存/预准备完毕
 ) {
     val active: Boolean get() = busy
     val isAlwaysOn: Boolean get() = mode == SongIntroMode.ALWAYS_ON
@@ -148,8 +153,11 @@ class SongIntroController(
     var titleTranslator: ((String) -> String?)? = null
 
     private var job: Job? = null
+    private var activeRunToken: Any? = null
     private var activeSongId: String = ""
     private var activeToken: Any? = null
+    private var activePrep: PreparedIntro? = null
+    private var activeRequestStarting: Boolean = false
 
     /** 已经播报过详细作品解说的作品键；持久化后重启仍能识别，避免重复播报。 */
     private var announcedCompositions: Set<MajorKey> = emptySet()
@@ -160,6 +168,10 @@ class SongIntroController(
     private val sessionMovementIntros = HashMap<String, String>()
     private var groupUpdateJob: Job? = null
     private var prepared: PreparedIntro? = null
+    private var trackedNextSong: Song? = null
+    private var trackedNextCachedFromStore: Boolean = false
+    private var nextCacheCheckJob: Job? = null
+    private var nextCacheCheckSeq: Long = 0L
 
     init {
         // 从磁盘恢复“已播报详细作品解说”的作品集合，避免应用重启后整部作品重新解说。
@@ -177,13 +189,103 @@ class SongIntroController(
             store.introAlwaysOn.collect { on ->
                 val cur = _state.value.mode
                 when {
-                    on && cur != SongIntroMode.ALWAYS_ON ->
-                        _state.value = _state.value.copy(mode = SongIntroMode.ALWAYS_ON)
-                    !on && cur == SongIntroMode.ALWAYS_ON ->
-                        _state.value = _state.value.copy(mode = SongIntroMode.OFF)
+                    on && cur != SongIntroMode.ALWAYS_ON -> {
+                        publishState(mode = SongIntroMode.ALWAYS_ON)
+                        refreshNextSongCache()
+                    }
+                    !on && cur == SongIntroMode.ALWAYS_ON -> {
+                        publishState(mode = SongIntroMode.OFF)
+                    }
                     else -> Unit
                 }
             }
+        }
+        scope.launch {
+            store.songIntroPrefs
+                .map { it.cacheEnabled to it.briefMinorIntro }
+                .distinctUntilChanged()
+                .collect {
+                    if (_state.value.mode == SongIntroMode.ALWAYS_ON) {
+                        refreshNextSongCache()
+                    }
+                }
+        }
+        if (cache != null) {
+            scope.launch {
+                cache.stats.collect {
+                    if (_state.value.mode == SongIntroMode.ALWAYS_ON) {
+                        refreshNextSongCache()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun publishState(
+        mode: SongIntroMode = _state.value.mode,
+        busy: Boolean = _state.value.busy,
+        speaking: Boolean = _state.value.speaking,
+    ) {
+        val currentReq = activeRequestStarting ||
+            (activePrep?.let { it.requesting && !it.producerDone.isCompleted } == true)
+        val nextSong = if (mode == SongIntroMode.ALWAYS_ON) trackedNextSong else null
+        val nextPrep = if (nextSong != null) {
+            prepared?.takeIf {
+                it.song.id == nextSong.id &&
+                    it.compositionVersion == compositionVersion &&
+                    it.error == null &&
+                    it.configMissingMessage == null
+            }
+        } else {
+            null
+        }
+        val nextReq = nextPrep != null && nextPrep.requesting && !nextPrep.producerDone.isCompleted
+        val nextReady = if (nextSong != null) {
+            isPrefetchReadyFor(nextSong.id) || trackedNextCachedFromStore
+        } else {
+            false
+        }
+        _state.value = SongIntroState(
+            mode = mode,
+            busy = busy,
+            speaking = speaking,
+            requesting = currentReq,
+            nextRequesting = nextReq,
+            nextCached = nextReady,
+        )
+    }
+
+    private fun onPreparedStateChanged(prep: PreparedIntro) {
+        if (prep === activePrep || prep === prepared) {
+            publishState()
+        }
+    }
+
+    private fun onPreparedFinished(prep: PreparedIntro) {
+        if (prep !== activePrep && prep !== prepared) return
+        publishState()
+        if (prep.error == null &&
+            prep.configMissingMessage == null &&
+            _state.value.mode == SongIntroMode.ALWAYS_ON
+        ) {
+            refreshNextSongCache()
+        }
+    }
+
+    private fun refreshNextSongCache() {
+        nextCacheCheckJob?.cancel()
+        val target = trackedNextSong
+        if (_state.value.mode != SongIntroMode.ALWAYS_ON || target == null) {
+            trackedNextCachedFromStore = false
+            publishState()
+            return
+        }
+        val seq = ++nextCacheCheckSeq
+        nextCacheCheckJob = scope.launch {
+            val cached = hasCachedIntroFor(target)
+            if (seq != nextCacheCheckSeq || trackedNextSong?.id != target.id) return@launch
+            trackedNextCachedFromStore = cached
+            publishState()
         }
     }
 
@@ -193,12 +295,15 @@ class SongIntroController(
         val song: Song,
         val compositionVersion: Long,
         private val warmTts: Boolean,
+        initialRequesting: Boolean = false,
     ) {
         private val lock = Any()
         private val emittedSentences = ArrayList<String>()
         private var finished = false
         private var consumerChannel: Channel<String>? = null
         private val warmChannel = Channel<String>(Channel.UNLIMITED)
+
+        @Volatile var requesting: Boolean = initialRequesting
 
         val fullText = StringBuilder()
         var commitCompositionKey: MajorKey? = null
@@ -212,6 +317,20 @@ class SongIntroController(
         val producerDone = CompletableDeferred<Unit>()
         var producerJob: Job? = null
         var warmJob: Job? = null
+
+        fun markRequesting() {
+            val notify = synchronized(lock) {
+                if (finished || requesting) {
+                    false
+                } else {
+                    requesting = true
+                    true
+                }
+            }
+            if (notify) {
+                scope.launch { onPreparedStateChanged(this@PreparedIntro) }
+            }
+        }
 
         fun emitSentence(sentence: String) {
             if (sentence.isEmpty()) return
@@ -230,11 +349,13 @@ class SongIntroController(
         fun finish(err: Throwable?) {
             error = err
             synchronized(lock) {
+                requesting = false
                 finished = true
                 consumerChannel?.close()
                 warmChannel.close()
             }
             producerDone.complete(Unit)
+            scope.launch { onPreparedFinished(this@PreparedIntro) }
         }
 
         fun attachConsumer(): Channel<String> {
@@ -266,11 +387,13 @@ class SongIntroController(
             producerJob?.cancel()
             producerJob = null
             synchronized(lock) {
+                requesting = false
                 finished = true
                 consumerChannel?.close()
                 warmChannel.close()
             }
             producerDone.complete(Unit)
+            scope.launch { onPreparedStateChanged(this@PreparedIntro) }
         }
     }
 
@@ -283,8 +406,9 @@ class SongIntroController(
                 startManual(song, SongIntroMode.ONCE)
             }
             SongIntroMode.ONCE -> {
-                // 不打断正在进行的一次性介绍，仅升级为常开，播完后保持 ON
-                _state.value = _state.value.copy(mode = SongIntroMode.ALWAYS_ON)
+                // 不打断正在进行的一次性介绍，仅升级为常开，播完后保持常开
+                publishState(mode = SongIntroMode.ALWAYS_ON)
+                refreshNextSongCache()
                 scope.launch { store.setIntroAlwaysOn(true) }
             }
             SongIntroMode.ALWAYS_ON -> {
@@ -301,6 +425,22 @@ class SongIntroController(
             SongIntroMode.ONCE
         }
         startManual(song, targetMode)
+    }
+
+    /** 同步当前播放队列中的下一首曲目，用于常开模式下驱动缓存/请求圆环指示。 */
+    fun setNextSong(song: Song?, currentSongId: String = "") {
+        val normalized = song?.takeIf { it.id.isNotBlank() }
+        if (prepared != null &&
+            prepared!!.song.id != normalized?.id &&
+            (currentSongId.isBlank() || prepared!!.song.id != currentSongId)
+        ) {
+            prepared?.cancel()
+            prepared = null
+        }
+        trackedNextSong = normalized
+        trackedNextCachedFromStore = false
+        publishState()
+        refreshNextSongCache()
     }
 
     fun hasPrefetchFor(songId: String): Boolean {
@@ -329,7 +469,16 @@ class SongIntroController(
         if (song.id.isBlank()) return false
         compositionStateReady.await()
         val prefs = runCatching { store.songIntroPrefs.first() }.getOrNull() ?: return false
-        val group = runCatching { majorGroupResolver?.invoke(song) }.getOrNull()
+        val rawGroup = if (prefs.briefMinorIntro) {
+            runCatching { majorGroupResolver?.invoke(song) }.getOrNull()
+        } else {
+            null
+        }
+        val group = if (rawGroup != null && rawGroup.currentIndex < MAX_INTRO_MOVEMENTS) {
+            rawGroup.copy(items = rawGroup.items.take(MAX_INTRO_MOVEMENTS))
+        } else {
+            null
+        }
         if (group == null) {
             val key = song.title.trim()
             if (key.isEmpty() || !prefs.cacheEnabled) return false
@@ -348,6 +497,7 @@ class SongIntroController(
     fun clearPrefetch() {
         prepared?.cancel()
         prepared = null
+        publishState()
     }
 
     /** 常开模式下提前准备下一首曲目的介绍文本与 TTS 内存缓存。 */
@@ -392,14 +542,19 @@ class SongIntroController(
         }
         if (adopted != null) {
             prepared = null
+            activePrep = adopted
         } else {
             clearPrefetch()
+            activePrep = null
         }
 
         val token = Any()
+        val runToken = Any()
         activeToken = token
+        activeRunToken = runToken
         activeSongId = song.id
-        _state.value = _state.value.copy(busy = true, speaking = false)
+        activeRequestStarting = false
+        publishState(busy = true, speaking = false)
 
         job = scope.launch {
             var shouldResume = false
@@ -407,6 +562,8 @@ class SongIntroController(
                 prev?.cancelAndJoin()
                 groupUpdateJob?.join()
                 val prep = adopted ?: PreparedIntro(song, compositionVersion, warmTts = false).also { p ->
+                    activePrep = p
+                    publishState()
                     p.producerJob = scope.launch { produceIntro(p) }
                 }
                 // 预准备已就绪或文本已有缓存时直接开始介绍；只有真正要等 LLM 生成才报曲名。
@@ -429,9 +586,14 @@ class SongIntroController(
                 throw ce
             } finally {
                 if (activeToken === token) activeToken = null
-                activeSongId = ""
-                val modeAfter = _state.value.mode
-                _state.value = SongIntroState(mode = modeAfter, busy = false, speaking = false)
+                if (activeRunToken === runToken) {
+                    activeRunToken = null
+                    activePrep = null
+                    activeRequestStarting = false
+                    activeSongId = ""
+                    publishState(busy = false, speaking = false)
+                    if (_state.value.mode == SongIntroMode.ALWAYS_ON) refreshNextSongCache()
+                }
                 onFinished(shouldResume)
             }
         }
@@ -469,12 +631,17 @@ class SongIntroController(
         }
         if (adopted != null) {
             prepared = null
+            activePrep = adopted
         } else {
             clearPrefetch()
+            activePrep = null
         }
 
+        val runToken = Any()
+        activeRunToken = runToken
         activeSongId = song.id
-        _state.value = _state.value.copy(busy = true, speaking = false)
+        activeRequestStarting = false
+        publishState(busy = true, speaking = false)
 
         job = scope.launch {
             var prep: PreparedIntro? = null
@@ -482,6 +649,8 @@ class SongIntroController(
                 prev?.cancelAndJoin()
                 groupUpdateJob?.join()
                 val p = adopted ?: PreparedIntro(song, compositionVersion, warmTts = true).also { created ->
+                    activePrep = created
+                    publishState()
                     created.producerJob = scope.launch { produceIntro(created) }
                 }
                 prep = p
@@ -533,17 +702,25 @@ class SongIntroController(
                 }
                 throw ce
             } finally {
-                activeSongId = ""
-                val modeAfter = _state.value.mode
-                _state.value = SongIntroState(mode = modeAfter, busy = false, speaking = false)
+                if (activeRunToken === runToken) {
+                    activeRunToken = null
+                    activePrep = null
+                    activeRequestStarting = false
+                    activeSongId = ""
+                    publishState(busy = false, speaking = false)
+                    if (_state.value.mode == SongIntroMode.ALWAYS_ON) refreshNextSongCache()
+                }
             }
         }
     }
 
     /** 只取消当前正在播报的介绍，保留常开模式（用户手动点播放或关闭自动介绍下的手动切歌）。 */
     fun cancelCurrentPlaybackOnly() {
+        activeRunToken = null
         activeSongId = ""
         activeToken = null
+        activePrep = null
+        activeRequestStarting = false
         job?.cancel()
         job = null
         runCatching { tts.stop(TtsOwner.INTRO) }
@@ -552,7 +729,8 @@ class SongIntroController(
         } else {
             SongIntroMode.OFF
         }
-        _state.value = SongIntroState(mode = keptMode, busy = false, speaking = false)
+        publishState(mode = keptMode, busy = false, speaking = false)
+        if (keptMode == SongIntroMode.ALWAYS_ON) refreshNextSongCache()
     }
 
     /** 手动切歌但不自动介绍时调用：停掉当前播报、废除旧预准备、按新曲修正当前大作品上下文。 */
@@ -572,6 +750,7 @@ class SongIntroController(
             val group = majorGroupResolver?.invoke(newSong)
             if (group == null || group.majorKey != sessionCompositionKey) {
                 clearSessionRamCache()
+                if (_state.value.mode == SongIntroMode.ALWAYS_ON) refreshNextSongCache()
             }
         }
     }
@@ -598,6 +777,7 @@ class SongIntroController(
         if (sessionCompositionKey != null) {
             clearSessionRamCache()
             compositionVersion++
+            refreshNextSongCache()
         }
     }
 
@@ -607,23 +787,22 @@ class SongIntroController(
         announcedCompositions = emptySet()
         clearSessionRamCache()
         compositionVersion++
+        refreshNextSongCache()
         scope.launch { runCatching { store.clearIntroAnnouncedCompositions() } }
     }
 
     private fun turnOffAlwaysOn() {
         scope.launch { store.setIntroAlwaysOn(false) }
         // 保留 activeToken：若此时正好有过渡介绍把新曲按在 0:00，取消后其 finally 仍会恢复音乐播放
+        activeRunToken = null
         activeSongId = ""
+        activePrep = null
+        activeRequestStarting = false
         clearPrefetch()
-        val curBusy = _state.value.busy
-        val hadJob = job != null
-        _state.value = SongIntroState(mode = SongIntroMode.OFF, busy = curBusy, speaking = _state.value.speaking)
+        publishState(mode = SongIntroMode.OFF, busy = false, speaking = false)
         job?.cancel()
         job = null
         runCatching { tts.stop(TtsOwner.INTRO) }
-        if (!curBusy || !hadJob) {
-            _state.value = SongIntroState(mode = SongIntroMode.OFF)
-        }
     }
 
     private fun startManual(song: Song, initialMode: SongIntroMode) {
@@ -631,25 +810,43 @@ class SongIntroController(
         job = null
         activeSongId = ""
         activeToken = null
+        activePrep = null
         clearPrefetch()
         runCatching { tts.stop(TtsOwner.INTRO) }
+        val runToken = Any()
+        activeRunToken = runToken
         activeSongId = song.id
-        _state.value = SongIntroState(mode = initialMode, busy = true, speaking = false)
+        activeRequestStarting = (initialMode == SongIntroMode.ONCE)
+        publishState(mode = initialMode, busy = true, speaking = false)
         job = scope.launch {
             try {
                 prev?.cancelAndJoin()
                 groupUpdateJob?.join()
-                val prep = PreparedIntro(song, compositionVersion, warmTts = false).also { p ->
+                val prep = PreparedIntro(
+                    song,
+                    compositionVersion,
+                    warmTts = false,
+                    initialRequesting = (initialMode == SongIntroMode.ONCE),
+                ).also { p ->
+                    activePrep = p
+                    activeRequestStarting = false
+                    publishState()
                     p.producerJob = scope.launch { produceIntro(p) }
                 }
                 consumeIntro(prep, lowerMusic = true)
             } finally {
-                activeSongId = ""
-                val finalMode = when (_state.value.mode) {
-                    SongIntroMode.ALWAYS_ON -> SongIntroMode.ALWAYS_ON
-                    SongIntroMode.ONCE, SongIntroMode.OFF -> SongIntroMode.OFF
+                if (activeRunToken === runToken) {
+                    activeRunToken = null
+                    activePrep = null
+                    activeRequestStarting = false
+                    activeSongId = ""
+                    val finalMode = when (_state.value.mode) {
+                        SongIntroMode.ALWAYS_ON -> SongIntroMode.ALWAYS_ON
+                        SongIntroMode.ONCE, SongIntroMode.OFF -> SongIntroMode.OFF
+                    }
+                    publishState(mode = finalMode, busy = false, speaking = false)
+                    if (finalMode == SongIntroMode.ALWAYS_ON) refreshNextSongCache()
                 }
-                _state.value = SongIntroState(mode = finalMode, busy = false, speaking = false)
             }
         }
     }
@@ -775,6 +972,7 @@ class SongIntroController(
                     return
                 }
 
+                prep.markRequesting()
                 val id3 = withContext(Dispatchers.IO) { readTrackId3(prep.song) }
                 val comp = CompositionId3(
                     title = id3.title,
@@ -833,6 +1031,7 @@ class SongIntroController(
             }
 
             if (needComp || missingIndices.isNotEmpty()) {
+                prep.markRequesting()
                 val trackTags = withContext(Dispatchers.IO) {
                     group.items.map { readTrackId3(it.song) }
                 }
@@ -1025,12 +1224,12 @@ class SongIntroController(
                     for (s in prelude) {
                         if (!isSpeakable(s)) continue
                         ensureLowered()
-                        _state.value = _state.value.copy(busy = true, speaking = true)
+                        publishState(busy = true, speaking = true)
                         stream.append(s, ttsPrefs)
                     }
                     if (waitHint != null && !prep.producerDone.isCompleted && isSpeakable(waitHint)) {
                         ensureLowered()
-                        _state.value = _state.value.copy(busy = true, speaking = true)
+                        publishState(busy = true, speaking = true)
                         stream.append(waitHint, ttsPrefs)
                     }
                 }
@@ -1040,7 +1239,7 @@ class SongIntroController(
                         continue
                     }
                     ensureLowered()
-                    _state.value = _state.value.copy(busy = true, speaking = true)
+                    publishState(busy = true, speaking = true)
                     val ttsPrefs = prep.ttsPrefs ?: tts.resolvePrefs().first
                     spokenText.append(s)
                     val res = stream.append(s, ttsPrefs)
@@ -1066,6 +1265,7 @@ class SongIntroController(
                         announcedCompositions = announcedCompositions + nextKey
                         scope.launch { runCatching { store.markIntroCompositionAnnounced(nextKey) } }
                         compositionVersion++
+                        refreshNextSongCache()
                     }
                 }
                 runCatching {

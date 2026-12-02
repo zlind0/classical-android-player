@@ -264,4 +264,81 @@ class SongIntroLogicTest {
         val fromTable = findMajorGroupWithFallback(precomputed, tracks, terzett)
         assertEquals(fromNull, fromTable)
     }
+
+    @Test
+    fun resolveIntroRingState_coversAllModesAndStates() {
+        assertEquals(
+            SongIntroRingState.SOLID,
+            resolveIntroRingState(SongIntroState(mode = SongIntroMode.OFF)),
+        )
+        assertEquals(
+            SongIntroRingState.SPINNING,
+            resolveIntroRingState(
+                SongIntroState(mode = SongIntroMode.ONCE, busy = true, requesting = true),
+            ),
+        )
+        assertEquals(
+            SongIntroRingState.SOLID,
+            resolveIntroRingState(
+                SongIntroState(mode = SongIntroMode.ONCE, busy = true, speaking = true, requesting = false),
+            ),
+        )
+        assertEquals(
+            SongIntroRingState.SPINNING,
+            resolveIntroRingState(
+                SongIntroState(
+                    mode = SongIntroMode.ALWAYS_ON,
+                    busy = true,
+                    speaking = true,
+                    requesting = true,
+                ),
+            ),
+        )
+        assertEquals(
+            SongIntroRingState.SPINNING,
+            resolveIntroRingState(
+                SongIntroState(mode = SongIntroMode.ALWAYS_ON, nextRequesting = true),
+            ),
+        )
+        assertEquals(
+            SongIntroRingState.SOLID,
+            resolveIntroRingState(
+                SongIntroState(
+                    mode = SongIntroMode.ALWAYS_ON,
+                    busy = true,
+                    speaking = true,
+                    requesting = false,
+                    nextCached = false,
+                ),
+            ),
+        )
+        assertEquals(
+            SongIntroRingState.SOLID,
+            resolveIntroRingState(
+                SongIntroState(mode = SongIntroMode.ALWAYS_ON, busy = false, nextCached = true),
+            ),
+        )
+        assertEquals(
+            SongIntroRingState.NONE,
+            resolveIntroRingState(
+                SongIntroState(
+                    mode = SongIntroMode.ALWAYS_ON,
+                    busy = false,
+                    requesting = false,
+                    nextRequesting = false,
+                    nextCached = false,
+                ),
+            ),
+        )
+        assertEquals(
+            SongIntroRingState.SPINNING,
+            resolveIntroRingState(
+                SongIntroState(
+                    mode = SongIntroMode.ALWAYS_ON,
+                    nextRequesting = true,
+                    nextCached = true,
+                ),
+            ),
+        )
+    }
 }

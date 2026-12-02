@@ -6,7 +6,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -22,10 +21,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aurora.music.AuroraApplication
 import com.aurora.music.data.DrivingMode
@@ -41,7 +38,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
  *   （读同一个 `container.dspMeters.driveBoostDb`）：
  *   8 点钟 = +0 dB，4 点钟 = 当前预设的 maxBoost。
  * - 外围 4 点逆时针包到 8 点的 240° 弧（即旋钮行程范围）。
- * - 圆心字母 A 表示已开启；关闭时整体灰色且不画字母，旋钮归到 8 点钟。
+ * - 激活时呈主题高亮色，关闭时整体灰色且旋钮归到 8 点钟。
  * - 点击只切换开关，档位仍由设置页决定。
  */
 @Composable
@@ -110,18 +107,6 @@ fun AutoQuietButton(
                     center.x + (knobDistance * cos(angle)).toFloat(),
                     center.y + (knobDistance * sin(angle)).toFloat(),
                 ),
-            )
-        }
-        if (active) {
-            Text(
-                text = "A",
-                color = Color.White,
-                fontSize = (iconSize.value * 0.34f).sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = (-0.2).sp,
-                lineHeight = (iconSize.value * 0.34f).sp,
-                maxLines = 1,
-                softWrap = false,
             )
         }
     }

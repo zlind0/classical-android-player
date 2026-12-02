@@ -69,6 +69,23 @@ data class ParsedIntroResponse(
     val movements: Map<String, String>,
 )
 
+enum class SongIntroRingState { NONE, SPINNING, SOLID }
+
+/** 根据三态模式与当前/下一首的请求与缓存状态决定外圈样式。 */
+fun resolveIntroRingState(state: SongIntroState): SongIntroRingState = when (state.mode) {
+    SongIntroMode.OFF -> SongIntroRingState.SOLID
+    SongIntroMode.ONCE -> when {
+        state.requesting -> SongIntroRingState.SPINNING
+        state.busy -> SongIntroRingState.SOLID
+        else -> SongIntroRingState.NONE
+    }
+    SongIntroMode.ALWAYS_ON -> when {
+        state.requesting || state.nextRequesting -> SongIntroRingState.SPINNING
+        state.busy || state.nextCached -> SongIntroRingState.SOLID
+        else -> SongIntroRingState.NONE
+    }
+}
+
 /** 点击问号按钮后的三态迁移：未开启 → 一次性 → 常开 → 未开启。 */
 fun nextModeOnClick(current: SongIntroMode): SongIntroMode = when (current) {
     SongIntroMode.OFF -> SongIntroMode.ONCE
