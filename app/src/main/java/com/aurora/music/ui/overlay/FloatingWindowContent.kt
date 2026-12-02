@@ -47,6 +47,7 @@ import com.aurora.music.ui.components.Artwork
 import com.aurora.music.ui.components.MarqueeText
 import com.aurora.music.ui.ios5.Ios5Sans
 import com.aurora.music.ui.player.SongIntroButton
+import com.aurora.music.ui.songtranslation.translatedText
 import com.aurora.music.viewmodel.RepeatMode
 import kotlin.math.abs
 
@@ -93,6 +94,8 @@ fun FloatingWindowContent(
 ) {
     val tScale = (sizeDp.value / 280f).coerceIn(0.62f, 1.5f)
     val fontScale = (sizeDp.value / 280f).coerceIn(0.8f, 1.25f)
+    val displayTitle = translatedText(state.title)
+    val displayArtist = translatedText(state.artist)
     Box(
         Modifier.size(sizeDp).clip(RoundedCornerShape(18.dp)).background(Color.Black)
             .overlayGestures(
@@ -128,7 +131,7 @@ fun FloatingWindowContent(
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        state.artist.ifBlank { " " },
+                        displayArtist.ifBlank { " " },
                         color = Color(0xFFB9BEC7),
                         fontSize = (11.sp * fontScale),
                         lineHeight = (13.sp * fontScale),
@@ -140,7 +143,7 @@ fun FloatingWindowContent(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     MarqueeText(
-                        text = state.title.ifBlank { " " },
+                        text = displayTitle.ifBlank { " " },
                         color = Color.White,
                         fontSize = (14.sp * fontScale),
                         lineHeight = (17.sp * fontScale),

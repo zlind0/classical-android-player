@@ -719,6 +719,17 @@ fun AiTaskSettingsScreen(
                             scope.launch { container.settingsStore.setSongTranslationEnabled(it) }
                         },
                     )
+                    Ios5CellDivider()
+                    val nowPlayingTranslationOn by container.settingsStore.songTranslationNowPlaying
+                        .collectAsStateWithLifecycle(initialValue = false)
+                    Ios5SwitchRow(
+                        title = "翻译正在播放界面",
+                        subtitle = "避免投屏内容触发翻译",
+                        checked = nowPlayingTranslationOn,
+                        onCheckedChange = {
+                            scope.launch { container.settingsStore.setSongTranslationNowPlaying(it) }
+                        },
+                    )
                 }
 
                 ios5Section("整库翻译") {
@@ -945,7 +956,9 @@ fun AiTaskSettingsScreen(
                 }
                 ios5FootNote(
                     "翻译模式开关在曲库右上角的 文A 键。平时只翻译当前屏幕上真正出现的元数据，" +
-                        "未命中缓存的先显示原文，译文到达后原地替换；想一次性翻完整个曲库用上面的整库翻译。",
+                        "未命中缓存的先显示原文，译文到达后原地替换；想一次性翻完整个曲库用上面的整库翻译。" +
+                        "正在播放界面（播放页、Mini 条、横屏顶栏、队列、浮窗）默认保持原文，" +
+                        "可在上面的「翻译正在播放界面」里单独打开；系统通知和桌面小部件始终使用原始元数据。",
                 )
             }
 

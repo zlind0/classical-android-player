@@ -113,6 +113,7 @@ import com.aurora.music.ui.player.NowPlayingMode
 import com.aurora.music.ui.player.toPlayerUiState
 import com.aurora.music.ui.search.Ios5SearchPage
 import com.aurora.music.ui.songtranslation.LocalSongTranslation
+import com.aurora.music.ui.songtranslation.NowPlayingTranslationScope
 import com.aurora.music.ui.songtranslation.translatedText
 import com.aurora.music.ui.tabs.ArtistsTab
 import com.aurora.music.ui.tabs.AudiobooksTab
@@ -1676,31 +1677,33 @@ fun Ios5App() {
                             .windowInsetsPadding(WindowInsets.navigationBars),
                     ) {
                         if (nowPlayingAvailable && faceFlip < 0.5f && showMiniStrip) {
-                            Ios5MiniStrip(
-                                state = nowPlayingState,
-                                onExpand = {
-                                    if (receiveActive) castPageExpanded = true
-                                    else playerVM.setExpanded(true)
-                                },
-                                onTogglePlay = {
-                                    when {
-                                        podMusicReceive != null -> container.castReceiver.togglePlay()
-                                        airPlayAudioReceive != null ->
-                                            if (airPlayAudioReceive.playing) container.castHub.pause()
-                                            else container.castHub.play()
-                                        else -> playerVM.togglePlay()
-                                    }
-                                },
-                                // 有声书态 mini 条下一键 = 前进步长（与通知栏一致），音乐/接收态切歌
-                                onNext = {
-                                    when {
-                                        podMusicReceive != null -> container.castReceiver.next()
-                                        airPlayAudioReceive != null -> container.castHub.next()
-                                        playerState.abookId != null -> playerVM.seekBySeconds(playerVM.abookStep())
-                                        else -> playerVM.next()
-                                    }
-                                },
-                            )
+                            NowPlayingTranslationScope {
+                                Ios5MiniStrip(
+                                    state = nowPlayingState,
+                                    onExpand = {
+                                        if (receiveActive) castPageExpanded = true
+                                        else playerVM.setExpanded(true)
+                                    },
+                                    onTogglePlay = {
+                                        when {
+                                            podMusicReceive != null -> container.castReceiver.togglePlay()
+                                            airPlayAudioReceive != null ->
+                                                if (airPlayAudioReceive.playing) container.castHub.pause()
+                                                else container.castHub.play()
+                                            else -> playerVM.togglePlay()
+                                        }
+                                    },
+                                    // 有声书态 mini 条下一键 = 前进步长（与通知栏一致），音乐/接收态切歌
+                                    onNext = {
+                                        when {
+                                            podMusicReceive != null -> container.castReceiver.next()
+                                            airPlayAudioReceive != null -> container.castHub.next()
+                                            playerState.abookId != null -> playerVM.seekBySeconds(playerVM.abookStep())
+                                            else -> playerVM.next()
+                                        }
+                                    },
+                                )
+                            }
                         }
                         Ios5TabBar(tabHighlight, onNavigate = { navigateTopLevel(it) })
                     }
@@ -1812,6 +1815,7 @@ fun Ios5App() {
                                     }) else null,
                                 )
                             }
+                            NowPlayingTranslationScope {
                             Row(
                                 Modifier.width(panelWidth).fillMaxHeight().padding(horizontal = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1887,6 +1891,7 @@ fun Ios5App() {
                                         modifier = Modifier.size(30.dp).clip(CircleShape).clickable(onClick = { showQueue = true }).padding(5.dp),
                                     )
                                 }
+                            }
                             }
                         }
                     }
@@ -2032,6 +2037,7 @@ fun Ios5App() {
                     },
             ) {
                 if (receiveActive) {
+                    NowPlayingTranslationScope {
                     Ios5PlayerPage(
                         state = nowPlayingState,
                         onCollapse = { castPageExpanded = false },
@@ -2083,6 +2089,7 @@ fun Ios5App() {
                             }
                         },
                     )
+                    }
                 } else if (playerState.hasTrack) {
                     val remoteAbookEntry = container.remoteLibrary.remoteAudiobookForPlayId(playerState.abookId)
                     val abook = abooks.firstOrNull { it.id == playerState.abookId }
@@ -2129,6 +2136,7 @@ fun Ios5App() {
                             },
                         )
                     } else {
+                    NowPlayingTranslationScope {
                     Ios5PlayerPage(
                         state = playerState,
                         onCollapse = { playerVM.setExpanded(false) },
@@ -2148,6 +2156,7 @@ fun Ios5App() {
                         onToggleDriveMode = { onToggleDriveMode() },
                     )
                     }
+                    }
                 }
             }
             } // if expanded 播放面结束
@@ -2158,17 +2167,19 @@ fun Ios5App() {
                 enter = slideInVertically(tween(300)) { it } + fadeIn(tween(200)),
                 exit = slideOutVertically(tween(260)) { it } + fadeOut(tween(160)),
             ) {
-                com.aurora.music.ui.screens.player.QueueScreen(
-                    queue = playerState.queue,
-                    currentIndex = playerState.currentIndex,
-                    isPlaying = playerState.isPlaying,
-                    onJump = { playerVM.jumpTo(it) },
-                    onRemove = { playerVM.removeFromQueue(it) },
-                    onMove = { from, to -> playerVM.moveQueueItem(from, to) },
-                    onClear = { playerVM.clearQueue() },
-                    onSaveAsPlaylist = { name -> playerVM.saveQueueAsPlaylist(name) { confirm(it) } },
-                    onClose = { showQueue = false },
-                )
+                NowPlayingTranslationScope {
+                    com.aurora.music.ui.screens.player.QueueScreen(
+                        queue = playerState.queue,
+                        currentIndex = playerState.currentIndex,
+                        isPlaying = playerState.isPlaying,
+                        onJump = { playerVM.jumpTo(it) },
+                        onRemove = { playerVM.removeFromQueue(it) },
+                        onMove = { from, to -> playerVM.moveQueueItem(from, to) },
+                        onClear = { playerVM.clearQueue() },
+                        onSaveAsPlaylist = { name -> playerVM.saveQueueAsPlaylist(name) { confirm(it) } },
+                        onClose = { showQueue = false },
+                    )
+                }
             }
 
             SnackbarHost(

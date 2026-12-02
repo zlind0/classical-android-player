@@ -70,6 +70,7 @@ import com.aurora.music.data.composedTitlesOf
 import com.aurora.music.model.Song
 import com.aurora.music.ui.songtranslation.prefetchTranslations
 import com.aurora.music.ui.songtranslation.registerComposedTitles
+import com.aurora.music.ui.songtranslation.NowPlayingTranslationScope
 import com.aurora.music.ui.songtranslation.translatedSong
 import com.aurora.music.ui.songtranslation.translatedText
 import com.aurora.music.ui.components.TrackArtwork
@@ -222,6 +223,7 @@ internal fun EbookMusicPanel(
     /** 封面铺满面板宽度，并保持正方形（阅读页气泡投屏态用）。 */
     squareCover: Boolean = false,
 ) {
+    NowPlayingTranslationScope {
     val density = LocalDensity.current
     val listState = rememberLazyListState()
     // 用户手动展开/收起：缺省 = 当前曲所在大曲目展开，其余收起
@@ -430,6 +432,7 @@ internal fun EbookMusicPanel(
                 }
             }
         }
+    }
     }
 }
 

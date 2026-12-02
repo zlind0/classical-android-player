@@ -63,6 +63,7 @@ import com.aurora.music.data.VizBackground
 import com.aurora.music.data.VizColor
 import com.aurora.music.ui.components.TrackArtwork
 import com.aurora.music.ui.components.rememberTrackArtworkUrl
+import com.aurora.music.ui.songtranslation.NowPlayingTranslationScope
 import com.aurora.music.ui.songtranslation.translatedText
 import com.aurora.music.util.rememberDominantColor
 import com.aurora.music.viewmodel.PlayerUiState
@@ -127,6 +128,7 @@ fun VisualizerScreen(state: PlayerUiState, onClose: () -> Unit) {
         prefs.style == VisualizerStyle.ORB || prefs.style == VisualizerStyle.RINGS ||
         prefs.style == VisualizerStyle.CONSTELLATION
 
+    NowPlayingTranslationScope {
     Box(
         Modifier
             .fillMaxSize()
@@ -222,6 +224,7 @@ fun VisualizerScreen(state: PlayerUiState, onClose: () -> Unit) {
                 }
             }
         }
+    }
     }
 
     BackHandler { onClose() }

@@ -35,6 +35,7 @@ import com.aurora.music.data.MusicRepository
 import com.aurora.music.data.SettingsStore
 import com.aurora.music.model.Song
 import com.aurora.music.playback.PlaybackService
+import com.aurora.music.ui.songtranslation.NowPlayingTranslationScope
 import com.aurora.music.viewmodel.RepeatMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -353,21 +354,23 @@ class FloatingWindowManager(
                 val st by _ui.collectAsState()
                 val sz by _sizeDp.collectAsState()
                 val pinch by _pinch.collectAsState()
-                FloatingWindowContent(
-                    state = st,
-                    sizeDp = sz.dp,
-                    pinchEnabled = pinch,
-                    onClose = { close() },
-                    onReturnToApp = { returnToApp() },
-                    onDrag = { dx, dy -> moveBy(dx, dy) },
-                    onDragEnd = { persistPosition() },
-                    onZoom = { factor -> zoomBy(factor) },
-                    onZoomEnd = { persistSize() },
-                    onTogglePlay = { togglePlay() },
-                    onNext = { next() },
-                    onPrevious = { prev() },
-                    onIntroClick = { toggleIntro() },
-                )
+                NowPlayingTranslationScope {
+                    FloatingWindowContent(
+                        state = st,
+                        sizeDp = sz.dp,
+                        pinchEnabled = pinch,
+                        onClose = { close() },
+                        onReturnToApp = { returnToApp() },
+                        onDrag = { dx, dy -> moveBy(dx, dy) },
+                        onDragEnd = { persistPosition() },
+                        onZoom = { factor -> zoomBy(factor) },
+                        onZoomEnd = { persistSize() },
+                        onTogglePlay = { togglePlay() },
+                        onNext = { next() },
+                        onPrevious = { prev() },
+                        onIntroClick = { toggleIntro() },
+                    )
+                }
             }
         }
         // 先挂 owner 再 create/add：自检失败直接放弃，避免 attach 后异步崩

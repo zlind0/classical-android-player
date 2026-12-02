@@ -1,11 +1,15 @@
 package com.aurora.music.ui.songtranslation
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.aurora.music.AuroraApplication
 import com.aurora.music.data.AlbumRow
 import com.aurora.music.data.ComposedTitle
 import com.aurora.music.data.composedTitlesOf
@@ -16,6 +20,41 @@ import com.aurora.music.model.Song
 val LocalSongTranslation = compositionLocalOf<SongTranslationController?> { null }
 
 /**
+ * 当前组合是否允许请求 / 显示曲名译文。
+ *
+ * 曲库、浏览、搜索等普通页面默认 true；正在播放相关的界面（整页播放器、
+ * Mini 条、横屏顶栏、队列、后台浮窗）用 [NowPlayingTranslationScope] 包一层，
+ * 由设置里的「翻译正在播放界面」控制。关闭时这些界面连入队都不做，
+ * 投屏接收到的外部曲名不会触发任何翻译请求。
+ */
+val LocalNowPlayingTranslationAllowed = compositionLocalOf { true }
+
+/**
+ * 正在播放界面的翻译作用域：按设置决定是否允许译文，同时补上曲名翻译控制器。
+ *
+ * 后台浮窗不在 Ios5App 的组合树里，所以这里也提供 [LocalSongTranslation]；
+ * 在 Activity 里重复提供同一控制器没有副作用。
+ */
+@Composable
+fun NowPlayingTranslationScope(content: @Composable () -> Unit) {
+    val app = LocalContext.current.applicationContext as? AuroraApplication
+    val container = app?.container
+    if (container == null) {
+        CompositionLocalProvider(LocalNowPlayingTranslationAllowed provides true, content = content)
+        return
+    }
+    // 浮窗的 ComposeView 生命周期由自定义 owner 接管，这里不依赖
+    // collectAsStateWithLifecycle，避免窗口刚挂上时找不到 LifecycleOwner。
+    val allowed by container.settingsStore.songTranslationNowPlaying
+        .collectAsState(initial = false)
+    CompositionLocalProvider(
+        LocalSongTranslation provides container.songTranslation,
+        LocalNowPlayingTranslationAllowed provides allowed,
+        content = content,
+    )
+}
+
+/**
  * 懒翻译：组合到这段文字时才入队；未命中时先返回原文，译文到达后自动重组。
  *
  * 组合式标题只有已经被 lib-titlemerge 拆成 major/minor 的地方才分别调用本函数；
@@ -23,6 +62,7 @@ val LocalSongTranslation = compositionLocalOf<SongTranslationController?> { null
  */
 @Composable
 fun translatedText(text: String): String {
+    if (!LocalNowPlayingTranslationAllowed.current) return text
     val controller = LocalSongTranslation.current ?: return text
     val enabled by controller.enabled.collectAsStateWithLifecycle()
     val translations by controller.translations.collectAsStateWithLifecycle()
@@ -42,6 +82,7 @@ fun translatedText(text: String): String {
  */
 @Composable
 fun prefetchTranslations(texts: Collection<String>) {
+    if (!LocalNowPlayingTranslationAllowed.current) return
     val controller = LocalSongTranslation.current ?: return
     val enabled by controller.enabled.collectAsStateWithLifecycle()
     val cacheReady by controller.cacheReady.collectAsStateWithLifecycle()
@@ -102,6 +143,7 @@ fun prefetchAlbumSongs(songs: Collection<Song>, rows: List<AlbumRow>) {
  */
 @Composable
 fun registerComposedTitles(titles: Collection<ComposedTitle>) {
+    if (!LocalNowPlayingTranslationAllowed.current) return
     val controller = LocalSongTranslation.current ?: return
     val enabled by controller.enabled.collectAsStateWithLifecycle()
     val cacheReady by controller.cacheReady.collectAsStateWithLifecycle()
