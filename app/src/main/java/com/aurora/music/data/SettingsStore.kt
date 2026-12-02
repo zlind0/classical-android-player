@@ -488,6 +488,8 @@ class SettingsStore(private val context: Context) {
         val INTRO_CACHE_ENABLED = booleanPreferencesKey("intro_cache_enabled")
         val INTRO_AUTO_ON_MANUAL_SKIP = booleanPreferencesKey("intro_auto_on_manual_skip")
         val INTRO_ALWAYS_ON = booleanPreferencesKey("intro_always_on")
+        val INTRO_COLD_START_MODE = stringPreferencesKey("intro_cold_start_mode")
+        val INTRO_ANNOUNCED_COMPOSITIONS = stringSetPreferencesKey("intro_announced_compositions")
         val INTRO_PREFETCH_LEAD_SEC = intPreferencesKey("intro_prefetch_lead_sec")
         val EBOOK_DUCK_OTHERS = booleanPreferencesKey("ebook_duck_others")
         val EBOOK_MUSIC_LEVEL = floatPreferencesKey("ebook_music_level")
@@ -1117,12 +1119,22 @@ class SettingsStore(private val context: Context) {
             cacheEnabled = p[Keys.INTRO_CACHE_ENABLED] ?: false,
             autoIntroOnManualSkip = p[Keys.INTRO_AUTO_ON_MANUAL_SKIP] ?: false,
             prefetchLeadSec = (p[Keys.INTRO_PREFETCH_LEAD_SEC] ?: 60).coerceIn(15, 120),
+            coldStartMode = IntroColdStartMode.fromDbValue(p[Keys.INTRO_COLD_START_MODE]),
         )
     }.distinctUntilChanged()
 
     /** 介绍常开（? ON）是否保持：跨进程重启持久化。 */
     val introAlwaysOn: Flow<Boolean> = context.dataStore.data
         .map { it[Keys.INTRO_ALWAYS_ON] ?: false }
+        .distinctUntilChanged()
+
+    /** 已经播报过详细作品解说的作品键（albumKey + major title），跨重启保留。 */
+    val introAnnouncedCompositions: Flow<Set<MajorKey>> = context.dataStore.data
+        .map { p ->
+            (p[Keys.INTRO_ANNOUNCED_COMPOSITIONS] ?: emptySet())
+                .mapNotNull { decodeMajorKeyForStore(it) }
+                .toSet()
+        }
         .distinctUntilChanged()
 
     /**
@@ -1173,6 +1185,14 @@ class SettingsStore(private val context: Context) {
     suspend fun setIntroBriefMinor(v: Boolean) = context.dataStore.edit { it[Keys.INTRO_BRIEF_MINOR] = v }
     suspend fun setIntroCacheEnabled(v: Boolean) = context.dataStore.edit { it[Keys.INTRO_CACHE_ENABLED] = v }
     suspend fun setIntroAutoOnManualSkip(v: Boolean) = context.dataStore.edit { it[Keys.INTRO_AUTO_ON_MANUAL_SKIP] = v }
+    suspend fun setIntroColdStartMode(v: IntroColdStartMode) = context.dataStore.edit { it[Keys.INTRO_COLD_START_MODE] = v.dbValue }
+    suspend fun markIntroCompositionAnnounced(key: MajorKey) = context.dataStore.edit {
+        it[Keys.INTRO_ANNOUNCED_COMPOSITIONS] =
+            (it[Keys.INTRO_ANNOUNCED_COMPOSITIONS] ?: emptySet()) + key.encodeForStore()
+    }
+    suspend fun clearIntroAnnouncedCompositions() = context.dataStore.edit {
+        it.remove(Keys.INTRO_ANNOUNCED_COMPOSITIONS)
+    }
     suspend fun setIntroAlwaysOn(v: Boolean) = context.dataStore.edit { it[Keys.INTRO_ALWAYS_ON] = v }
     suspend fun setIntroPrefetchLeadSec(v: Int) = context.dataStore.edit {
         it[Keys.INTRO_PREFETCH_LEAD_SEC] = v.coerceIn(15, 120)

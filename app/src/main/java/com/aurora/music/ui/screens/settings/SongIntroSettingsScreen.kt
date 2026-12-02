@@ -13,11 +13,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aurora.music.AuroraApplication
 import com.aurora.music.data.AppContainer
+import com.aurora.music.data.IntroColdStartMode
 import com.aurora.music.data.SongIntroCacheDb
 import com.aurora.music.data.SongIntroPrefs
 import com.aurora.music.data.UnifiedTtsPrefs
 import com.aurora.music.ui.ios5.Ios5ActionRow
 import com.aurora.music.ui.ios5.Ios5CellDivider
+import com.aurora.music.ui.ios5.Ios5CheckRow
 import com.aurora.music.ui.ios5.Ios5NavRow
 import com.aurora.music.ui.ios5.Ios5SettingsPage
 import com.aurora.music.ui.ios5.Ios5SliderRow
@@ -150,6 +152,29 @@ internal fun LazyListScope.songIntroEnhancedSections(
         )
     }
 
+    ios5Section("冷启动（介绍尚未生成）") {
+        Ios5CheckRow(
+            title = "先播放，介绍就绪后插播",
+            subtitle = "默认。新曲立即播放；介绍生成后暂停音乐播报，结束后继续",
+            checked = prefs.coldStartMode == IntroColdStartMode.PLAY_THEN_INTRO,
+            onClick = { scope.launch { store.setIntroColdStartMode(IntroColdStartMode.PLAY_THEN_INTRO) } },
+        )
+        Ios5CellDivider()
+        Ios5CheckRow(
+            title = "先报曲名，再等待介绍",
+            subtitle = "仅在没有缓存、需要现场生成时先报曲名；有缓存则直接播介绍",
+            checked = prefs.coldStartMode == IntroColdStartMode.TITLE_THEN_WAIT,
+            onClick = { scope.launch { store.setIntroColdStartMode(IntroColdStartMode.TITLE_THEN_WAIT) } },
+        )
+        Ios5CellDivider()
+        Ios5CheckRow(
+            title = "等待介绍生成",
+            subtitle = "新曲保持静音，介绍生成并播完后再开始播放",
+            checked = prefs.coldStartMode == IntroColdStartMode.WAIT,
+            onClick = { scope.launch { store.setIntroColdStartMode(IntroColdStartMode.WAIT) } },
+        )
+    }
+
     ios5Section("介绍缓存") {
         Ios5SwitchRow(
             title = "开启介绍缓存",
@@ -168,6 +193,7 @@ internal fun LazyListScope.songIntroEnhancedSections(
             title = "清空介绍缓存",
             danger = true,
             onClick = {
+                container.songIntro.onIntroCacheCleared()
                 scope.launch(kotlinx.coroutines.Dispatchers.IO) {
                     container.songIntroCache.clearAll()
                 }

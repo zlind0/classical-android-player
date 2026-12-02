@@ -484,6 +484,7 @@ class AppContainer(context: Context) {
         sleepTimer.primaryActive = { runCatching { it.playing.value }.getOrDefault(false) }
         songIntro.tts = ttsWorker
         songIntro.majorGroupResolver = { song -> resolveMajorGroup(song) }
+        songIntro.titleTranslator = { text -> songTranslation.peek(text) }
     }
 
     val visualizer = com.aurora.music.playback.VisualizerController(scope)

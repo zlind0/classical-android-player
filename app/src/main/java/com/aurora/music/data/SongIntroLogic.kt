@@ -17,6 +17,16 @@ data class MajorKey(
     val major: String,
 )
 
+/** 作品键的单条持久化编码，避免为一个小状态引入 JSON。 */
+fun MajorKey.encodeForStore(): String = "$albumKey\u001F$major"
+
+fun decodeMajorKeyForStore(value: String?): MajorKey? {
+    if (value.isNullOrEmpty()) return null
+    val idx = value.indexOf('\u001F')
+    if (idx < 0) return null
+    return MajorKey(value.substring(0, idx), value.substring(idx + 1))
+}
+
 data class MinorEntry(
     val song: Song,
     val minorTitle: String,
@@ -164,10 +174,10 @@ const val DEFAULT_SONG_INTRO_OUTPUT_SPEC: String = """你是一位专业古典�
 7. 可以缩短字数的场景：你对该乐章不熟悉；该乐章经常被演奏，大家都非常熟悉。可以增加字数的场景：该乐章中含有典故、歌剧故事等。"""
 
 /** 第二段：作品（单曲或套曲总述）专用提示词。 */
-const val DEFAULT_SONG_INTRO_COMPOSITION_PROMPT: String = """最开始用中文讲一下这首曲子是谁的什么作品，各个成分注意用逗号分隔，不要组成长句。然后花少量篇幅交代作者的生活背景，接着主要讲曲子的创作背景、和音乐本身。控制在 80 到 300 字。"""
+const val DEFAULT_SONG_INTRO_COMPOSITION_PROMPT: String = """最开始用中文讲一下这首曲子是谁的什么作品，各个成分注意用逗号分隔，不要组成长句。然后花少量篇幅交代作者的生活背景，接着主要讲曲子的创作背景、和音乐本身，不要出现特定乐章的描述。控制在 80 到 300 字。"""
 
 /** 第三段：套曲中单个乐章专用提示词。 */
-const val DEFAULT_SONG_INTRO_MOVEMENT_PROMPT: String = """不要重复作品和作曲家背景，先直接`用中文翻译一下这个乐章的标题`。然后重点讲乐章中含有的故事（如有），如果是歌剧选段，则讲述该段落的大致情节。如果都没有，则花少量篇幅讲该乐章本身的配器、动机、节奏和听感变化。每个乐章 20 到 60 字。不要介绍其他乐章。"""
+const val DEFAULT_SONG_INTRO_MOVEMENT_PROMPT: String = """格式严格控制为[<乐章序号（如有）>，<乐章标题>。<乐章简介>]。不要重复作品和作曲家背景。如有“第x乐章”“第x变奏”“第x幕第x节”等序号，则需要说明。然后直接`用中文翻译一下这个乐章的标题`，这一部分不需要任何的修饰和说明。然后重点讲乐章中含有的故事（如有），如果是歌剧选段，则讲述该段落的大致情节。如果都没有，则花少量篇幅讲该乐章本身的配器、动机、节奏和听感变化。每个乐章 20 到 60 字。不要介绍其他乐章。"""
 
 /**
  * 组合三部分提示词：通用输出规范 → 作品专用提示词 → 乐章专用提示词 → JSON 输出协议。

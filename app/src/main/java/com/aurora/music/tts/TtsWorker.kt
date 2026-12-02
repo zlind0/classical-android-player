@@ -365,6 +365,12 @@ class TtsWorker(
                 } else {
                     p.appendWav(wav)
                 }
+                // 介绍文本是边生成边朗读的：两句之间播放器可能已经播完并触发过
+                // onQueueEnded（playerEndedGen == gen）。追加新块后必须清掉这个
+                // “已结束”标记，否则 awaitDone 会提前返回，导致介绍还没播完就恢复音乐。
+                synchronized(waitLock) {
+                    if (playerEndedGen[owner] == gen) playerEndedGen[owner] = -1L
+                }
             }
             if (i == 0 && startedAt == 0L) startedAt = SystemClock.elapsedRealtime()
         }

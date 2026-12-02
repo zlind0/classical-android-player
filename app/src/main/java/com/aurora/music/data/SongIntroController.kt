@@ -40,6 +40,24 @@ import java.util.concurrent.atomic.AtomicReference
 
 enum class SongIntroMode { OFF, ONCE, ALWAYS_ON }
 
+/** 冷启动（介绍尚未预准备/缓存）时，新曲与介绍的先后顺序。 */
+enum class IntroColdStartMode(val dbValue: String) {
+    /** 等介绍生成并播完，再开始播放新曲。 */
+    WAIT("wait"),
+
+    /** 先播报翻译后的作品/乐章名，介绍未就绪时提示等待，就绪后播介绍再播放。 */
+    TITLE_THEN_WAIT("title_then_wait"),
+
+    /** 新曲立即播放，介绍生成后暂停音乐插播，播完继续。 */
+    PLAY_THEN_INTRO("play_then_intro"),
+    ;
+
+    companion object {
+        fun fromDbValue(value: String?): IntroColdStartMode =
+            entries.firstOrNull { it.dbValue == value } ?: PLAY_THEN_INTRO
+    }
+}
+
 enum class IntroKind(val dbValue: String) {
     DETAILED("detailed"),
     BRIEF("brief"),
@@ -61,6 +79,7 @@ data class SongIntroPrefs(
     val cacheEnabled: Boolean = false,
     val autoIntroOnManualSkip: Boolean = false,
     val prefetchLeadSec: Int = 60,
+    val coldStartMode: IntroColdStartMode = IntroColdStartMode.PLAY_THEN_INTRO,
 )
 
 data class SongIntroState(
@@ -125,11 +144,16 @@ class SongIntroController(
     /** 查询曲目所属大作品分组（未合并返回 null）。 */
     var majorGroupResolver: (suspend (Song) -> MajorGroup?)? = null
 
+    /** 查询已缓存的曲名译文；冷启动先报曲名时使用，未命中回退原文。 */
+    var titleTranslator: ((String) -> String?)? = null
+
     private var job: Job? = null
     private var activeSongId: String = ""
     private var activeToken: Any? = null
 
-    private var activeCompositionKey: MajorKey? = null
+    /** 已经播报过详细作品解说的作品键；持久化后重启仍能识别，避免重复播报。 */
+    private var announcedCompositions: Set<MajorKey> = emptySet()
+    private val compositionStateReady = CompletableDeferred<Unit>()
     private var compositionVersion: Long = 0L
     private var sessionCompositionKey: MajorKey? = null
     private val sessionCompositionIntros = HashMap<String, String>()
@@ -138,6 +162,16 @@ class SongIntroController(
     private var prepared: PreparedIntro? = null
 
     init {
+        // 从磁盘恢复“已播报详细作品解说”的作品集合，避免应用重启后整部作品重新解说。
+        scope.launch {
+            try {
+                announcedCompositions = runCatching {
+                    store.introAnnouncedCompositions.first()
+                }.getOrDefault(emptySet())
+            } finally {
+                compositionStateReady.complete(Unit)
+            }
+        }
         // 常开模式持久化：重启后仍按上次的状态工作，否则设置里的自动介绍开关会静默失效。
         scope.launch {
             store.introAlwaysOn.collect { on ->
@@ -287,6 +321,30 @@ class SongIntroController(
             p.fullText.isNotBlank()
     }
 
+    /**
+     * 介绍文本是否已有缓存（会话 RAM 或已开启的持久缓存）。
+     * 冷启动先报曲名只在没有缓存、确实要等 LLM 生成时使用。
+     */
+    suspend fun hasCachedIntroFor(song: Song): Boolean {
+        if (song.id.isBlank()) return false
+        compositionStateReady.await()
+        val prefs = runCatching { store.songIntroPrefs.first() }.getOrNull() ?: return false
+        val group = runCatching { majorGroupResolver?.invoke(song) }.getOrNull()
+        if (group == null) {
+            val key = song.title.trim()
+            if (key.isEmpty() || !prefs.cacheEnabled) return false
+            val cached = withContext(Dispatchers.IO) {
+                runCatching { cache?.get(key, IntroKind.DETAILED) }.getOrNull()
+            }
+            return !cached.isNullOrBlank()
+        }
+        val majorKey = group.majorKey
+        val includeComposition = majorKey !in announcedCompositions
+        val comp = lookupCompositionCache(group.majorTitle, majorKey, prefs.cacheEnabled)
+        val move = lookupMovementCache(group.currentMinor.song.title, majorKey, prefs.cacheEnabled)
+        return (!includeComposition || !comp.isNullOrBlank()) && !move.isNullOrBlank()
+    }
+
     fun clearPrefetch() {
         prepared?.cancel()
         prepared = null
@@ -309,8 +367,13 @@ class SongIntroController(
     /**
      * 常开模式切歌时调用：先播报下一首的介绍（优先消费预准备结果），播完或失败后回调 [onFinished]。
      * [onFinished] 参数为 true 表示本任务未被人抢占，调用方应恢复音乐播放。
+     * [announceTitle] 为 true 时先播报（已翻译的）作品/乐章名，介绍还没生成好时补一句等待提示。
      */
-    fun playTransitionIntro(song: Song, onFinished: (shouldResumeMusic: Boolean) -> Unit) {
+    fun playTransitionIntro(
+        song: Song,
+        announceTitle: Boolean = false,
+        onFinished: (shouldResumeMusic: Boolean) -> Unit,
+    ) {
         if (song.id.isBlank()) {
             onFinished(true)
             return
@@ -346,7 +409,20 @@ class SongIntroController(
                 val prep = adopted ?: PreparedIntro(song, compositionVersion, warmTts = false).also { p ->
                     p.producerJob = scope.launch { produceIntro(p) }
                 }
-                consumeIntro(prep, lowerMusic = false)
+                // 预准备已就绪或文本已有缓存时直接开始介绍；只有真正要等 LLM 生成才报曲名。
+                val adoptedReady = adopted != null &&
+                    adopted.producerDone.isCompleted &&
+                    adopted.error == null &&
+                    adopted.configMissingMessage == null &&
+                    adopted.fullText.isNotBlank()
+                val coldStart = announceTitle && !adoptedReady && !hasCachedIntroFor(song)
+                val prelude = if (coldStart) buildTitlePrelude(song) else emptyList()
+                consumeIntro(
+                    prep,
+                    lowerMusic = false,
+                    prelude = prelude,
+                    waitHint = if (coldStart) "请稍等一下。" else null,
+                )
                 shouldResume = (activeToken === token)
             } catch (ce: CancellationException) {
                 shouldResume = (activeToken === token)
@@ -359,6 +435,19 @@ class SongIntroController(
                 onFinished(shouldResume)
             }
         }
+    }
+
+    /** 冷启动先报曲名：作品名 + 乐章名，优先用已缓存的译文，未命中回退原文。 */
+    private suspend fun buildTitlePrelude(song: Song): List<String> {
+        val group = runCatching { majorGroupResolver?.invoke(song) }.getOrNull()
+        val raw = if (group != null) {
+            listOf(group.majorTitle, group.currentMinor.minorTitle)
+        } else {
+            listOf(song.title)
+        }.map { it.trim() }.filter { it.isNotEmpty() }
+        return raw.map { text ->
+            titleTranslator?.invoke(text)?.trim()?.takeIf { it.isNotEmpty() } ?: text
+        }.distinct()
     }
 
     /**
@@ -478,15 +567,10 @@ class SongIntroController(
             clearActiveCompositionState()
             return
         }
-        if (activeCompositionKey == null && sessionCompositionKey == null) return
+        if (sessionCompositionKey == null) return
         groupUpdateJob = scope.launch {
             val group = majorGroupResolver?.invoke(newSong)
-            val next = updateActiveCompositionOnManualSkip(group, activeCompositionKey)
-            if (next != activeCompositionKey) {
-                activeCompositionKey = next
-                if (next == null) clearSessionRamCache()
-                compositionVersion++
-            } else if (group == null || group.majorKey != sessionCompositionKey) {
+            if (group == null || group.majorKey != sessionCompositionKey) {
                 clearSessionRamCache()
             }
         }
@@ -511,11 +595,19 @@ class SongIntroController(
     }
 
     private fun clearActiveCompositionState() {
-        if (activeCompositionKey != null || sessionCompositionKey != null) {
-            activeCompositionKey = null
+        if (sessionCompositionKey != null) {
             clearSessionRamCache()
             compositionVersion++
         }
+    }
+
+    /** 清空介绍缓存时调用：已播报记录一并重置，让作品详细解说可以重新播报。 */
+    fun onIntroCacheCleared() {
+        clearPrefetch()
+        announcedCompositions = emptySet()
+        clearSessionRamCache()
+        compositionVersion++
+        scope.launch { runCatching { store.clearIntroAnnouncedCompositions() } }
     }
 
     private fun turnOffAlwaysOn() {
@@ -563,6 +655,7 @@ class SongIntroController(
     }
 
     private suspend fun produceIntro(prep: PreparedIntro) {
+        compositionStateReady.await()
         val prefs = store.songIntroPrefs.first()
         val task = store.aiTaskPrefs(AiTaskId.SONG_INTRO).first()
         val configs = store.onlineLlmConfigs.first()
@@ -722,7 +815,7 @@ class SongIntroController(
 
             // 套曲（composition + movements）：一次 JSON 请求全部生成，各自入 DETAILED / BRIEF 缓存
             val majorKey = group.majorKey
-            val includeComposition = (activeCompositionKey != majorKey)
+            val includeComposition = (majorKey !in announcedCompositions)
 
             var compText = lookupCompositionCache(group.majorTitle, majorKey, prefs.cacheEnabled)
             val moveTexts = HashMap<Int, String>(group.items.size)
@@ -903,6 +996,8 @@ class SongIntroController(
         prep: PreparedIntro,
         lowerMusic: Boolean,
         musicOverride: IntroMusicControl? = null,
+        prelude: List<String> = emptyList(),
+        waitHint: String? = null,
     ) {
         val ctrl = musicOverride ?: music
         val wasPlaying = if (lowerMusic) ctrl?.isPlaying() == true else false
@@ -925,6 +1020,20 @@ class SongIntroController(
         try {
             val stream = tts.openStream(TtsOwner.INTRO)
             try {
+                if (prelude.isNotEmpty() || waitHint != null) {
+                    val ttsPrefs = prep.ttsPrefs ?: tts.resolvePrefs().first
+                    for (s in prelude) {
+                        if (!isSpeakable(s)) continue
+                        ensureLowered()
+                        _state.value = _state.value.copy(busy = true, speaking = true)
+                        stream.append(s, ttsPrefs)
+                    }
+                    if (waitHint != null && !prep.producerDone.isCompleted && isSpeakable(waitHint)) {
+                        ensureLowered()
+                        _state.value = _state.value.copy(busy = true, speaking = true)
+                        stream.append(waitHint, ttsPrefs)
+                    }
+                }
                 for (s in sentences) {
                     if (!isSpeakable(s)) {
                         spokenText.append(s)
@@ -953,8 +1062,9 @@ class SongIntroController(
                     val nextKey = prep.commitCompositionKey
                     if (nextKey == null) {
                         clearActiveCompositionState()
-                    } else if (activeCompositionKey != nextKey) {
-                        activeCompositionKey = nextKey
+                    } else if (nextKey !in announcedCompositions) {
+                        announcedCompositions = announcedCompositions + nextKey
+                        scope.launch { runCatching { store.markIntroCompositionAnnounced(nextKey) } }
                         compositionVersion++
                     }
                 }

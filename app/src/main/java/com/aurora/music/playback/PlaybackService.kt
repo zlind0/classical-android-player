@@ -42,6 +42,7 @@ import com.aurora.music.R
 import com.aurora.music.data.AudioEffectsController
 import com.aurora.music.data.AudioPrefs
 import com.aurora.music.data.DspMode
+import com.aurora.music.data.IntroColdStartMode
 import com.aurora.music.data.MusicPlaybackState
 import com.aurora.music.data.SignalPath
 import com.aurora.music.data.SongIntroMode
@@ -166,6 +167,7 @@ class PlaybackService : MediaLibraryService() {
     @Volatile private var introAlwaysOn: Boolean = false
     @Volatile private var introAutoOnManualSkip: Boolean = false
     @Volatile private var introPrefetchLeadSec: Int = 60
+    @Volatile private var introColdStartMode: IntroColdStartMode = IntroColdStartMode.PLAY_THEN_INTRO
     private var introHoldingMediaId: String? = null
     private var suppressTransitionIndex: Int = C.INDEX_UNSET
     private var introResumingPlayback = false
@@ -351,7 +353,7 @@ class PlaybackService : MediaLibraryService() {
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK) {
                     val wasPlayingOrHeld = player.playWhenReady || introHoldingMediaId != null || jumpedForIntro
                     if (autoIntroOn && wasPlayingOrHeld && !sameIntroTarget) {
-                        holdForTransitionIntro(newId, mediaItem)
+                        beginTransitionIntro(newId, mediaItem)
                     } else if (!sameIntroTarget) {
                         introHoldingMediaId = null
                         lastPrefetchRequestedId = ""
@@ -360,7 +362,7 @@ class PlaybackService : MediaLibraryService() {
                 } else if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
                     // ARM 由客户端在 autoIntro 成立时发出，直接信任它，避免服务端开关状态的收集延迟。
                     if (armedForIntro && !abookActive) {
-                        holdForTransitionIntro(newId, mediaItem)
+                        beginTransitionIntro(newId, mediaItem)
                     } else if (sameIntroTarget) {
                         // shuffle/neutralize 重排队列造成的同曲 transition：介绍已经在进行，不能当成手动切歌。
                     } else {
@@ -485,6 +487,7 @@ class PlaybackService : MediaLibraryService() {
             store.songIntroPrefs.collect { p ->
                 introAutoOnManualSkip = p.autoIntroOnManualSkip
                 introPrefetchLeadSec = p.prefetchLeadSec
+                introColdStartMode = p.coldStartMode
             }
         }
         scope.launch {
@@ -1131,19 +1134,10 @@ class PlaybackService : MediaLibraryService() {
         val nextItem = player.getMediaItemAt(nextIdx)
         val nextId = nextItem.mediaId
         if (nextId.isBlank() || nextId.startsWith(com.aurora.music.data.audiobook.ABOOK_ID_PREFIX)) return false
-        val ready = container.songIntro.isPrefetchReadyFor(nextId)
         suppressTransitionIndex = nextIdx
         runCatching { player.seekTo(nextIdx, 0L) }
-        if (ready) {
-            startHeldTransitionIntro(nextId, nextItem)
-        } else {
-            // 介绍还没生成完：先正常播放下一曲，等后台生成完毕再暂停插播介绍
-            introHoldingMediaId = null
-            introResumingPlayback = true
-            runCatching { player.play() }
-            introResumingPlayback = false
-            startDeferredTransitionIntro(nextId, nextItem)
-        }
+        // 自然播完切歌也按同一套冷启动策略：等待 / 先报曲名 / 先播放后插播。
+        beginTransitionIntro(nextId, nextItem)
         return true
     }
 
@@ -1201,20 +1195,43 @@ class PlaybackService : MediaLibraryService() {
     }
 
     /**
-     * 自动介绍：先把新曲按在 0:00（不出声），介绍播完/失败后再恢复播放。
-     * 不区分预准备是否就绪：未就绪时现场生成，生成失败由 held 回调兜底恢复音乐。
+     * 自动介绍：按冷启动策略决定新曲与介绍的先后。
+     * - 预准备就绪：始终先介绍、后出声（介绍很短，值得等）。
+     * - 未就绪 + PLAY_THEN_INTRO：先播放，介绍生成后暂停插播。
+     * - 未就绪 + WAIT：保持静音，介绍生成并播完再播放。
+     * - 未就绪 + TITLE_THEN_WAIT：保持静音，先报曲名并提示等待，再播介绍、播放。
      */
-    private fun holdForTransitionIntro(mediaId: String, mediaItem: MediaItem?) {
+    private fun beginTransitionIntro(mediaId: String, mediaItem: MediaItem?) {
+        val ready = container.songIntro.isPrefetchReadyFor(mediaId)
+        val mode = introColdStartMode
+        if (!ready && mode == IntroColdStartMode.PLAY_THEN_INTRO) {
+            introHoldingMediaId = null
+            lastPrefetchRequestedId = ""
+            introResumingPlayback = true
+            runCatching { player.play() }
+            introResumingPlayback = false
+            publishMusicState(force = true)
+            startDeferredTransitionIntro(mediaId, mediaItem)
+            return
+        }
         introHoldingMediaId = null
         runCatching {
             player.pause()
             player.seekTo(0L)
         }
         publishMusicState(force = true)
-        startHeldTransitionIntro(mediaId, mediaItem)
+        startHeldTransitionIntro(
+            mediaId,
+            mediaItem,
+            announceTitle = !ready && mode == IntroColdStartMode.TITLE_THEN_WAIT,
+        )
     }
 
-    private fun startHeldTransitionIntro(mediaId: String, mediaItem: MediaItem?) {
+    private fun startHeldTransitionIntro(
+        mediaId: String,
+        mediaItem: MediaItem?,
+        announceTitle: Boolean = false,
+    ) {
         if (mediaId.isBlank()) return
         introHoldingMediaId = mediaId
         introTargetMediaId = mediaId
@@ -1235,7 +1252,7 @@ class PlaybackService : MediaLibraryService() {
                 publishMusicState(force = true)
                 return@launch
             }
-            container.songIntro.playTransitionIntro(song) { shouldResume ->
+            container.songIntro.playTransitionIntro(song, announceTitle = announceTitle) { shouldResume ->
                 scope.launch {
                     if (shouldResume &&
                         introHoldingMediaId == mediaId &&

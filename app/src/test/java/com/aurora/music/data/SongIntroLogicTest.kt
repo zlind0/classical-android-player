@@ -167,6 +167,15 @@ class SongIntroLogicTest {
     }
 
     @Test
+    fun majorKeyStoreEncoding_roundTripsAndRejectsBadInput() {
+        val key = MajorKey("album-1", "Symphony No. 5")
+        assertEquals(key, decodeMajorKeyForStore(key.encodeForStore()))
+        assertNull(decodeMajorKeyForStore(null))
+        assertNull(decodeMajorKeyForStore(""))
+        assertNull(decodeMajorKeyForStore("no-separator"))
+    }
+
+    @Test
     fun shouldTriggerPrefetch_respectsLeadWindowAndGuards() {
         assertFalse(shouldTriggerPrefetch(false, false, false, false, true, 180_000, 150_000, 60))
         assertFalse(shouldTriggerPrefetch(true, true, false, false, true, 180_000, 150_000, 60))
