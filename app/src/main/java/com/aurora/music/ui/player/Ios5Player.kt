@@ -318,13 +318,15 @@ fun Ios5PlayerPage(
     // 本机播放的进度在 PlayerViewModel.progress 里每 200ms 更新一次；接收模式用接收端的 state。
     val ui = if (mode.isReceive) state else state.withLiveProgress()
 
-    // 黑顶栏下状态栏图标切白，离开还原
+    // 黑顶栏下状态栏图标切白，离开还原。
+    // 【永久要求，不得修改】导航栏必须保持透明，绝不能给导航栏刷黑/刷白或加任何遮罩：
+    // 下方播放控制（黑底栏）要自然过渡、一直铺到屏幕最底边（含导航条区域）。
     DisposableEffect(Unit) {
         val window = (context as Activity).window
         val controller = WindowCompat.getInsetsController(window, window.decorView)
-        val prev = controller.isAppearanceLightStatusBars
+        val prevStatus = controller.isAppearanceLightStatusBars
         controller.isAppearanceLightStatusBars = false
-        onDispose { controller.isAppearanceLightStatusBars = prev }
+        onDispose { controller.isAppearanceLightStatusBars = prevStatus }
     }
 
     val audio = remember {
@@ -357,8 +359,10 @@ fun Ios5PlayerPage(
     BackHandler(castBubble) { castBubble = false }
 
     BoxWithConstraints(
-        // 根吃掉所有点按：背景不挡触摸，没有这层，点封面会漏到后面内容面的列表行上导致切歌
-        Modifier.fillMaxSize().background(Color(0xFFF4F4F6))
+        // 根吃掉所有点按：背景不挡触摸，没有这层，点封面会漏到后面内容面的列表行上导致切歌。
+        // 根背景用黑底渐变的末端色：灰条/底栏的 dp 预算和真实内容高度有 1~6dp 漂移，
+        // 万一最底下露出一条缝，也是黑的，不会像原来那样露出一道白边。
+        Modifier.fillMaxSize().background(Color(0xFF14161B))
             .clickable(
                 indication = null,
                 interactionSource = remember { MutableInteractionSource() },
@@ -605,13 +609,16 @@ fun Ios5PlayerPage(
             )
         }
 
-        // 黑底：走带键 + 音量，高度 = 最小高度 + 分到的富余，控件收拢居中
+        // 黑底：走带键 + 音量，控件收拢居中。
+        // 【永久要求，不得修改】底部播放控制必须自然过渡、一直铺到屏幕最底边（含透明导航条区域）：
+        // 用 weight(1f) 吃掉所有剩余高度，而不是只按 bottomBase 的估算值定高。
+        // 灰条/底栏真实内容高度和 dp 预算有几 dp 漂移，不铺满就会在屏幕最底下露一条缝。
         // 音量行左隙 / 音量与投屏隙 / 投屏与右隙 三者等宽（原最宽右隙 29.5dp * 1.2 = 35.4dp）
         val airplayVisualInset = 9.5.dp
         val volumeGap = 35.4.dp
         val airplayEdgeGap = volumeGap - airplayVisualInset
         Column(
-            Modifier.fillMaxWidth().background(iPodBlack)
+            Modifier.fillMaxWidth().weight(1f).background(iPodBlack)
                 .padding(
                     top = 8.dp + bottomExtra / 2,
                     bottom = 18.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + bottomExtra / 2,

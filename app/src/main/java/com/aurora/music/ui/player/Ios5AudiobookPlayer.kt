@@ -412,20 +412,16 @@ fun Ios5AudiobookPlayerPage(
     val chapterLabel = "第 ${state.currentIndex + 1} 章 / 共 ${book.chapterCount} 章"
 
     val context = LocalContext.current
-    // 黑顶栏下状态栏图标切白、导航栏刷黑，离开还原（与音乐页同规则）
+    // 黑顶栏下状态栏图标切白，离开还原。
+    // 【永久要求，不得修改】导航栏必须保持透明，绝不能给导航栏刷黑/刷白或加任何遮罩：
+    // 下方播放控制（黑底栏）要自然过渡、一直铺到屏幕最底边（含导航条区域）。
     DisposableEffect(Unit) {
         val window = (context as android.app.Activity).window
         val controller = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
         val prevStatus = controller.isAppearanceLightStatusBars
-        val prevNav = controller.isAppearanceLightNavigationBars
         controller.isAppearanceLightStatusBars = false
-        controller.isAppearanceLightNavigationBars = false
-        window.navigationBarColor = android.graphics.Color.BLACK
         onDispose {
             controller.isAppearanceLightStatusBars = prevStatus
-            controller.isAppearanceLightNavigationBars = prevNav
-            // 全局导航条恒透明（底部 chrome 直接铺到底）：还原透明，
-            // 不再还原成进入时可能残留的系统白色遮罩。
             window.navigationBarColor = android.graphics.Color.TRANSPARENT
         }
     }
@@ -433,7 +429,7 @@ fun Ios5AudiobookPlayerPage(
     // 高度分配：顶栏/灰条/黑底全部包内容，封面区高度恒等于宽度（正方形区域）；
     // 黑底 weight 吃掉所有剩余（内容居中，面积自由长大）——总高度恒等于屏幕，不留缝
     BoxWithConstraints(
-        Modifier.fillMaxSize().background(Color(0xFFF4F4F6))
+        Modifier.fillMaxSize().background(Color(0xFF14161B))
             .clickable(
                 indication = null,
                 interactionSource = remember { MutableInteractionSource() },
