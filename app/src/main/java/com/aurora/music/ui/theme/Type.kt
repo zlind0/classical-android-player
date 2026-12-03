@@ -7,7 +7,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.aurora.music.data.ThemeStyle
 
-// iOS5 rewrite: whole app runs on Arial (Latin) + system CJK fallback (Heiti-style).
+// iOS5 rewrite: whole app runs on Helvetica-metric Latin + STHeiti (华文黑体), merged
+// into Ios5Sans (see scripts/fonts/build_font.py).
 val Circular: FontFamily = com.aurora.music.ui.ios5.Ios5Sans
 
 fun auroraTypography(scale: Float = 1f, style: Int = ThemeStyle.AURORA): Typography {

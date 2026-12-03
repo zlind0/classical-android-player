@@ -10,13 +10,17 @@ import androidx.compose.ui.unit.sp
 import com.aurora.music.R
 
 /**
- * App typeface: TeX Gyre Heros (open Helvetica-metric clone, GUST license)
- * for Latin/digits, system Noto Sans CJK fallback for Chinese (Heiti-style).
- * This mirrors the real iOS5 split: Helvetica(Neue) + STHeiti SC.
+ * App typeface, the iOS5 split baked into one file: Helvetica-metric Latin
+ * (TeX Gyre Heros, GUST license) + STHeiti / 华文黑体 for CJK.
+ *
+ * Compose resolves a FontFamily to a single font per weight and falls back to
+ * the *system* chain for missing glyphs, so two Font() entries would render
+ * Chinese with Noto Sans CJK. These two files are merged offline by
+ * scripts/fonts/build_font.py (Heros glyphs below U+2E80, STHeiti above it).
  */
 val Ios5Sans: FontFamily = FontFamily(
-    Font(R.font.heros_regular, FontWeight.Normal),
-    Font(R.font.heros_bold, FontWeight.Bold),
+    Font(R.font.ios5_regular, FontWeight.Normal),
+    Font(R.font.ios5_bold, FontWeight.Bold),
 )
 
 /**

@@ -134,6 +134,7 @@ import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5GlossButton
 import com.aurora.music.ui.ios5.Ios5NavBar
 import com.aurora.music.ui.ios5.Ios5NavRow
+import com.aurora.music.ui.ios5.Ios5Sans
 import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.Ios5SegmentRow
 import com.aurora.music.ui.ios5.Ios5SettingsPage
@@ -1679,12 +1680,13 @@ private fun rememberBatteryPct(): Int {
 }
 
 private fun loadFontFamily(path: String): FontFamily {
-    if (path.isBlank()) return FontFamily.Default
+    // 未选自定义字体时跟全 App 一致：Helvetica 度量拉丁 + 华文黑体。
+    if (path.isBlank()) return Ios5Sans
     return runCatching {
         val f = File(path)
-        if (!f.exists()) return FontFamily.Default
+        if (!f.exists()) return Ios5Sans
         FontFamily(Typeface.createFromFile(f))
-    }.getOrDefault(FontFamily.Default)
+    }.getOrDefault(Ios5Sans)
 }
 
 // ---- 目录页：h1/h2 默认展开，更深默认叠起，当前章自动展开 ----
@@ -2080,7 +2082,8 @@ internal fun EbookOptionsPage(
         }
         ios5Section("字体") {
             com.aurora.music.ui.ios5.Ios5CheckRow(
-                title = "系统默认",
+                title = "默认字体",
+                subtitle = "Helvetica + 华文黑体",
                 checked = prefs.fontPath.isBlank(),
                 onClick = { container.ebookPrefs.setFontPath("") },
             )

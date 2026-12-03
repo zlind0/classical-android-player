@@ -1001,7 +1001,24 @@ class EbookCastController(
     }
 
     /** 投屏字体永远跟随阅读页字体，保证两边显示一致。 */
-    private fun effectiveFontPath(): String = prefs.prefs.value.fontPath
+    private fun effectiveFontPath(): String {
+        val custom = prefs.prefs.value.fontPath
+        if (custom.isNotBlank() && File(custom).isFile) return custom
+        // 阅读页用默认字体时，把内置的 Helvetica + 华文黑体也发给接收端，
+        // 否则电视/浏览器只能退回系统字体，和手机上的字形对不上。
+        return bundledFont()?.absolutePath.orEmpty()
+    }
+
+    @Synchronized
+    private fun bundledFont(): File? = runCatching {
+        val f = File(appContext.cacheDir, "ios5_regular.ttf")
+        if (!f.isFile || f.length() <= 0L) {
+            appContext.resources.openRawResource(R.font.ios5_regular).use { input ->
+                f.outputStream().use { input.copyTo(it) }
+            }
+        }
+        f
+    }.getOrNull()
 
     private fun fontUrl(): String {
         val f = File(effectiveFontPath())

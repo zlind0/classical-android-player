@@ -525,7 +525,7 @@ private fun CastRemotePage(
             EbookTheme.SEPIA -> "护眼"
             EbookTheme.DARK -> "夜间"
         }
-        val fontLabel = if (readerFontPath.isBlank()) "系统字体" else File(readerFontPath).name
+        val fontLabel = if (readerFontPath.isBlank()) "默认字体" else File(readerFontPath).name
         // 网页投屏 / 设备投屏与 HDMI 投屏各自存一套字号/栏宽，摘要和设置面板都按当前方式取值
         val isWebCast = state.mode != EbookCastMode.PRESENTATION
         val modeLabel = when (state.mode) {
@@ -1204,7 +1204,7 @@ private fun CastSettingsContent(
         modifier = Modifier.padding(start = 20.dp, top = 4.dp, end = 20.dp),
     )
     Spacer(Modifier.height(8.dp))
-    val fontName = if (readerFontPath.isBlank()) "系统字体" else File(readerFontPath).name
+    val fontName = if (readerFontPath.isBlank()) "默认字体" else File(readerFontPath).name
     Ios5Group(Modifier.padding(horizontal = 12.dp)) {
         Ios5Cell(
             title = "字体",
@@ -1288,8 +1288,8 @@ private fun CastFontList(
         item {
             Ios5Group(Modifier.padding(horizontal = 12.dp)) {
                 Ios5CheckRow(
-                    title = "系统字体",
-                    subtitle = "与手机阅读页的系统字体一致",
+                    title = "默认字体",
+                    subtitle = "与手机阅读页一致：Helvetica + 华文黑体",
                     checked = readerFontPath.isBlank(),
                     onClick = { onPick("") },
                 )

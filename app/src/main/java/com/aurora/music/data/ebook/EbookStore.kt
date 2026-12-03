@@ -262,7 +262,9 @@ class EbookStore(context: Context, private val dao: EbookDao) {
     // ---- 分页断点缓存 ----
 
     fun pageCacheKey(prefs: EbookReadPrefs, widthPx: Int, heightPx: Int): String {
-        val fontId = if (prefs.fontPath.isBlank()) "sys" else fingerprintOf(File(prefs.fontPath)).take(8)
+        // "ios5": 默认阅读字体是内置的 Helvetica + 华文黑体；旧缓存用 "sys"（系统字体），
+        // 断点不通用，换 key 让老缓存自然失效。
+        val fontId = if (prefs.fontPath.isBlank()) "ios5" else fingerprintOf(File(prefs.fontPath)).take(8)
         return "${prefs.fontSizeSp.toInt()}x$fontId@${widthPx}x$heightPx"
     }
 

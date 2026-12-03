@@ -15,6 +15,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.sp
+import com.aurora.music.ui.ios5.Ios5Sans
 
 /**
  * 在给定区域内用尽可能大的字号铺满文本，保证不 overflow。
@@ -27,7 +28,7 @@ fun AutoSizeText(
     text: String,
     modifier: Modifier = Modifier,
     color: Color = Color.White,
-    fontFamily: FontFamily = FontFamily.Default,
+    fontFamily: FontFamily = Ios5Sans,
     minSp: Float = 8f,
     maxSp: Float = 200f,
 ) {
