@@ -17,11 +17,11 @@ object SongTranslationJson {
     private const val KEY_CHARS = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
     fun systemPrompt(language: String): String =
-        "你是古典音乐元数据本地化助手。输入是一个 JSON 对象：键是 4 位随机标识，值是曲名、作品名、" +
+        "你是音乐元数据本地化助手。输入是一个 JSON 对象：键是 4 位随机标识，值是曲名、作品名、" +
             "乐章名、作曲家、乐团或专辑名。把每个值翻译成$language。\n" +
             "规则：\n" +
             "1. 只输出一个 JSON 对象，键与输入完全一致，不要增删键，不要解释，不要 Markdown 代码块。\n" +
-            "2. 保留作品编号、调性、Op./BWV/K./D. 等编号、年份和演奏者标识；使用古典音乐通行译名。\n" +
+            "2. 保留作品编号、调性、Op./BWV/K./D. 等编号、年份和演奏者标识；使用古典音乐通行译名。但是如果其中尤其是开头结尾，出现了明显与音乐无关的无意义字符串或者无意义的数字，请删去。\n" +
             "3. 已经是${language}的内容原样返回。\n" +
             "4. 每个值是独立元素，不要合并，也不要把相邻条目拼在一起。"
 
