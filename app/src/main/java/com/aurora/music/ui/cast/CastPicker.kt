@@ -44,7 +44,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aurora.music.AuroraApplication
 import com.aurora.music.data.cast.CastContentType
+import com.aurora.music.data.ebook.EbookCastMode
 import com.aurora.music.data.ebook.EbookTheme
+import com.aurora.music.ui.components.QrCodeImage
 import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5Sans
 import com.aurora.music.ui.ios5.Ios5SegmentRow
@@ -81,6 +83,12 @@ fun CastPickerCard(
         cast.clientsConnected && prefs.musicOnCast(true)
     val deviceActive = sender.device != null
     val localActive = !deviceActive && !webAudio
+    // 网页投屏已被选为当前目标（音乐按出声偏好，电子书按投屏模式）。
+    // 没有网页连上时音乐仍从本机出声，但偏好已经是网页，所以二维码照常给。
+    val webChosen = when (contentType) {
+        CastContentType.MUSIC -> !deviceActive && prefs.musicOnCast(true)
+        else -> cast.mode == EbookCastMode.WEB
+    }
 
     Column(
         modifier.fillMaxWidth()
@@ -150,9 +158,20 @@ fun CastPickerCard(
                 } else {
                     container.ebookCast.start(com.aurora.music.data.ebook.EbookCastMode.WEB)
                 }
-                onDismiss()
+                // 音乐投屏留着气泡显示二维码；电子书会切到遥控页，无需再留
+                if (contentType != CastContentType.MUSIC) onDismiss()
             },
         )
+
+        if (browserUrl.isNotBlank() && webChosen) {
+            WebCastQrPanel(
+                url = browserUrl,
+                onCopy = {
+                    clipboard.setText(AnnotatedString(browserUrl))
+                    Toast.makeText(context, "已复制网页地址", Toast.LENGTH_SHORT).show()
+                },
+            )
+        }
 
         if (sender.device != null) {
             PickerRow(
@@ -237,6 +256,29 @@ fun CastPickerCard(
                 onSelect = { container.ebookPrefs.setCastTheme(themeValues[it]) },
             )
         }
+    }
+}
+
+@Composable
+private fun WebCastQrPanel(url: String, onCopy: () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth()
+            .clickable(onClick = onCopy)
+            .padding(horizontal = 16.dp, vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        QrCodeImage(text = url, size = 112.dp)
+        Spacer(Modifier.height(3.dp))
+        Text(
+            url,
+            color = Color(0xFF1A1D22),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = Ios5Sans,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 12.dp),
+        )
     }
 }
 

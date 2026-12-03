@@ -102,6 +102,7 @@ import com.aurora.music.data.ebook.MAX_CAST_COLUMN_WIDTH_PX
 import com.aurora.music.data.ebook.MAX_CAST_FONT_PX
 import com.aurora.music.data.ebook.MIN_CAST_COLUMN_WIDTH_PX
 import com.aurora.music.data.ebook.MIN_CAST_FONT_PX
+import com.aurora.music.ui.components.QrCodeImage
 import com.aurora.music.ui.ios5.Ios5ActionRow
 import com.aurora.music.ui.ios5.Ios5ButtonTone
 import com.aurora.music.ui.ios5.Ios5Cell
@@ -433,6 +434,14 @@ private fun CastSelectionPage(
                     },
                     onClick = onStartWeb,
                 )
+                // 网页投屏可用即展示网址二维码：手机不用念地址，另一台设备直接扫
+                if (state.webRunning) {
+                    val webUrl = state.lanUrl.ifBlank { state.url }
+                    if (webUrl.isNotBlank()) {
+                        Ios5CellDivider(startInset = 12.dp)
+                        WebCastQrBlock(webUrl)
+                    }
+                }
                 Ios5CellDivider(startInset = 12.dp)
                 Box(Modifier.alpha(if (hdmiReady) 1f else 0.45f)) {
                     Ios5Cell(
@@ -481,6 +490,25 @@ private fun CastSelectionPage(
                 textAlign = TextAlign.Center,
             )
         }
+    }
+}
+
+@Composable
+private fun WebCastQrBlock(url: String) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        QrCodeImage(text = url, size = 120.dp)
+        Spacer(Modifier.height(3.dp))
+        Text(
+            url,
+            color = Ios5Colors.TextPrimary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
