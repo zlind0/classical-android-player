@@ -508,10 +508,10 @@ fun Ios5Detail(
                         ios5Rows(d.albums, key = { it.id }) { _, a ->
                             Ios5MusicCell(
                                 title = a.title,
-                                subtitle = a.artist,
                                 count = "${a.songCount}",
                                 onClick = { onOpenDetail("album", a.id, a.title) },
                                 leading = { Artwork(a.artworkUrl, accentFor(a.id), Modifier.size(44.dp), corner = 6.dp) },
+                                titleMaxLines = 2,
                             )
                         }
                     }

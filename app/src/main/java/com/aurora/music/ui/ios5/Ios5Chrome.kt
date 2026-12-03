@@ -822,6 +822,7 @@ fun Ios5Cell(
     onClick: () -> Unit,
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
+    titleMaxLines: Int = 1,
 ) {
     val available = LocalRemoteAvailable.current
     ScaledListText {
@@ -843,7 +844,7 @@ fun Ios5Cell(
                     fontSize = Ios5Type.CellTitle,
                     fontWeight = FontWeight.Bold,
                     fontFamily = Ios5Sans,
-                    maxLines = 1,
+                    maxLines = titleMaxLines,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (subtitle.isNotBlank()) {
@@ -879,6 +880,7 @@ fun Ios5MusicCell(
     onClick: () -> Unit,
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
+    titleMaxLines: Int = 1,
 ) {
     Ios5Cell(
         title = translatedText(title),
@@ -888,6 +890,7 @@ fun Ios5MusicCell(
         onClick = onClick,
         leading = leading,
         trailing = trailing,
+        titleMaxLines = titleMaxLines,
     )
 }
 

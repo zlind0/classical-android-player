@@ -233,9 +233,9 @@ fun Ios5RemoteDetail(
                         ) {
                             Ios5MusicCell(
                                 title = a.title,
-                                subtitle = a.artist,
                                 count = "${a.songs.size}",
                                 onClick = { onOpenAlbum(a) },
+                                titleMaxLines = 2,
                                 leading = {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Ios5RemoteStatusIcon()
