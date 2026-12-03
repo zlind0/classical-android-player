@@ -315,6 +315,8 @@ fun Ios5PlayerPage(
 ) {
     val song = state.current
     val context = LocalContext.current
+    // 本机播放的进度在 PlayerViewModel.progress 里每 200ms 更新一次；接收模式用接收端的 state。
+    val ui = if (mode.isReceive) state else state.withLiveProgress()
 
     // 黑顶栏下状态栏图标切白，离开还原
     DisposableEffect(Unit) {
@@ -334,7 +336,7 @@ fun Ios5PlayerPage(
         volume = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()
     }
 
-    val remaining = (state.durationSec - state.positionSec.toInt()).coerceAtLeast(0)
+    val remaining = (ui.durationSec - ui.positionSec.toInt()).coerceAtLeast(0)
     val posLabel = if (mode == NowPlayingMode.AIRPLAY_RECEIVE) {
         translatedText(song.album.ifBlank { "AirPlay" })
     } else {
@@ -496,13 +498,13 @@ fun Ios5PlayerPage(
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    formatTime(state.positionSec.toInt()),
+                    formatTime(ui.positionSec.toInt()),
                     color = Color(0xFF3E444D), fontSize = 12.sp,
                     fontWeight = FontWeight.Bold, fontFamily = Ios5Sans,
                     modifier = Modifier.width(44.dp),
                 )
                 Ios5Slider(
-                    value = state.progress.coerceIn(0f, 1f),
+                    value = ui.progress.coerceIn(0f, 1f),
                     onValueChange = onSeek,
                     modifier = Modifier.weight(1f),
                     compact = true,
@@ -1041,7 +1043,9 @@ fun Ios5LandscapeSidePlayer(
     caption: String = "",
 ) {
     val song = state.current
-    val remaining = (state.durationSec - state.positionSec.toInt()).coerceAtLeast(0)
+    // 横屏侧栏在本机播放时进度取 200ms 的 progress flow；投屏接收用接收端 state 的位置。
+    val ui = if (mode.isReceive) state else state.withLiveProgress()
+    val remaining = (ui.durationSec - ui.positionSec.toInt()).coerceAtLeast(0)
     // 右侧系统三按钮控制条不穿透：面板右边缘预留手势/按键区
     val layoutDir = LocalLayoutDirection.current
     val navEnd = WindowInsets.navigationBars.asPaddingValues().calculateEndPadding(layoutDir)
@@ -1089,13 +1093,13 @@ fun Ios5LandscapeSidePlayer(
                             LandscapeScrubIcon(Icons.Filled.Speed, "速度", onSpeedClick)
                         }
                         Text(
-                            formatTime(state.positionSec.toInt()),
+                            formatTime(ui.positionSec.toInt()),
                             color = Color(0xFFD7DAE0), fontSize = 11.sp,
                             fontWeight = FontWeight.Bold, fontFamily = Ios5Sans,
                             modifier = Modifier.width(36.dp),
                         )
                         Ios5Slider(
-                            value = state.progress.coerceIn(0f, 1f),
+                            value = ui.progress.coerceIn(0f, 1f),
                             onValueChange = onSeek,
                             modifier = Modifier.weight(1f),
                             compact = true,
@@ -1122,13 +1126,13 @@ fun Ios5LandscapeSidePlayer(
                         LandscapeScrubIcon(Icons.Filled.Speed, "速度", onSpeedClick)
                     }
                     Text(
-                        formatTime(state.positionSec.toInt()),
+                        formatTime(ui.positionSec.toInt()),
                         color = Color(0xFFD7DAE0), fontSize = 11.sp,
                         fontWeight = FontWeight.Bold, fontFamily = Ios5Sans,
                         modifier = Modifier.width(36.dp),
                     )
                     Ios5Slider(
-                        value = state.progress.coerceIn(0f, 1f),
+                        value = ui.progress.coerceIn(0f, 1f),
                         onValueChange = onSeek,
                         modifier = Modifier.weight(1f),
                         compact = true,

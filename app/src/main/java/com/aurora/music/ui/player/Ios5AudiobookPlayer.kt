@@ -137,6 +137,8 @@ fun Ios5AudiobookPlayerPage(
     chapterAvailable: (Int) -> Boolean = { true },
 ) {
     val song = state.current
+    // 进度来自 200ms 一拍的 progress flow；state.positionSec 只在切歌/恢复时写入。
+    val ui = state.withLiveProgress()
     var bubble by remember { mutableStateOf<AbookBubble?>(null) }
 
     val container = (LocalContext.current.applicationContext as AuroraApplication).container
@@ -263,8 +265,8 @@ fun Ios5AudiobookPlayerPage(
     DisposableEffect(subSession) {
         onDispose { subSession?.close() }
     }
-    LaunchedEffect(subSession, state.positionSec) {
-        subSession?.update(state.positionSec.toInt())
+    LaunchedEffect(subSession, ui.positionSec) {
+        subSession?.update(ui.positionSec.toInt())
     }
     val emptySubState = remember { MutableStateFlow(com.aurora.music.data.subtitle.SubtitleSession.UiState()) }
     val subState by (subSession?.state ?: emptySubState).collectAsStateWithLifecycle(
@@ -372,8 +374,8 @@ fun Ios5AudiobookPlayerPage(
         container.llmClient.setTranslationActive(translationActive)
         onDispose { container.llmClient.setTranslationActive(false) }
     }
-    LaunchedEffect(translationController, state.positionSec) {
-        translationController?.update(state.positionSec)
+    LaunchedEffect(translationController, ui.positionSec) {
+        translationController?.update(ui.positionSec)
     }
     val emptyTranslationState = remember { MutableStateFlow(TranslationUiState()) }
     val translationState by (translationController?.state ?: emptyTranslationState)
@@ -406,7 +408,7 @@ fun Ios5AudiobookPlayerPage(
 
     val step = abookPrefs.seekSec
 
-    val remaining = (state.durationSec - state.positionSec.toInt()).coerceAtLeast(0)
+    val remaining = (ui.durationSec - ui.positionSec.toInt()).coerceAtLeast(0)
     val chapterLabel = "第 ${state.currentIndex + 1} 章 / 共 ${book.chapterCount} 章"
 
     val context = LocalContext.current
@@ -509,13 +511,13 @@ fun Ios5AudiobookPlayerPage(
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        formatTime(state.positionSec.toInt()),
+                        formatTime(ui.positionSec.toInt()),
                         color = Color(0xFF3E444D), fontSize = 12.sp,
                         fontWeight = FontWeight.Bold, fontFamily = Ios5Sans,
                         modifier = Modifier.width(44.dp),
                     )
                     Ios5Slider(
-                        value = state.progress.coerceIn(0f, 1f),
+                        value = ui.progress.coerceIn(0f, 1f),
                         onValueChange = onSeek,
                         modifier = Modifier.weight(1f),
                         compact = true,
@@ -676,7 +678,7 @@ fun Ios5AudiobookPlayerPage(
                         } else if (showSubs) {
                             AudiobookSubtitleOverlay(
                                 sub = subState,
-                                positionSec = state.positionSec,
+                                positionSec = ui.positionSec,
                                 lookAheadSec = subPrefs.lookAheadSec,
                                 modelTitle = activeSubModel?.title?.substringBefore("（") ?: "未选模型",
                                 hasModel = activeSubModel != null && chapterPlayable,

@@ -498,11 +498,14 @@ fun Ios5App() {
     // 锁屏（Activity STOPPED）后会停止收集，投屏状态就冻在锁屏那一刻——网页每 2 秒把
     // 音频拽回那个死位置，听起来像“几秒的死循环”。VM 里的 ticker 在后台照常跑。
     LaunchedEffect(playerVM) {
-        playerVM.state.collect { st ->
-            container.ebookCast.updateMusic(st.current, st.positionSec, st.isPlaying)
-            container.ebookCast.updateQueue(st.queue, st.currentIndex)
-            container.ebookCast.updateTransport(st.shuffle, st.repeat.name, st.isCurrentLiked)
-        }
+        // 位置来自 progress（200ms 一拍），曲目/播放态来自 state：
+        // state 不再跟着进度更新，否则整个界面树每 200ms 都要重组。
+        kotlinx.coroutines.flow.combine(playerVM.state, playerVM.progress) { st, live -> st to live }
+            .collect { (st, live) ->
+                container.ebookCast.updateMusic(st.current, live.positionSec, st.isPlaying)
+                container.ebookCast.updateQueue(st.queue, st.currentIndex)
+                container.ebookCast.updateTransport(st.shuffle, st.repeat.name, st.isCurrentLiked)
+            }
     }
     // 接收端（被投屏的那台）回传的走带指令 → 本机播放器
     LaunchedEffect(container) {
@@ -1166,11 +1169,15 @@ fun Ios5App() {
                                         )
                                     } else {
                                         // “所有歌曲”页只列曲目，不再带专辑分组。
-                                        val artistAlbumList = if (artist != null && kind == "artist") {
-                                            val songIds = artist.songs.map { it.id }.toSet()
-                                            lib.albums.filter { a -> a.songs.any { it.id in songIds } }
-                                        } else {
-                                            emptyList()
+                                        // 按艺人曲目反查专辑可能是上千首 × 几百张专辑的比较，
+                                        // 必须在 remember 里算：否则艺人页任何一次重组都会重扫一遍。
+                                        val artistAlbumList = remember(lib, artist, kind) {
+                                            if (artist != null && kind == "artist") {
+                                                val songIds = artist.songs.mapTo(HashSet()) { it.id }
+                                                lib.albums.filter { a -> a.songs.any { it.id in songIds } }
+                                            } else {
+                                                emptyList()
+                                            }
                                         }
                                         com.aurora.music.ui.browse.Ios5RemoteDetail(
                                             title = if (kind == "artistSongs") {

@@ -117,6 +117,7 @@ import com.aurora.music.ui.ios5.Ios5SegmentRow
 import com.aurora.music.ui.ios5.Ios5SliderRow
 import com.aurora.music.ui.ios5.Ios5SmallButton
 import com.aurora.music.ui.ios5.Ios5StaticText
+import com.aurora.music.ui.player.withLiveProgress
 import com.aurora.music.viewmodel.PlayerUiState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.io.File
@@ -592,7 +593,7 @@ private fun CastRemotePage(
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                     val panelShape = RoundedCornerShape(12.dp)
                     EbookMusicPanel(
-                        state = playerState,
+                        state = playerState.withLiveProgress(),
                         onJump = onJumpTrack,
                         onSeek = onSeek,
                         onToggleShuffle = onToggleShuffle,

@@ -80,6 +80,7 @@ import com.aurora.music.ui.components.formatTime
 import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5Slider
 import com.aurora.music.ui.player.toPlayerUiState
+import com.aurora.music.ui.player.withLiveProgress
 import com.aurora.music.viewmodel.PlayerUiState
 import com.aurora.music.viewmodel.PlayerViewModel
 import com.aurora.music.viewmodel.RepeatMode
@@ -536,7 +537,7 @@ internal fun ReaderMusicBubble(
         castSender.device != null ||
         (ebookCastState.clientsConnected &&
             castPrefs.musicOnCast(ebookCastState.mode != com.aurora.music.data.ebook.EbookCastMode.PRESENTATION))
-    val panelState = castUi ?: state
+    val panelState = castUi ?: state.withLiveProgress()
     val castCoverSong = castUi?.current ?: state.current.takeIf { outgoingCastActive }
     val coverMode = castCoverSong != null
     val density = LocalDensity.current

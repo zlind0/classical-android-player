@@ -67,13 +67,28 @@ data class PlayerUiState(
     val abookGain: Float = 1f,
     /** 当前曲目是否正在等待首批数据（远程中继时用于云图标缓冲反馈）。 */
     val isBuffering: Boolean = false,
-    /** 已缓冲比例；未知时保持 0，由 UI 做渐进动画。 */
-    val bufferProgress: Float = 0f,
 ) {
     val durationSec: Int get() = current.durationSec
     val progress: Float get() = if (durationSec == 0) 0f else (positionSec / durationSec).coerceIn(0f, 1f)
     val isCurrentLiked: Boolean get() = likedIds.contains(current.id)
     val hasTrack: Boolean get() = current.id.isNotEmpty()
+}
+
+/**
+ * 高频播放进度：ticker 每 200ms 只更新这里，不再写 [PlayerUiState]。
+ *
+ * 以前进度直接写在 state 里，播放时每拍都会让整个界面树重组一次；浏览页
+ * （尤其艺人页要按曲目 id 过滤专辑）每 200ms 白算一遍，滑动明显掉帧。
+ * 现在只有真正显示进度的播放页/进度行收集这个 flow，曲目、播放态等低频
+ * 字段仍留在 state 里。
+ */
+data class PlaybackProgress(
+    val positionSec: Float = 0f,
+    val isBuffering: Boolean = false,
+    val bufferProgress: Float = 0f,
+) {
+    fun ratio(durationSec: Int): Float =
+        if (durationSec <= 0) 0f else (positionSec / durationSec).coerceIn(0f, 1f)
 }
 
 class PlayerViewModel(private val app: Application) : AndroidViewModel(app) {
@@ -85,6 +100,10 @@ class PlayerViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private val _state = MutableStateFlow(PlayerUiState(current = emptySong))
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
+
+    // 200ms 一拍的进度单独走一条 flow，避免整棵界面树随进度重组，见 PlaybackProgress。
+    private val _progress = MutableStateFlow(PlaybackProgress())
+    val progress: StateFlow<PlaybackProgress> = _progress.asStateFlow()
 
     private var controller: MediaController? = null
     private var ticker: Job? = null
@@ -147,6 +166,7 @@ class PlayerViewModel(private val app: Application) : AndroidViewModel(app) {
             val newId = item?.mediaId
             if (shouldResetPositionOnTransition(newId, _state.value.current.id, songById.keys)) {
                 lastPosition = null
+                syncProgressPosition(0f)
                 _state.update { it.copy(positionSec = 0f) }
             }
             newId?.let { maybeRevive(it) }
@@ -366,6 +386,7 @@ class PlayerViewModel(private val app: Application) : AndroidViewModel(app) {
         lastRecordedId = null
         lastNowPlayingId = null
         lastPosition = null
+        _progress.value = PlaybackProgress()
         _state.update {
             it.copy(current = emptySong, queue = emptyList(), isPlaying = false, positionSec = 0f, currentIndex = 0, expanded = false,
                 abookId = null, abookSpeed = 1f, abookGain = 1f)
@@ -445,6 +466,7 @@ class PlayerViewModel(private val app: Application) : AndroidViewModel(app) {
                     repeat = when (sq.repeat) { 1 -> RepeatMode.ALL; 2 -> RepeatMode.ONE; else -> RepeatMode.OFF },
                     abookId = abookId, abookSpeed = speed, abookGain = gain)
             }
+            syncProgressPosition(sq.positionSec.toFloat())
         } else {
             val speed = sq.speed.takeIf { it > 0f } ?: 1f
             val pitch = sq.pitch
@@ -460,6 +482,7 @@ class PlayerViewModel(private val app: Application) : AndroidViewModel(app) {
                 it.copy(queue = delivery.songs, current = songs[idx], positionSec = sq.positionSec.toFloat(), isPlaying = resume, currentIndex = delivery.currentIndex, shuffle = sq.shuffle,
                     repeat = when (sq.repeat) { 1 -> RepeatMode.ALL; 2 -> RepeatMode.ONE; else -> RepeatMode.OFF })
             }
+            syncProgressPosition(sq.positionSec.toFloat())
         }
         if (sq.shuffle) {
             // queue is already in saved order tell the service shuffle is on and remember that order
@@ -631,14 +654,21 @@ class PlayerViewModel(private val app: Application) : AndroidViewModel(app) {
         } else {
             0f
         }
-        _state.update {
-            it.copy(
-                positionSec = (next.positionMs / 1000f).coerceAtLeast(0f),
-                isBuffering = buffering,
-                bufferProgress = buffered,
-            )
+        _progress.value = PlaybackProgress(
+            positionSec = (next.positionMs / 1000f).coerceAtLeast(0f),
+            isBuffering = buffering,
+            bufferProgress = buffered,
+        )
+        // isBuffering 只在真正变化时才写 state：列表行的云图标靠它刷新，但不该跟着进度每拍重组。
+        if (_state.value.isBuffering != buffering) {
+            _state.update { it.copy(isBuffering = buffering) }
         }
         return next
+    }
+
+    /** 低频位置写入（恢复队列、切歌、清空）：顺便同步给进度 flow，播放页不会先闪 0:00。 */
+    private fun syncProgressPosition(posSec: Float) {
+        _progress.update { it.copy(positionSec = posSec.coerceAtLeast(0f)) }
     }
 
     private fun syncFromController() {
@@ -792,6 +822,7 @@ class PlayerViewModel(private val app: Application) : AndroidViewModel(app) {
         // fresh context plays in order make sure shuffle is off
         sendShuffle(0)
         lastPosition = null
+        syncProgressPosition(0f)
         _state.update { it.copy(queue = delivery.songs, currentIndex = delivery.currentIndex, current = songs[idx], positionSec = 0f, isPlaying = !autoIntro) }
     }
 
@@ -863,6 +894,7 @@ class PlayerViewModel(private val app: Application) : AndroidViewModel(app) {
                     abookId = bookId, abookSpeed = clampedSpeed, abookGain = clampedGain,
                 )
             }
+            syncProgressPosition(positionMs / 1000f)
         }
     }
 
@@ -1106,6 +1138,7 @@ class PlayerViewModel(private val app: Application) : AndroidViewModel(app) {
         c.prepare()
         if (!autoIntro) c.play()
         lastPosition = null
+        syncProgressPosition(0f)
         _state.update { it.copy(queue = delivery.songs, currentIndex = delivery.currentIndex, current = shuffled[0], positionSec = 0f, isPlaying = !autoIntro, shuffle = true) }
         // pass the original order so disabling shuffle restores it
         c.sendCustomCommand(
