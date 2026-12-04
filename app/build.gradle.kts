@@ -340,6 +340,11 @@ dependencies {
     implementation(files(sherpaAarFile))
     // 多模态大模型：Gemma 4 / Gemma 3n 的 LiteRT-LM 运行时（音频输入 + 流式文本输出）。
     implementation(libs.litertlm)
+    // 离线压缩书库：Zstd 章节解压 + API 24-30 AVIF 封面兼容解码
+    implementation("com.github.luben:zstd-jni:${libs.versions.zstdJni.get()}@aar")
+    implementation(libs.avif.coder) {
+        exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib")
+    }
     debugImplementation(libs.androidx.ui.tooling)
     testImplementation("junit:junit:4.13.2")
     // JVM 单测解析 EPUB 用（XmlPullParser 接口实现；APK 内仍用系统 kxml）

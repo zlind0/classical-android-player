@@ -279,6 +279,7 @@ fun Ios5App() {
     var feedLocalRootId by rememberSaveable { mutableStateOf(0L) }
     var feedLocalRootPath by rememberSaveable { mutableStateOf("") }
     var feedLocalDirPath by rememberSaveable { mutableStateOf("") }
+    var feedLocalArchiveGroupId by rememberSaveable { mutableStateOf("") }
     // 远程文件夹随机：池子是远端路径，需要先从该设备整本下载。
     var feedPoolPaths by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var feedPoolDownloadDeviceId by rememberSaveable { mutableStateOf("") }
@@ -295,6 +296,7 @@ fun Ios5App() {
         feedDeviceId = deviceId
         feedRootKey = rootKey
         feedLocalKey = ""
+        feedLocalArchiveGroupId = ""
         feedPoolPaths = arrayListOf()
         feedPoolDownloadDeviceId = ""
         feedReaderOpen = true
@@ -311,6 +313,7 @@ fun Ios5App() {
         feedDeviceId = deviceId
         feedRootKey = key
         feedLocalKey = ""
+        feedLocalArchiveGroupId = ""
         feedPoolPaths = ArrayList(poolPaths)
         feedPoolDownloadDeviceId = deviceId
         feedReaderOpen = true
@@ -331,6 +334,27 @@ fun Ios5App() {
         feedLocalRootId = rootId
         feedLocalRootPath = rootPath
         feedLocalDirPath = dirPath
+        feedLocalArchiveGroupId = ""
+        feedPoolPaths = arrayListOf()
+        feedPoolDownloadDeviceId = ""
+        feedReaderOpen = true
+    }
+    fun openArchiveRandomReader(
+        groupId: String,
+        dirPath: String = "",
+    ) {
+        if (groupId.isBlank()) return
+        container.randomFeed.close()
+        readerPath = null
+        val key = "archive:$groupId:$dirPath"
+        feedDeviceId = "archive"
+        feedRootKey = key
+        feedLocalKey = key
+        feedLocalShelf = false
+        feedLocalRootId = com.aurora.music.data.ebook.archive.EBOOK_ARCHIVE_ROOT_ID
+        feedLocalRootPath = ""
+        feedLocalDirPath = dirPath
+        feedLocalArchiveGroupId = groupId
         feedPoolPaths = arrayListOf()
         feedPoolDownloadDeviceId = ""
         feedReaderOpen = true
@@ -987,6 +1011,15 @@ fun Ios5App() {
                                                 rootTitle,
                                             )
                                         },
+                                        onOpenArchiveGroup = { groupId, groupTitle ->
+                                            tabNav.push(
+                                                Ios5Routes.archiveEbookLib(groupId, title = groupTitle),
+                                                groupTitle,
+                                            )
+                                        },
+                                        onStartRandomArchiveGroup = { groupId ->
+                                            openArchiveRandomReader(groupId)
+                                        },
                                     )
                                 }
                                 Ios5Routes.AUDIOBOOKS -> {
@@ -1063,6 +1096,27 @@ fun Ios5App() {
                                             openRemoteDirRandomReader(d, rk, key, paths)
                                         },
                                         onMessage = { confirm(it) },
+                                    )
+                                }
+                                "ios5_archive_ebook_lib" -> {
+                                    val groupId = parsed.query["group"].orEmpty()
+                                    val dir = parsed.query["dir"].orEmpty()
+                                    val libTitle = parsed.query["title"].orEmpty()
+                                    com.aurora.music.ui.ebook.ArchiveLibraryScreen(
+                                        groupId = groupId,
+                                        dirPath = dir,
+                                        title = libTitle,
+                                        onBack = { tabNav.pop() },
+                                        onOpenDir = { d, t ->
+                                            tabNav.push(
+                                                Ios5Routes.archiveEbookLib(groupId, dir = d, title = t),
+                                                t,
+                                            )
+                                        },
+                                        onOpenBook = { p -> openReader(p) },
+                                        onStartRandom = { gid, dp ->
+                                            openArchiveRandomReader(gid, dp)
+                                        },
                                     )
                                 }
                                 "ebook_export" -> {
@@ -2239,6 +2293,7 @@ fun Ios5App() {
                                         rootId = feedLocalRootId,
                                         rootPath = feedLocalRootPath,
                                         dirPath = feedLocalDirPath,
+                                        archiveGroupId = feedLocalArchiveGroupId,
                                     )
                                 } else {
                                     null

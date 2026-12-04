@@ -5,7 +5,7 @@
     <!-- LiteRT-LM 的 AAR 把 minSdk 固定写成 24，但本地大模型只在 API 24+ 且 64 位设备
          上启用（见 LlmCapability），低版本系统永远不会加载它的 class/JNI。
          这里覆盖合并检查，让 23 的 App 仍能安装。 -->
-    <uses-sdk tools:overrideLibrary="com.google.ai.edge.litertlm" />
+    <uses-sdk tools:overrideLibrary="com.google.ai.edge.litertlm,com.github.awxkee.avifcoder" />
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.CAMERA" />
@@ -105,6 +105,7 @@
                 <data android:pathPattern=".*\.mobi" />
                 <data android:pathPattern=".*\.azw" />
                 <data android:pathPattern=".*\.azw3" />
+                <data android:pathPattern=".*\.podbooks\.db" />
             </intent-filter>
             <!-- 电子书：部分文件管理器不带 mimeType，只按扩展名匹配 -->
             <intent-filter>
@@ -116,6 +117,7 @@
                 <data android:pathPattern=".*\.mobi" />
                 <data android:pathPattern=".*\.azw" />
                 <data android:pathPattern=".*\.azw3" />
+                <data android:pathPattern=".*\.podbooks\.db" />
             </intent-filter>
             <!-- deliberately no USB_DEVICE_ATTACHED filter or android pops a chooser on every DAC plug -->
         </activity>

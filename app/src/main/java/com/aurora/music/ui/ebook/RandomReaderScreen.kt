@@ -194,10 +194,12 @@ fun RandomReaderScreen(
         // 耳朵（TTS 位置）可能比眼睛更靠后：锁屏听书时眼睛冻在暂停那一刻，
         // 只有控制器在推进。恢复点取两者里更靠后的一个。
         val (chapter, block, char) = currentPosition(b)
+        val resumeDevId = if (localSpec?.archiveGroupId?.isNotBlank() == true) "archive" else deviceId
+        val resumeRootKey = localSpec?.archiveGroupId?.takeIf { it.isNotBlank() } ?: rootKey
         container.ebookPrefs.saveFeedResume(
             EbookFeedResume(
-                deviceId = deviceId,
-                rootKey = rootKey,
+                deviceId = resumeDevId,
+                rootKey = resumeRootKey,
                 path = b.path,
                 chapter = chapter,
                 block = block,
@@ -231,7 +233,13 @@ fun RandomReaderScreen(
     /** 首屏/重试统一入口：本地、远程文件夹整本模式、远程 NAS feed 三种来源。 */
     suspend fun startFeed() {
         val resume = container.ebookPrefs.initialFeedResume()
-        if (localSpec != null) {
+        if (localSpec != null && localSpec.archiveGroupId.isNotBlank()) {
+            manager.startArchive(
+                groupId = localSpec.archiveGroupId,
+                dirPrefix = localSpec.dirPath,
+                resume = resume,
+            )
+        } else if (localSpec != null) {
             // 本地/设备间：整本解析后再随机。文件夹按路径前缀取整个子树里的书。
             val store = container.ebookStore
             val paths = when {
@@ -660,17 +668,25 @@ fun RandomReaderScreen(
     val prevBook = state.previous
     val nextBook = state.next
 
+    val isArchiveFeed = localSpec?.archiveGroupId?.isNotBlank() == true
     val currentFeed = FeedReaderUi(
         bookTitle = currentBook.title,
         onSaveToShelf = {
             val (c, b, ch) = currentPosition(currentBook)
             scope.launch {
                 val ok = manager.saveToShelf(deviceId, currentBook, c, b, ch)
-                showToast(if (ok) "已存入默认书架（含当前进度）" else "入库失败，请检查连接")
+                showToast(
+                    when {
+                        !ok -> "保存失败"
+                        isArchiveFeed -> "已加入最近阅读（含当前进度）"
+                        else -> "已存入默认书架（含当前进度）"
+                    },
+                )
             }
         },
         onToc = { tocOpen = true },
-        showSaveToShelf = localSpec == null && poolDownloadDeviceId.isBlank() && !manager.isLocalMode(),
+        showSaveToShelf = isArchiveFeed ||
+            (localSpec == null && poolDownloadDeviceId.isBlank() && !manager.isLocalMode()),
         onChapterEdge = {
             scope.launch { manager.cacheWholeBook(deviceId, currentBook.path) }
         },

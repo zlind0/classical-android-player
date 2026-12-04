@@ -253,6 +253,26 @@ class EbookTtsController(context: Context) {
     private fun buildUnits(book: ParsedEbook, u: EbookTtsUnit): List<Para> =
         book.chapters.flatMapIndexed { ci, c -> buildChapterUnits(ci, c.blocks, u) }
 
+    fun hasChapterUnits(chapter: Int): Boolean = paras.any { it.chapter == chapter }
+
+    fun replaceWithSingleChapter(
+        md5: String,
+        book: ParsedEbook,
+        path: String,
+        chapter: Int,
+        blocks: List<EbookBlock>,
+    ) {
+        stop(savePos = false)
+        bookMd5 = md5
+        if (path.isNotBlank()) bookPath = path
+        lastBook = book
+        _bookTitle.value = book.title
+        unit = runCatching { prefs.ttsUnit.value }.getOrDefault(EbookTtsUnit.PARA)
+        paras = buildChapterUnits(chapter, blocks, unit)
+        _position.value = null
+        positionIdx = -1
+    }
+
     private fun buildChapterUnits(chapter: Int, blocks: List<EbookBlock>, u: EbookTtsUnit): List<Para> =
         blocks.flatMapIndexed { bi, b ->
             if (b.text.isBlank()) emptyList()

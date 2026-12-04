@@ -151,6 +151,24 @@ CREATE TABLE IF NOT EXISTS video_dirs (
 );
 "#;
 
+const ARCHIVE_SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS ebook_archives (
+    id             TEXT PRIMARY KEY,
+    root_id        INTEGER NOT NULL REFERENCES roots(id) ON DELETE CASCADE,
+    group_id       TEXT NOT NULL,
+    shard_index    INTEGER NOT NULL,
+    shard_total    INTEGER NOT NULL,
+    file_path      TEXT NOT NULL,
+    file_name      TEXT NOT NULL,
+    book_count     INTEGER NOT NULL DEFAULT 0,
+    readable_books INTEGER NOT NULL DEFAULT 0,
+    size_bytes     INTEGER NOT NULL DEFAULT 0,
+    sha256         TEXT NOT NULL,
+    built_at       INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ebook_archives_root ON ebook_archives(root_id);
+"#;
+
 pub struct Db {
     conn: Mutex<Connection>,
 }
@@ -390,6 +408,11 @@ fn migrate(conn: &Connection) -> Result<()> {
         }
         conn.pragma_update(None, "user_version", 6)?;
     }
+    let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version < 7 {
+        conn.execute_batch(ARCHIVE_SCHEMA)?;
+        conn.pragma_update(None, "user_version", 7)?;
+    }
     Ok(())
 }
 
@@ -569,6 +592,17 @@ fn content_signature(conn: &Connection) -> Result<String> {
         feed_i64(&mut hasher, row.get(1)?);
         feed_i64(&mut hasher, row.get(2)?);
         feed_i64(&mut hasher, row.get(3)?);
+    }
+    drop(rows);
+    drop(stmt);
+
+    let mut stmt =
+        conn.prepare("SELECT id, sha256, built_at FROM ebook_archives ORDER BY id")?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        feed_str(&mut hasher, &row.get::<_, String>(0)?);
+        feed_str(&mut hasher, &row.get::<_, String>(1)?);
+        feed_i64(&mut hasher, row.get(2)?);
     }
 
     Ok(format!("{hasher:016x}"))
@@ -801,6 +835,16 @@ pub fn update_root(
 
 pub fn remove_root(conn: &Connection, id: i64) -> Result<()> {
     get_root(conn, id)?;
+    let archive_paths: Vec<String> = {
+        let mut stmt =
+            conn.prepare("SELECT file_path FROM ebook_archives WHERE root_id = ?1")?;
+        let mut rows = stmt.query(params![id])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(row.get(0)?);
+        }
+        out
+    };
     let tx = conn.unchecked_transaction()?;
     tx.execute(
         "DELETE FROM art WHERE key IN (SELECT art_key FROM tracks WHERE root_id = ?1 AND art_key IS NOT NULL)",
@@ -820,6 +864,9 @@ pub fn remove_root(conn: &Connection, id: i64) -> Result<()> {
     )?;
     tx.execute("DELETE FROM roots WHERE id = ?1", params![id])?;
     tx.commit()?;
+    for path in archive_paths {
+        let _ = std::fs::remove_file(path);
+    }
     bump_library_version(conn)?;
     Ok(())
 }
@@ -1200,6 +1247,28 @@ pub fn wire_snapshot(
         .collect();
 
     let mut ebook_roots = Vec::new();
+    let archives_by_root = {
+        let all = list_archives(conn, None)?;
+        let mut map: std::collections::HashMap<i64, Vec<WireEbookArchive>> =
+            std::collections::HashMap::new();
+        for a in all {
+            if Path::new(&a.file_path).is_file() {
+                map.entry(a.root_id).or_default().push(WireEbookArchive {
+                    id: a.id,
+                    group_id: a.group_id,
+                    shard_index: a.shard_index,
+                    shard_total: a.shard_total,
+                    file_name: a.file_name,
+                    book_count: a.book_count,
+                    readable_books: a.readable_books,
+                    size_bytes: a.size_bytes,
+                    sha256: a.sha256,
+                    built_at: a.built_at,
+                });
+            }
+        }
+        map
+    };
     {
         let mut stmt = conn.prepare(
             "SELECT r.id, r.path, r.display_name,
@@ -1216,6 +1285,7 @@ pub fn wire_snapshot(
                 shelf: false,
                 book_count: row.get(3)?,
                 fast_scan: row.get::<_, i64>(4)? != 0,
+                archives: archives_by_root.get(&id).cloned().unwrap_or_default(),
             });
         }
     }
@@ -1839,6 +1909,163 @@ pub fn book_art(conn: &Connection, path: &str) -> Result<Option<(String, Vec<u8>
     art_by_key(conn, &format!("book:{path}"))
 }
 
+// ------------------------------------------------------------- ebook archives
+
+pub fn replace_root_archives(
+    conn: &Connection,
+    root_id: i64,
+    shards: &[crate::ebook_archive::ArchiveShardRecord],
+) -> Result<()> {
+    let old_paths: Vec<String> = {
+        let mut stmt =
+            conn.prepare("SELECT file_path FROM ebook_archives WHERE root_id = ?1")?;
+        let mut rows = stmt.query(params![root_id])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(row.get(0)?);
+        }
+        out
+    };
+    let keep: std::collections::HashSet<&str> =
+        shards.iter().map(|s| s.file_path.as_str()).collect();
+
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "DELETE FROM ebook_archives WHERE root_id = ?1",
+        params![root_id],
+    )?;
+    {
+        let mut stmt = tx.prepare(
+            "INSERT INTO ebook_archives(
+                id, root_id, group_id, shard_index, shard_total, file_path, file_name,
+                book_count, readable_books, size_bytes, sha256, built_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        )?;
+        for s in shards {
+            stmt.execute(params![
+                s.id,
+                s.root_id,
+                s.group_id,
+                s.shard_index,
+                s.shard_total,
+                s.file_path,
+                s.file_name,
+                s.book_count,
+                s.readable_books,
+                s.size_bytes,
+                s.sha256,
+                s.built_at,
+            ])?;
+        }
+    }
+    tx.commit()?;
+
+    for p in old_paths {
+        if !keep.contains(p.as_str()) {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+    bump_library_version(conn)?;
+    Ok(())
+}
+
+pub fn list_archives(
+    conn: &Connection,
+    root_id: Option<i64>,
+) -> Result<Vec<crate::ebook_archive::ArchiveShardRecord>> {
+    let sql = if root_id.is_some() {
+        "SELECT id, root_id, group_id, shard_index, shard_total, file_path, file_name,
+                book_count, readable_books, size_bytes, sha256, built_at
+         FROM ebook_archives WHERE root_id = ?1 ORDER BY shard_index ASC"
+    } else {
+        "SELECT id, root_id, group_id, shard_index, shard_total, file_path, file_name,
+                book_count, readable_books, size_bytes, sha256, built_at
+         FROM ebook_archives ORDER BY root_id ASC, shard_index ASC"
+    };
+    let mut stmt = conn.prepare(sql)?;
+    let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<crate::ebook_archive::ArchiveShardRecord> {
+        Ok(crate::ebook_archive::ArchiveShardRecord {
+            id: row.get(0)?,
+            root_id: row.get(1)?,
+            group_id: row.get(2)?,
+            shard_index: row.get(3)?,
+            shard_total: row.get(4)?,
+            file_path: row.get(5)?,
+            file_name: row.get(6)?,
+            book_count: row.get(7)?,
+            readable_books: row.get(8)?,
+            size_bytes: row.get(9)?,
+            sha256: row.get(10)?,
+            built_at: row.get(11)?,
+        })
+    };
+    let mut out = Vec::new();
+    if let Some(rid) = root_id {
+        let mut rows = stmt.query(params![rid])?;
+        while let Some(r) = rows.next()? {
+            out.push(map_row(r)?);
+        }
+    } else {
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            out.push(map_row(r)?);
+        }
+    }
+    Ok(out)
+}
+
+pub fn archive_by_id(
+    conn: &Connection,
+    id: &str,
+) -> Result<Option<crate::ebook_archive::ArchiveShardRecord>> {
+    conn.query_row(
+        "SELECT id, root_id, group_id, shard_index, shard_total, file_path, file_name,
+                book_count, readable_books, size_bytes, sha256, built_at
+         FROM ebook_archives WHERE id = ?1",
+        params![id],
+        |row| {
+            Ok(crate::ebook_archive::ArchiveShardRecord {
+                id: row.get(0)?,
+                root_id: row.get(1)?,
+                group_id: row.get(2)?,
+                shard_index: row.get(3)?,
+                shard_total: row.get(4)?,
+                file_path: row.get(5)?,
+                file_name: row.get(6)?,
+                book_count: row.get(7)?,
+                readable_books: row.get(8)?,
+                size_bytes: row.get(9)?,
+                sha256: row.get(10)?,
+                built_at: row.get(11)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(Into::into)
+}
+
+pub fn delete_root_archives(conn: &Connection, root_id: i64) -> Result<Vec<String>> {
+    let paths: Vec<String> = {
+        let mut stmt =
+            conn.prepare("SELECT file_path FROM ebook_archives WHERE root_id = ?1")?;
+        let mut rows = stmt.query(params![root_id])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            out.push(row.get(0)?);
+        }
+        out
+    };
+    conn.execute(
+        "DELETE FROM ebook_archives WHERE root_id = ?1",
+        params![root_id],
+    )?;
+    for p in &paths {
+        let _ = std::fs::remove_file(p);
+    }
+    bump_library_version(conn)?;
+    Ok(paths)
+}
+
 /// Debug helper used by the scan pipeline to keep album cover keys stable.
 #[allow(dead_code)]
 pub fn album_art_key(root_id: i64, dir: &Path) -> String {
@@ -1856,6 +2083,7 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(SCHEMA).unwrap();
         conn.execute_batch(VIDEO_SCHEMA).unwrap();
+        conn.execute_batch(ARCHIVE_SCHEMA).unwrap();
         conn
     }
 

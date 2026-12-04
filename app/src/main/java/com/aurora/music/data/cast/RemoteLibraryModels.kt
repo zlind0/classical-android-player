@@ -34,6 +34,20 @@ data class RemoteTrackWire(
     val mediaKey: String get() = mediaId.ifBlank { id }
 }
 
+/** 桌面端构建的分片离线压缩电子书包（`.podbooks.db`）元数据。 */
+data class RemoteEbookArchiveWire(
+    val id: String = "",
+    val groupId: String = "",
+    val shardIndex: Int = 1,
+    val shardTotal: Int = 1,
+    val fileName: String = "",
+    val bookCount: Int = 0,
+    val readableBooks: Int = 0,
+    val sizeBytes: Long = 0L,
+    val sha256: String = "",
+    val builtAt: Long = 0L,
+)
+
 /** 电子书顶层目录：默认书架 + 各扫描根；远程端按它还原本地“书库→目录→书”的层级。 */
 data class RemoteEbookRootWire(
     val key: String = "",
@@ -43,6 +57,7 @@ data class RemoteEbookRootWire(
     val bookCount: Int = 0,
     /** 发送端在该书库启用了快速扫描（随机取书），客户端进入后默认随机展示。 */
     val fastScan: Boolean = false,
+    val archives: List<RemoteEbookArchiveWire> = emptyList(),
 )
 
 /** `GET /library/ebook/scan` 的按需解析结果；只有快速扫描书库会调用。 */

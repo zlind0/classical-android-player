@@ -5,7 +5,10 @@ import com.aurora.music.data.ebook.EbookBlock
 import com.aurora.music.data.ebook.EbookChapter
 import com.aurora.music.data.ebook.EbookFeedResume
 import com.aurora.music.data.ebook.EbookStore
+import com.aurora.music.data.ebook.EbookTocEntry
 import com.aurora.music.data.ebook.ParsedEbook
+import com.aurora.music.data.ebook.archive.EbookArchiveManager
+import com.aurora.music.data.ebook.archive.isArchiveBookPath
 import com.google.gson.Gson
 import java.io.File
 import java.net.URLEncoder
@@ -57,13 +60,14 @@ data class RandomFeedState(
 
 data class FeedPosition(val chapter: Int, val block: Int, val char: Int)
 
-/** 本地/设备间随机阅读的集合来源：默认书架、扫描根，或根目录下的某个文件夹。 */
+/** 本地/设备间/归档随机阅读的集合来源：默认书架、扫描根、文件夹，或离线压缩归档组。 */
 data class LocalRandomFeedSpec(
     val key: String = "",
     val shelf: Boolean = false,
     val rootId: Long = 0L,
     val rootPath: String = "",
     val dirPath: String = "",
+    val archiveGroupId: String = "",
 )
 
 private data class FeedStartBody(
@@ -93,6 +97,7 @@ class RandomFeedManager(
     context: Context,
     private val remoteLibrary: RemoteLibraryManager,
     private val ebookStore: EbookStore,
+    private val archiveManager: EbookArchiveManager? = null,
 ) {
     private val appContext = context.applicationContext
     private val gson = Gson()
@@ -136,10 +141,14 @@ class RandomFeedManager(
     private var remoteRetryJob: Job? = null
     private var remoteCacheSize = 20
 
-    // ---- 本地/设备间模式：整本下载并解析，随机排队，提前解析若干本 ----
+    // ---- 本地/设备间/归档模式：整本或按章零临时文件直读 ----
     private val localLock = Any()
     private val localScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var localMode = false
+    private var archiveMode = false
+    private var archiveGroupId = ""
+    private var archiveDirPrefix = ""
+    private val archiveTocs = ConcurrentHashMap<String, List<EbookTocEntry>>()
     private var localDownloadDeviceId = ""
     private var localPool: List<String> = emptyList()
     private val localSeen = HashSet<String>()
@@ -159,8 +168,10 @@ class RandomFeedManager(
 
     fun currentBook(): RandomFeedBook? = rawCurrent?.let(::resolve)
 
-    /** 当前是否走“整本下载 + 本地解析”模式。 */
+    /** 当前是否走“整本下载 + 本地解析 / 离线归档”模式。 */
     fun isLocalMode(): Boolean = localMode
+
+    fun isArchiveMode(): Boolean = archiveMode
 
     fun positionFor(path: String): FeedPosition? = positions[path]
 
@@ -168,9 +179,10 @@ class RandomFeedManager(
         chapters[path]?.get(chapter)
             ?: parsedBooks[path]?.chapters?.getOrNull(chapter)?.also { putChapter(path, chapter, it) }
 
-    /** 已解析整本书的原始目录（本地模式有层级；远程 feed 只有平铺章节名）。 */
-    fun tocFor(path: String): List<com.aurora.music.data.ebook.EbookTocEntry>? =
+    /** 已解析整本书的原始目录（本地/归档模式有层级；远程 feed 只有平铺章节名）。 */
+    fun tocFor(path: String): List<EbookTocEntry>? =
         parsedBooks[path]?.toc?.takeIf { it.isNotEmpty() }
+            ?: archiveTocs[path]?.takeIf { it.isNotEmpty() }
 
     /** 阅读页每次落定后调用；不触发状态发布，避免翻页时反复重组整个阅读器。 */
     fun rememberPosition(path: String, chapter: Int, block: Int, char: Int) {
@@ -204,6 +216,10 @@ class RandomFeedManager(
         localPrefetchJob = null
         localSession++
         localMode = false
+        archiveMode = false
+        archiveGroupId = ""
+        archiveDirPrefix = ""
+        archiveTocs.clear()
         localPool = emptyList()
         synchronized(localLock) {
             localSeen.clear()
@@ -327,6 +343,10 @@ class RandomFeedManager(
         localPrefetchJob = null
         localSession++
         localMode = true
+        archiveMode = false
+        archiveGroupId = ""
+        archiveDirPrefix = ""
+        archiveTocs.clear()
         remoteQueueJob?.cancel()
         remoteQueueJob = null
         remoteRetryJob?.cancel()
@@ -459,6 +479,142 @@ class RandomFeedManager(
         )
     }
 
+    /**
+     * 离线压缩书库随机阅读（100% 离线，零临时文件）：
+     * 从 `.podbooks.db` 分片 O(1) 抽书，只解压目标单章入内存。
+     */
+    suspend fun startArchive(
+        groupId: String,
+        dirPrefix: String = "",
+        resume: EbookFeedResume? = null,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val mgr = archiveManager
+        if (mgr == null || groupId.isBlank()) {
+            fail("archive", groupId, "未找到离线压缩书库")
+            return@withContext false
+        }
+        localPrefetchJob?.cancel()
+        localPrefetchJob = null
+        localSession++
+        localMode = true
+        archiveMode = true
+        archiveGroupId = groupId
+        archiveDirPrefix = dirPrefix
+        remoteQueueJob?.cancel()
+        remoteQueueJob = null
+        remoteRetryJob?.cancel()
+        remoteRetryJob = null
+        synchronized(remoteLock) { remoteQueue.clear() }
+        localDownloadDeviceId = ""
+        localPool = emptyList()
+        synchronized(localLock) {
+            localSeen.clear()
+            localQueue.clear()
+        }
+        history.clear()
+        forward.clear()
+        positions.clear()
+        chapters.clear()
+        parsedBooks.clear()
+        archiveTocs.clear()
+        expectedChapters.clear()
+        localMismatch.clear()
+        localFiles.clear()
+        wholeBookJobs.clear()
+        rawCurrent = null
+        serverPrevious = null
+        serverNext = null
+        _state.value = RandomFeedState(deviceId = "archive", rootKey = groupId, loading = true)
+
+        val resumed = resume
+            ?.takeIf { it.deviceId == "archive" && it.rootKey == groupId && isArchiveBookPath(it.path) }
+            ?.let { r -> loadArchiveResumeBook(r) }
+
+        val first = resumed ?: pickArchiveRandomBook()
+        if (first == null) {
+            fail("archive", groupId, "该离线压缩书库里没有可随机阅读的正文章节")
+            return@withContext false
+        }
+        rawCurrent = first
+        synchronized(localLock) { localSeen.add(first.path) }
+        publishLocal()
+        val session = localSession
+        localPrefetchJob = localScope.launch { prefetchArchive(LOCAL_PREFETCH, session) }
+        true
+    }
+
+    private suspend fun loadArchiveResumeBook(resume: EbookFeedResume): RandomFeedBook? {
+        val mgr = archiveManager ?: return null
+        val (_, summary) = mgr.resolveBook(resume.path) ?: return null
+        val skel = mgr.openBookSkeleton(resume.path) ?: return null
+        if (skel.chapters.isEmpty()) return null
+        val ci = resume.chapter.coerceIn(0, skel.chapters.lastIndex)
+        val ch = mgr.loadChapter(resume.path, ci) ?: return null
+        putChapter(resume.path, ci, ch)
+        if (skel.toc.isNotEmpty()) archiveTocs[resume.path] = skel.toc
+        return RandomFeedBook(
+            path = resume.path,
+            title = summary.title,
+            author = summary.author,
+            chapterCount = skel.chapters.size,
+            chapterTitles = skel.chapters.map { it.title },
+            chapterIndex = ci,
+            chapterTitle = ch.title,
+            blockIndex = resume.block.coerceIn(0, (ch.blocks.size - 1).coerceAtLeast(0)),
+            charOffset = resume.char.coerceAtLeast(0),
+        )
+    }
+
+    private suspend fun pickArchiveRandomBook(): RandomFeedBook? {
+        val mgr = archiveManager ?: return null
+        val cand = mgr.pickRandomCandidate(archiveGroupId, archiveDirPrefix) ?: return null
+        val path = cand.book.bookPath
+        putChapter(path, cand.chapterIdx, EbookChapter(cand.chapterTitle, cand.blocks))
+        mgr.openBookSkeleton(path)?.toc?.takeIf { it.isNotEmpty() }?.let {
+            archiveTocs[path] = it
+        }
+        return RandomFeedBook(
+            path = path,
+            title = cand.book.title,
+            author = cand.book.author,
+            chapterCount = cand.chapterCount,
+            chapterTitles = cand.chapterTitles,
+            chapterIndex = cand.chapterIdx,
+            chapterTitle = cand.chapterTitle,
+            blockIndex = cand.blockIdx,
+            charOffset = cand.charOffset,
+        )
+    }
+
+    private suspend fun prefetchArchive(target: Int, session: Int) {
+        var misses = 0
+        while (true) {
+            if (session != localSession || !archiveMode) return
+            if (synchronized(localLock) { localQueue.size } >= target) return
+            if (misses >= 6) return
+            val book = pickArchiveRandomBook()
+            if (session != localSession || !archiveMode) return
+            if (book == null) {
+                misses++
+                continue
+            }
+            val added = synchronized(localLock) {
+                val curPath = rawCurrent?.path
+                if (book.path != curPath && localQueue.none { it.path == book.path }) {
+                    localQueue.addLast(book)
+                    true
+                } else {
+                    false
+                }
+            }
+            if (!added) {
+                misses++
+                continue
+            }
+            publishLocal()
+        }
+    }
+
     private suspend fun localTurn(direction: Int): Boolean = withContext(Dispatchers.IO) {
         val current = rawCurrent ?: return@withContext false
         if (direction < 0) {
@@ -473,10 +629,17 @@ class RandomFeedManager(
             forward.removeLastOrNull() ?: localQueue.removeFirstOrNull()
         }
         if (next == null) {
-            for (attempt in 0 until minOf(localPool.size, 8)) {
-                val path = synchronized(localLock) { nextLocalPathLocked() } ?: break
-                next = loadLocalBook(path, null)
-                if (next != null) break
+            if (archiveMode) {
+                for (attempt in 0 until 6) {
+                    next = pickArchiveRandomBook()
+                    if (next != null && next.path != current.path) break
+                }
+            } else {
+                for (attempt in 0 until minOf(localPool.size, 8)) {
+                    val path = synchronized(localLock) { nextLocalPathLocked() } ?: break
+                    next = loadLocalBook(path, null)
+                    if (next != null) break
+                }
             }
             if (next == null) return@withContext false
         }
@@ -488,7 +651,10 @@ class RandomFeedManager(
         publishLocal()
         localPrefetchJob?.cancel()
         val session = localSession
-        localPrefetchJob = localScope.launch { prefetchLocal(LOCAL_PREFETCH, session) }
+        localPrefetchJob = localScope.launch {
+            if (archiveMode) prefetchArchive(LOCAL_PREFETCH, session)
+            else prefetchLocal(LOCAL_PREFETCH, session)
+        }
         true
     }
 
@@ -677,6 +843,11 @@ class RandomFeedManager(
      */
     suspend fun loadChapter(path: String, chapter: Int): EbookChapter? = withContext(Dispatchers.IO) {
         cachedChapter(path, chapter)?.let { return@withContext it }
+        if (archiveMode || isArchiveBookPath(path)) {
+            return@withContext archiveManager?.loadChapter(path, chapter)?.also {
+                putChapter(path, chapter, it)
+            }
+        }
         val st = _state.value
         if (st.sessionId.isBlank()) return@withContext null
         val base = remoteLibrary.onlineBaseUrl(st.deviceId) ?: return@withContext null
@@ -730,8 +901,22 @@ class RandomFeedManager(
         block: Int,
         char: Int,
     ): Boolean = withContext(Dispatchers.IO) {
-        // 本地/设备间的书本来就在本机或来源设备里，不需要“入库”。
-        if (localMode) return@withContext true
+        if (localMode) {
+            if (archiveMode || isArchiveBookPath(book.path)) {
+                val (_, summary) = archiveManager?.resolveBook(book.path) ?: return@withContext false
+                ebookStore.ensureArchiveBookProgressRow(summary)
+                runCatching {
+                    ebookStore.saveTtsPosSync(
+                        book.path,
+                        chapter.coerceAtLeast(0),
+                        block.coerceAtLeast(0),
+                        char.coerceAtLeast(0),
+                    )
+                }
+                return@withContext true
+            }
+            return@withContext true
+        }
         val file = localFiles[book.path]?.takeIf { it.isFile } ?: downloadToCache(deviceId, book.path)
         if (file == null) return@withContext false
         val name = book.path.substringAfterLast('/').ifBlank { "book.epub" }
@@ -753,6 +938,10 @@ class RandomFeedManager(
         localPrefetchJob = null
         localSession++
         localMode = false
+        archiveMode = false
+        archiveGroupId = ""
+        archiveDirPrefix = ""
+        archiveTocs.clear()
         localDownloadDeviceId = ""
         localPool = emptyList()
         synchronized(localLock) {

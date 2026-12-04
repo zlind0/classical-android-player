@@ -1,0 +1,1764 @@
+//! Ultra-compressed, sharded ebook archive builder (`.podbooks.db`).
+//!
+//! Converts an entire book root (EPUB / MOBI / AZW / AZW3) into self-contained,
+//! read-only SQLite shards (~1 GB each by default):
+//! - Books within a root are randomly shuffled across shards (different roots
+//!   never mix and each gets its own `archive_group_id` and output folder).
+//! - Chapters are stripped of non-body noise (HTML/CSS/scripts/footnotes/media/
+//!   page numbers), encoded as compact `blocks_v1`, and compressed per-chapter
+//!   using Zstd with a trained 112 KB shared dictionary (`zstd_dict`).
+//! - Covers are resized to max 400px, encoded as AVIF, and deduplicated by
+//!   content hash in `covers`.
+
+use crate::cover_avif::encode_cover_avif;
+use crate::html_clean::{decode_html, encode_blocks_v1, html_to_chapter, CleanChapter};
+use crate::mobi_parse::{parse_mobi, MobiError};
+use anyhow::{anyhow, Context, Result};
+use rand::seq::SliceRandom;
+use rayon::prelude::*;
+use rusqlite::{params, Connection};
+use ego_tree::NodeRef;
+use scraper::{Html, Selector};
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Instant, UNIX_EPOCH};
+use walkdir::WalkDir;
+
+pub const DEFAULT_SHARD_SIZE_BYTES: u64 = 1024 * 1024 * 1024; // 1 GiB
+pub const DEFAULT_AVIF_MAX_PX: u32 = 400;
+pub const DEFAULT_AVIF_QUALITY: f32 = 62.0;
+const DICT_SIZE_BYTES: usize = 112 * 1024;
+const DICT_SAMPLE_BOOKS: usize = 400;
+const DICT_SAMPLE_MAX_TOTAL: usize = 16 * 1024 * 1024;
+const ZSTD_LEVEL: i32 = 12;
+const BATCH_SIZE: usize = 48;
+
+const BANNED_CHAPTER_TITLES: &[&str] = &[
+    "目录",
+    "版权信息",
+    "封面",
+    "读累了记得休息一会",
+    "附录",
+    "后记",
+    "致谢",
+    "序言",
+    "出版说明",
+    "关于本书",
+    "参考文献",
+];
+
+#[derive(Debug, Clone)]
+pub struct ArchiveBuildOptions {
+    pub root_id: i64,
+    pub library_name: String,
+    pub root_path: PathBuf,
+    pub output_dir: PathBuf,
+    pub shard_size_bytes: u64,
+    pub avif_max_px: u32,
+    pub avif_quality: f32,
+    pub rebuild: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveBuildProgress {
+    pub root_id: i64,
+    pub root_name: String,
+    pub phase: String,
+    pub processed: usize,
+    pub total: usize,
+    pub ok: usize,
+    pub skipped: usize,
+    pub failed: usize,
+    pub shard_index: usize,
+    pub shard_bytes: u64,
+    pub current_file: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveShardRecord {
+    pub id: String,
+    pub root_id: i64,
+    pub group_id: String,
+    pub shard_index: i64,
+    pub shard_total: i64,
+    pub file_path: String,
+    pub file_name: String,
+    pub book_count: i64,
+    pub readable_books: i64,
+    pub size_bytes: i64,
+    pub sha256: String,
+    pub built_at: i64,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveBuildSummary {
+    pub root_id: i64,
+    pub root_name: String,
+    pub group_id: String,
+    pub cancelled: bool,
+    pub shards: Vec<ArchiveShardRecord>,
+    pub ok: usize,
+    pub skipped: usize,
+    pub failed: usize,
+    pub duration_ms: i64,
+}
+
+#[derive(Default)]
+pub struct ArchiveBuildManager {
+    active: Mutex<HashMap<i64, Arc<AtomicBool>>>,
+}
+
+impl ArchiveBuildManager {
+    pub fn try_start(&self, root_id: i64) -> Result<Arc<AtomicBool>> {
+        let mut guard = self
+            .active
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if guard.contains_key(&root_id) {
+            return Err(anyhow!("该书库正在构建压缩归档"));
+        }
+        let flag = Arc::new(AtomicBool::new(false));
+        guard.insert(root_id, flag.clone());
+        Ok(flag)
+    }
+
+    pub fn finish(&self, root_id: i64) {
+        let mut guard = self
+            .active
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        guard.remove(&root_id);
+    }
+
+    pub fn cancel(&self, root_id: i64) -> bool {
+        let guard = self
+            .active
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if let Some(flag) = guard.get(&root_id) {
+            flag.store(true, Ordering::Relaxed);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn is_running(&self, root_id: i64) -> bool {
+        let guard = self
+            .active
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        guard.contains_key(&root_id)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Extracted book / TOC structures
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+struct TocItem {
+    chapter_idx: usize,
+    block_idx: usize,
+    level: u8,
+    title: String,
+}
+
+struct ExtractedBook {
+    title: String,
+    author: String,
+    language: String,
+    format: String,
+    cover_raw: Option<Vec<u8>>,
+    chapters: Vec<CleanChapter>,
+    toc: Vec<TocItem>,
+}
+
+struct PreparedChapter {
+    idx: usize,
+    title: String,
+    char_count: usize,
+    para_count: usize,
+    flags: i64,
+    compressed: Vec<u8>,
+}
+
+struct PreparedCover {
+    hash: [u8; 16],
+    width: u32,
+    height: u32,
+    data: Vec<u8>,
+}
+
+struct PreparedBook {
+    content_hash: [u8; 32],
+    title: String,
+    author: String,
+    language: String,
+    format: String,
+    rel_path: String,
+    dir_path: String,
+    cover: Option<PreparedCover>,
+    chapters: Vec<PreparedChapter>,
+    toc: Vec<TocItem>,
+    readable_chapters: usize,
+    total_chars: usize,
+    source_size: i64,
+    source_mtime: i64,
+}
+
+// ---------------------------------------------------------------------------
+// Full EPUB parser (metadata + cover + spine + nav/ncx TOC + cleaned chapters)
+// ---------------------------------------------------------------------------
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            ) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn normalize_zip_path(base_dir: &Path, href: &str) -> String {
+    let clean_href = href.split('#').next().unwrap_or(href).trim();
+    let decoded = percent_decode(clean_href);
+    let trimmed = decoded.trim_start_matches('/');
+    let joined = if decoded.starts_with('/') {
+        PathBuf::from(trimmed)
+    } else {
+        base_dir.join(trimmed)
+    };
+    let mut parts: Vec<String> = Vec::new();
+    for c in joined.components() {
+        match c {
+            Component::ParentDir => {
+                parts.pop();
+            }
+            Component::Normal(v) => {
+                let s = v.to_string_lossy().to_string();
+                if !s.is_empty() {
+                    parts.push(s);
+                }
+            }
+            _ => {}
+        }
+    }
+    parts.join("/")
+}
+
+fn read_zip_entry(archive: &mut zip::ZipArchive<File>, name: &str) -> Option<Vec<u8>> {
+    if let Ok(mut f) = archive.by_name(name) {
+        let mut buf = Vec::new();
+        if f.read_to_end(&mut buf).is_ok() {
+            return Some(buf);
+        }
+    }
+    let decoded = percent_decode(name);
+    if decoded != name {
+        if let Ok(mut f) = archive.by_name(&decoded) {
+            let mut buf = Vec::new();
+            if f.read_to_end(&mut buf).is_ok() {
+                return Some(buf);
+            }
+        }
+    }
+    None
+}
+
+fn attr_ci<'a>(el: scraper::ElementRef<'a>, name: &str) -> Option<&'a str> {
+    if let Some(v) = el.value().attr(name) {
+        return Some(v);
+    }
+    for (k, v) in el.value().attrs() {
+        if k.eq_ignore_ascii_case(name) {
+            return Some(v);
+        }
+    }
+    None
+}
+
+struct NavLink {
+    href: String,
+    title: String,
+    level: u8,
+}
+
+fn parse_nav_toc(html: &str) -> Vec<NavLink> {
+    let doc = Html::parse_document(html);
+    let mut out = Vec::new();
+
+    fn walk_nav(node: NodeRef<'_, scraper::Node>, depth: u8, out: &mut Vec<NavLink>) {
+        if let Some(el) = scraper::ElementRef::wrap(node) {
+            let tag = el.value().name();
+            if tag.eq_ignore_ascii_case("a") {
+                if let Some(href) = attr_ci(el, "href") {
+                    let text: String = el.text().collect::<Vec<_>>().join(" ");
+                    let title = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                    if !title.is_empty() && !href.is_empty() {
+                        out.push(NavLink {
+                            href: href.to_string(),
+                            title,
+                            level: depth.clamp(1, 6),
+                        });
+                    }
+                }
+                return;
+            }
+            let next_depth = if tag.eq_ignore_ascii_case("ol") || tag.eq_ignore_ascii_case("ul") {
+                depth.saturating_add(1)
+            } else {
+                depth
+            };
+            for ch in node.children() {
+                walk_nav(ch, next_depth, out);
+            }
+            return;
+        }
+        for ch in node.children() {
+            walk_nav(ch, depth, out);
+        }
+    }
+
+    let nav_sel = Selector::parse("nav").unwrap();
+    let mut found_toc_nav = false;
+    for nav in doc.select(&nav_sel) {
+        let et = attr_ci(nav, "epub:type")
+            .or_else(|| attr_ci(nav, "type"))
+            .unwrap_or("");
+        if et.to_ascii_lowercase().contains("toc") {
+            found_toc_nav = true;
+            walk_nav(*nav, 0, &mut out);
+            break;
+        }
+    }
+    if !found_toc_nav {
+        if let Some(nav) = doc.select(&nav_sel).next() {
+            walk_nav(*nav, 0, &mut out);
+        }
+    }
+    out
+}
+
+fn parse_ncx_toc(xml: &str) -> Vec<NavLink> {
+    let doc = Html::parse_fragment(xml);
+    let mut out = Vec::new();
+
+    fn walk_ncx(node: NodeRef<'_, scraper::Node>, depth: u8, out: &mut Vec<NavLink>) {
+        if let Some(el) = scraper::ElementRef::wrap(node) {
+            let name = el.value().name();
+            if name.eq_ignore_ascii_case("navpoint") {
+                let next_depth = depth.saturating_add(1);
+                let mut label = String::new();
+                let mut src = String::new();
+                for ch in node.children() {
+                    if let Some(ch_el) = scraper::ElementRef::wrap(ch) {
+                        let cname = ch_el.value().name();
+                        if cname.eq_ignore_ascii_case("navlabel") {
+                            let t: String = ch_el.text().collect::<Vec<_>>().join(" ");
+                            label = t.split_whitespace().collect::<Vec<_>>().join(" ");
+                        } else if cname.eq_ignore_ascii_case("content") {
+                            if let Some(s) = attr_ci(ch_el, "src") {
+                                src = s.to_string();
+                            }
+                        }
+                    }
+                }
+                if !label.is_empty() && !src.is_empty() {
+                    out.push(NavLink {
+                        href: src,
+                        title: label,
+                        level: next_depth.clamp(1, 6),
+                    });
+                }
+                for ch in node.children() {
+                    if let Some(ch_el) = scraper::ElementRef::wrap(ch) {
+                        if ch_el.value().name().eq_ignore_ascii_case("navpoint") {
+                            walk_ncx(ch, next_depth, out);
+                        }
+                    }
+                }
+                return;
+            }
+        }
+        for ch in node.children() {
+            walk_ncx(ch, depth, out);
+        }
+    }
+
+    walk_ncx(*doc.root_element(), 0, &mut out);
+    out
+}
+
+fn first_cover_img_in_xhtml(html: &str) -> Option<String> {
+    let doc = Html::parse_document(html);
+    if let Ok(sel) = Selector::parse("img") {
+        if let Some(img) = doc.select(&sel).next() {
+            if let Some(src) = attr_ci(img, "src") {
+                if !src.trim().is_empty() {
+                    return Some(src.trim().to_string());
+                }
+            }
+        }
+    }
+    if let Ok(sel) = Selector::parse("image") {
+        if let Some(img) = doc.select(&sel).next() {
+            for attr_name in ["xlink:href", "href"] {
+                if let Some(src) = attr_ci(img, attr_name) {
+                    if !src.trim().is_empty() {
+                        return Some(src.trim().to_string());
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+fn parse_epub_full(path: &Path) -> Result<ExtractedBook> {
+    let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
+    let mut archive = zip::ZipArchive::new(file).context("read epub zip")?;
+
+    let container_bytes = read_zip_entry(&mut archive, "META-INF/container.xml")
+        .ok_or_else(|| anyhow!("missing META-INF/container.xml"))?;
+    let container_str = decode_html(&container_bytes);
+    let container_doc = Html::parse_fragment(&container_str);
+    let opf_path = container_doc
+        .select(&Selector::parse("rootfile").unwrap())
+        .next()
+        .and_then(|el| attr_ci(el, "full-path"))
+        .map(|s| s.trim().to_string())
+        .ok_or_else(|| anyhow!("container.xml missing rootfile full-path"))?;
+
+    let opf_bytes =
+        read_zip_entry(&mut archive, &opf_path).ok_or_else(|| anyhow!("missing opf {opf_path}"))?;
+    let opf_str = decode_html(&opf_bytes);
+    let opf_doc = Html::parse_fragment(&opf_str);
+    let opf_dir = Path::new(&opf_path)
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_default();
+
+    let meta_text = |tag: &str| -> Option<String> {
+        let sel = Selector::parse(tag).ok()?;
+        for el in opf_doc.select(&sel) {
+            let t: String = el.text().collect::<Vec<_>>().join(" ");
+            let clean = t.split_whitespace().collect::<Vec<_>>().join(" ");
+            if !clean.is_empty() {
+                return Some(clean);
+            }
+        }
+        None
+    };
+
+    let title = meta_text("dc\\:title")
+        .or_else(|| meta_text("title"))
+        .unwrap_or_else(|| {
+            path.file_stem()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "Untitled".to_string())
+        });
+    let author = meta_text("dc\\:creator")
+        .or_else(|| meta_text("creator"))
+        .unwrap_or_default();
+    let language = meta_text("dc\\:language")
+        .or_else(|| meta_text("language"))
+        .unwrap_or_else(|| "zh".to_string());
+
+    // Manifest: id -> (href, media_type, properties)
+    let mut manifest: HashMap<String, (String, String, String)> = HashMap::new();
+    let item_sel = Selector::parse("item").unwrap();
+    for el in opf_doc.select(&item_sel) {
+        let Some(id) = attr_ci(el, "id") else {
+            continue;
+        };
+        let Some(href) = attr_ci(el, "href") else {
+            continue;
+        };
+        let mt = attr_ci(el, "media-type").unwrap_or("");
+        let props = attr_ci(el, "properties").unwrap_or("");
+        manifest.insert(
+            id.to_string(),
+            (href.to_string(), mt.to_string(), props.to_string()),
+        );
+    }
+
+    // Cover href discovery
+    let mut cover_img_href: Option<String> = manifest
+        .values()
+        .find(|(_, mt, props)| {
+            mt.starts_with("image/") && props.split_whitespace().any(|p| p == "cover-image")
+        })
+        .map(|(h, _, _)| h.clone());
+
+    if cover_img_href.is_none() {
+        let meta_sel = Selector::parse("meta").unwrap();
+        for el in opf_doc.select(&meta_sel) {
+            if attr_ci(el, "name").is_some_and(|n| n.eq_ignore_ascii_case("cover")) {
+                if let Some(cid) = attr_ci(el, "content") {
+                    if let Some((href, mt, _)) = manifest.get(cid) {
+                        if mt.starts_with("image/") || mt.is_empty() {
+                            cover_img_href = Some(href.clone());
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if cover_img_href.is_none() {
+        cover_img_href = manifest
+            .iter()
+            .find(|(id, (_, mt, _))| {
+                mt.starts_with("image/") && id.to_ascii_lowercase().contains("cover")
+            })
+            .map(|(_, (h, _, _))| h.clone());
+    }
+
+    // Guide cover pages (skipped from body, fallback for cover image)
+    let mut cover_doc_paths: HashSet<String> = HashSet::new();
+    let ref_sel = Selector::parse("reference").unwrap();
+    for el in opf_doc.select(&ref_sel) {
+        if attr_ci(el, "type").is_some_and(|t| t.eq_ignore_ascii_case("cover")) {
+            if let Some(href) = attr_ci(el, "href") {
+                let norm = normalize_zip_path(&opf_dir, href);
+                if !norm.is_empty() {
+                    if cover_img_href.is_none() {
+                        if let Some(bytes) = read_zip_entry(&mut archive, &norm) {
+                            let html = decode_html(&bytes);
+                            if let Some(img_rel) = first_cover_img_in_xhtml(&html) {
+                                let page_dir = Path::new(&norm)
+                                    .parent()
+                                    .map(|p| p.to_path_buf())
+                                    .unwrap_or_default();
+                                let resolved = normalize_zip_path(&page_dir, &img_rel);
+                                cover_img_href = Some(resolved);
+                            }
+                        }
+                    }
+                    if let Some(bn) = Path::new(&norm).file_name().and_then(|s| s.to_str()) {
+                        cover_doc_paths.insert(bn.to_string());
+                    }
+                    cover_doc_paths.insert(norm);
+                }
+            }
+        }
+    }
+
+    let cover_raw = cover_img_href.and_then(|href| {
+        let p = if href.contains('/') && read_zip_entry(&mut archive, &href).is_some() {
+            href
+        } else {
+            normalize_zip_path(&opf_dir, &href)
+        };
+        read_zip_entry(&mut archive, &p)
+    });
+
+    // Spine
+    let mut spine: Vec<(String, bool)> = Vec::new();
+    let itemref_sel = Selector::parse("itemref").unwrap();
+    for el in opf_doc.select(&itemref_sel) {
+        let Some(idref) = attr_ci(el, "idref") else {
+            continue;
+        };
+        let linear = !attr_ci(el, "linear").is_some_and(|v| v.eq_ignore_ascii_case("no"));
+        if let Some((href, mt, _)) = manifest.get(idref) {
+            if mt.is_empty() || mt.contains("html") || mt.contains("xml") {
+                spine.push((normalize_zip_path(&opf_dir, href), linear));
+            }
+        }
+    }
+    if spine.is_empty() {
+        return Err(anyhow!("epub spine is empty"));
+    }
+
+    // TOC links (EPUB3 nav first, then NCX)
+    let mut nav_links: Vec<(String, String, u8)> = Vec::new();
+    let nav_href = manifest
+        .values()
+        .find(|(_, _, props)| props.split_whitespace().any(|p| p == "nav"))
+        .map(|(h, _, _)| h.clone());
+    if let Some(href) = nav_href {
+        let nav_path = normalize_zip_path(&opf_dir, &href);
+        let nav_dir = Path::new(&nav_path)
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_default();
+        if let Some(bytes) = read_zip_entry(&mut archive, &nav_path) {
+            let html = decode_html(&bytes);
+            for l in parse_nav_toc(&html) {
+                nav_links.push((normalize_zip_path(&nav_dir, &l.href), l.title, l.level));
+            }
+        }
+    }
+    if nav_links.is_empty() {
+        let spine_toc_id = opf_doc
+            .select(&Selector::parse("spine").unwrap())
+            .next()
+            .and_then(|el| attr_ci(el, "toc"))
+            .map(|s| s.to_string());
+        let ncx_href = manifest
+            .values()
+            .find(|(_, mt, _)| mt == "application/x-dtbncx+xml")
+            .map(|(h, _, _)| h.clone())
+            .or_else(|| {
+                spine_toc_id
+                    .as_deref()
+                    .and_then(|id| manifest.get(id))
+                    .map(|(h, _, _)| h.clone())
+            });
+        if let Some(href) = ncx_href {
+            let ncx_path = normalize_zip_path(&opf_dir, &href);
+            let ncx_dir = Path::new(&ncx_path)
+                .parent()
+                .map(|p| p.to_path_buf())
+                .unwrap_or_default();
+            if let Some(bytes) = read_zip_entry(&mut archive, &ncx_path) {
+                let xml = decode_html(&bytes);
+                for l in parse_ncx_toc(&xml) {
+                    nav_links.push((normalize_zip_path(&ncx_dir, &l.href), l.title, l.level));
+                }
+            }
+        }
+    }
+
+    let mut toc_title_map: HashMap<String, String> = HashMap::new();
+    for (resolved, t, _) in &nav_links {
+        toc_title_map
+            .entry(resolved.clone())
+            .or_insert_with(|| t.clone());
+        if let Some(bn) = Path::new(resolved).file_name().and_then(|s| s.to_str()) {
+            toc_title_map
+                .entry(bn.to_string())
+                .or_insert_with(|| t.clone());
+        }
+    }
+
+    // Parse chapters
+    let mut chapters = Vec::new();
+    let mut entry_to_chapter: HashMap<String, usize> = HashMap::new();
+    for (entry_path, linear) in &spine {
+        if !linear {
+            continue;
+        }
+        let bn = Path::new(entry_path)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        if cover_doc_paths.contains(entry_path) || (!bn.is_empty() && cover_doc_paths.contains(bn))
+        {
+            continue;
+        }
+        let Some(bytes) = read_zip_entry(&mut archive, entry_path) else {
+            continue;
+        };
+        let html = decode_html(&bytes);
+        let toc_title = toc_title_map
+            .get(entry_path)
+            .or_else(|| toc_title_map.get(bn))
+            .map(|s| s.as_str());
+        if let Some(mut ch) = html_to_chapter(&html, toc_title) {
+            let ci = chapters.len();
+            if ch.title.is_none() {
+                ch.title = Some(format!("第 {} 章", ci + 1));
+            }
+            entry_to_chapter.insert(entry_path.clone(), ci);
+            chapters.push(ch);
+        }
+    }
+
+    if chapters.is_empty() {
+        return Err(anyhow!("epub has no readable chapters"));
+    }
+
+    // Build TOC mapped to final chapter indices
+    let mut toc: Vec<TocItem> = Vec::new();
+    for (resolved, t, level) in nav_links {
+        if let Some(&ci) = entry_to_chapter.get(&resolved) {
+            toc.push(TocItem {
+                chapter_idx: ci,
+                block_idx: 0,
+                level,
+                title: t,
+            });
+        }
+    }
+    if toc.is_empty() {
+        for (ci, ch) in chapters.iter().enumerate() {
+            if let Some(ref t) = ch.title {
+                toc.push(TocItem {
+                    chapter_idx: ci,
+                    block_idx: 0,
+                    level: 1,
+                    title: t.clone(),
+                });
+            }
+        }
+    }
+
+    Ok(ExtractedBook {
+        title,
+        author,
+        language,
+        format: "epub".to_string(),
+        cover_raw,
+        chapters,
+        toc,
+    })
+}
+
+fn extract_book(path: &Path) -> Result<ExtractedBook> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "epub" => parse_epub_full(path),
+        "mobi" | "azw" | "azw3" => match parse_mobi(path) {
+            Ok(m) => {
+                let mut toc = Vec::new();
+                for (ci, ch) in m.chapters.iter().enumerate() {
+                    let mut added = false;
+                    for (bi, b) in ch.blocks.iter().enumerate() {
+                        if (1..=2).contains(&b.level) && !b.text.is_empty() {
+                            toc.push(TocItem {
+                                chapter_idx: ci,
+                                block_idx: bi,
+                                level: b.level,
+                                title: b.text.clone(),
+                            });
+                            added = true;
+                        }
+                    }
+                    if !added {
+                        if let Some(ref t) = ch.title {
+                            toc.push(TocItem {
+                                chapter_idx: ci,
+                                block_idx: 0,
+                                level: 1,
+                                title: t.clone(),
+                            });
+                        }
+                    }
+                }
+                Ok(ExtractedBook {
+                    title: m.title,
+                    author: m.author,
+                    language: m.language,
+                    format: ext,
+                    cover_raw: m.cover,
+                    chapters: m.chapters,
+                    toc,
+                })
+            }
+            Err(MobiError::DrmProtected) => Err(anyhow!("DRM protected")),
+            Err(e) => Err(anyhow!("{e}")),
+        },
+        _ => Err(anyhow!("unsupported format: {ext}")),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Helpers: hashing, random-reading chapter flag, compression
+// ---------------------------------------------------------------------------
+
+fn sha256_file(path: &Path) -> Result<[u8; 32]> {
+    let mut f = File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let digest = hasher.finalize();
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&digest);
+    Ok(out)
+}
+
+pub fn sha256_file_hex(path: &Path) -> Result<String> {
+    let bytes = sha256_file(path)?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn is_chapter_readable_for_feed(title: &str, ch: &CleanChapter) -> bool {
+    if ch.char_count < 80 || ch.para_count < 10 {
+        return false;
+    }
+    for banned in BANNED_CHAPTER_TITLES {
+        if title.contains(banned) {
+            return false;
+        }
+    }
+    true
+}
+
+fn compress_payload(raw: &[u8], dict: Option<&[u8]>) -> Result<Vec<u8>> {
+    match dict {
+        Some(d) => {
+            let mut comp = zstd::bulk::Compressor::with_dictionary(ZSTD_LEVEL, d)?;
+            Ok(comp.compress(raw)?)
+        }
+        None => Ok(zstd::bulk::compress(raw, ZSTD_LEVEL)?),
+    }
+}
+
+fn prepare_book(
+    root_path: &Path,
+    file_path: &Path,
+    dict: Option<&[u8]>,
+    avif_max_px: u32,
+    avif_quality: f32,
+    existing_hashes: &HashSet<[u8; 32]>,
+) -> Result<Option<PreparedBook>> {
+    let content_hash = sha256_file(file_path)?;
+    if existing_hashes.contains(&content_hash) {
+        return Ok(None);
+    }
+
+    let meta = std::fs::metadata(file_path)?;
+    let source_size = meta.len() as i64;
+    let source_mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+
+    let extracted = extract_book(file_path)?;
+    let rel = file_path
+        .strip_prefix(root_path)
+        .unwrap_or(file_path)
+        .to_string_lossy()
+        .replace('\\', "/");
+    let dir_path = Path::new(&rel)
+        .parent()
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default();
+
+    let cover = extracted
+        .cover_raw
+        .as_deref()
+        .and_then(|raw| encode_cover_avif(raw, avif_max_px, avif_quality).ok())
+        .map(|c| PreparedCover {
+            hash: c.hash,
+            width: c.width,
+            height: c.height,
+            data: c.data,
+        });
+
+    let mut prepared_chapters = Vec::with_capacity(extracted.chapters.len());
+    let mut readable_chapters = 0usize;
+    let mut total_chars = 0usize;
+
+    for (idx, ch) in extracted.chapters.iter().enumerate() {
+        let title = ch.title.clone().unwrap_or_default();
+        let readable = is_chapter_readable_for_feed(&title, ch);
+        if readable {
+            readable_chapters += 1;
+        }
+        total_chars += ch.char_count;
+        let encoded = encode_blocks_v1(&ch.blocks);
+        let compressed = compress_payload(&encoded, dict)?;
+        prepared_chapters.push(PreparedChapter {
+            idx,
+            title,
+            char_count: ch.char_count,
+            para_count: ch.para_count,
+            flags: if readable { 1 } else { 0 },
+            compressed,
+        });
+    }
+
+    Ok(Some(PreparedBook {
+        content_hash,
+        title: extracted.title,
+        author: extracted.author,
+        language: extracted.language,
+        format: extracted.format,
+        rel_path: rel,
+        dir_path,
+        cover,
+        chapters: prepared_chapters,
+        toc: extracted.toc,
+        readable_chapters,
+        total_chars,
+        source_size,
+        source_mtime,
+    }))
+}
+
+// ---------------------------------------------------------------------------
+// Shard SQLite schema & writer
+// ---------------------------------------------------------------------------
+
+const ARCHIVE_SCHEMA: &str = r#"
+CREATE TABLE meta (
+    key   TEXT PRIMARY KEY,
+    value BLOB NOT NULL
+);
+
+CREATE TABLE covers (
+    hash   BLOB PRIMARY KEY,
+    width  INTEGER NOT NULL,
+    height INTEGER NOT NULL,
+    data   BLOB NOT NULL
+);
+
+CREATE TABLE books (
+    id                INTEGER PRIMARY KEY,
+    content_hash      BLOB NOT NULL UNIQUE,
+    title             TEXT NOT NULL,
+    author            TEXT NOT NULL DEFAULT '',
+    language          TEXT NOT NULL DEFAULT 'zh',
+    format            TEXT NOT NULL,
+    rel_path          TEXT NOT NULL,
+    dir_path          TEXT NOT NULL,
+    cover_hash        BLOB REFERENCES covers(hash),
+    chapter_count     INTEGER NOT NULL,
+    readable_chapters INTEGER NOT NULL DEFAULT 0,
+    total_chars       INTEGER NOT NULL DEFAULT 0,
+    source_size       INTEGER NOT NULL DEFAULT 0,
+    source_mtime      INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX idx_books_dir      ON books(dir_path, title COLLATE NOCASE);
+CREATE INDEX idx_books_title    ON books(title COLLATE NOCASE);
+CREATE INDEX idx_books_author   ON books(author COLLATE NOCASE);
+CREATE INDEX idx_books_readable ON books(readable_chapters) WHERE readable_chapters > 0;
+
+CREATE TABLE chapters (
+    book_id    INTEGER NOT NULL REFERENCES books(id),
+    idx        INTEGER NOT NULL,
+    title      TEXT NOT NULL DEFAULT '',
+    char_count INTEGER NOT NULL DEFAULT 0,
+    para_count INTEGER NOT NULL DEFAULT 0,
+    flags      INTEGER NOT NULL DEFAULT 0,
+    content    BLOB NOT NULL,
+    PRIMARY KEY (book_id, idx)
+) WITHOUT ROWID;
+
+CREATE TABLE toc (
+    book_id     INTEGER NOT NULL REFERENCES books(id),
+    ord         INTEGER NOT NULL,
+    chapter_idx INTEGER NOT NULL,
+    block_idx   INTEGER NOT NULL DEFAULT 0,
+    level       INTEGER NOT NULL DEFAULT 1,
+    title       TEXT NOT NULL,
+    PRIMARY KEY (book_id, ord)
+) WITHOUT ROWID;
+"#;
+
+struct ShardWriter {
+    conn: Connection,
+    building_path: PathBuf,
+    final_path: PathBuf,
+    file_name: String,
+    shard_index: i64,
+    group_id: String,
+    root_id: i64,
+    library_name: String,
+    next_book_id: i64,
+    book_count: i64,
+    readable_books: i64,
+    avif_max_px: u32,
+    codec: String,
+    dict: Option<Vec<u8>>,
+}
+
+fn sanitize_filename_prefix(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        "library".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+impl ShardWriter {
+    fn open_new(
+        output_dir: &Path,
+        prefix: &str,
+        shard_index: i64,
+        group_id: &str,
+        root_id: i64,
+        library_name: &str,
+        avif_max_px: u32,
+        dict: Option<&[u8]>,
+    ) -> Result<Self> {
+        std::fs::create_dir_all(output_dir)?;
+        let file_name = format!("{prefix}_{shard_index:03}.podbooks.db");
+        let final_path = output_dir.join(&file_name);
+        let building_path = output_dir.join(format!("{file_name}.building"));
+        let _ = std::fs::remove_file(&building_path);
+
+        let conn = Connection::open(&building_path)
+            .with_context(|| format!("create archive shard {}", building_path.display()))?;
+        conn.execute_batch(
+            "PRAGMA page_size = 8192;
+             PRAGMA journal_mode = MEMORY;
+             PRAGMA synchronous = OFF;
+             PRAGMA temp_store = MEMORY;",
+        )?;
+        conn.execute_batch(ARCHIVE_SCHEMA)?;
+
+        let codec = if dict.is_some() {
+            "zstd_dict".to_string()
+        } else {
+            "zstd".to_string()
+        };
+
+        {
+            let mut stmt = conn.prepare("INSERT INTO meta(key, value) VALUES (?1, ?2)")?;
+            stmt.execute(params!["magic", b"podbooks".as_slice()])?;
+            stmt.execute(params!["schema_version", b"1".as_slice()])?;
+            stmt.execute(params!["content_format", b"blocks_v1".as_slice()])?;
+            stmt.execute(params!["codec", codec.as_bytes()])?;
+            if let Some(d) = dict {
+                stmt.execute(params!["zstd_dict", d])?;
+            }
+            stmt.execute(params!["archive_group_id", group_id.as_bytes()])?;
+            stmt.execute(params!["root_key", root_id.to_string().as_bytes()])?;
+            stmt.execute(params!["library_name", library_name.as_bytes()])?;
+            stmt.execute(params!["shard_index", shard_index.to_string().as_bytes()])?;
+            stmt.execute(params!["shard_total", b"1".as_slice()])?;
+            stmt.execute(params!["cover_format", b"avif".as_slice()])?;
+            stmt.execute(params!["cover_max_px", avif_max_px.to_string().as_bytes()])?;
+        }
+
+        Ok(Self {
+            conn,
+            building_path,
+            final_path,
+            file_name,
+            shard_index,
+            group_id: group_id.to_string(),
+            root_id,
+            library_name: library_name.to_string(),
+            next_book_id: 1,
+            book_count: 0,
+            readable_books: 0,
+            avif_max_px,
+            codec,
+            dict: dict.map(|d| d.to_vec()),
+        })
+    }
+
+    fn write_batch(&mut self, books: &[PreparedBook]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut cover_stmt = tx.prepare_cached(
+                "INSERT OR IGNORE INTO covers(hash, width, height, data) VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            let mut book_stmt = tx.prepare_cached(
+                "INSERT INTO books(
+                    id, content_hash, title, author, language, format, rel_path, dir_path,
+                    cover_hash, chapter_count, readable_chapters, total_chars, source_size, source_mtime
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            )?;
+            let mut ch_stmt = tx.prepare_cached(
+                "INSERT INTO chapters(book_id, idx, title, char_count, para_count, flags, content)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            )?;
+            let mut toc_stmt = tx.prepare_cached(
+                "INSERT INTO toc(book_id, ord, chapter_idx, block_idx, level, title)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?;
+
+            for book in books {
+                let cover_hash_opt = if let Some(ref cov) = book.cover {
+                    cover_stmt.execute(params![
+                        cov.hash.as_slice(),
+                        cov.width as i64,
+                        cov.height as i64,
+                        cov.data.as_slice(),
+                    ])?;
+                    Some(cov.hash.as_slice())
+                } else {
+                    None
+                };
+
+                let book_id = self.next_book_id;
+                self.next_book_id += 1;
+
+                book_stmt.execute(params![
+                    book_id,
+                    book.content_hash.as_slice(),
+                    book.title,
+                    book.author,
+                    book.language,
+                    book.format,
+                    book.rel_path,
+                    book.dir_path,
+                    cover_hash_opt,
+                    book.chapters.len() as i64,
+                    book.readable_chapters as i64,
+                    book.total_chars as i64,
+                    book.source_size,
+                    book.source_mtime,
+                ])?;
+
+                for ch in &book.chapters {
+                    ch_stmt.execute(params![
+                        book_id,
+                        ch.idx as i64,
+                        ch.title,
+                        ch.char_count as i64,
+                        ch.para_count as i64,
+                        ch.flags,
+                        ch.compressed.as_slice(),
+                    ])?;
+                }
+
+                for (ord, t) in book.toc.iter().enumerate() {
+                    toc_stmt.execute(params![
+                        book_id,
+                        ord as i64,
+                        t.chapter_idx as i64,
+                        t.block_idx as i64,
+                        t.level as i64,
+                        t.title,
+                    ])?;
+                }
+
+                self.book_count += 1;
+                if book.readable_chapters > 0 {
+                    self.readable_books += 1;
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn current_size_bytes(&self) -> u64 {
+        let page_count: i64 = self
+            .conn
+            .pragma_query_value(None, "page_count", |r| r.get(0))
+            .unwrap_or(0);
+        let page_size: i64 = self
+            .conn
+            .pragma_query_value(None, "page_size", |r| r.get(0))
+            .unwrap_or(8192);
+        (page_count.max(0) as u64) * (page_size.max(0) as u64)
+    }
+
+    fn finalize(self, built_at: i64) -> Result<ArchiveShardRecord> {
+        let conn = self.conn;
+        {
+            let mut stmt = conn.prepare(
+                "INSERT INTO meta(key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            )?;
+            stmt.execute(params!["book_count", self.book_count.to_string().as_bytes()])?;
+            stmt.execute(params![
+                "readable_books",
+                self.readable_books.to_string().as_bytes()
+            ])?;
+            stmt.execute(params!["built_at", built_at.to_string().as_bytes()])?;
+            // Keep unused fields referenced cleanly
+            let _ = (&self.library_name, self.avif_max_px, &self.codec, &self.dict);
+        }
+
+        conn.execute_batch(
+            "PRAGMA journal_mode = DELETE;
+             VACUUM;
+             ANALYZE;",
+        )?;
+        drop(conn);
+
+        if self.final_path.exists() {
+            let _ = std::fs::remove_file(&self.final_path);
+        }
+        std::fs::rename(&self.building_path, &self.final_path)?;
+
+        // Ensure zero sqlite sidecar files remain alongside the archive
+        for ext in ["-wal", "-shm", "-journal"] {
+            let _ = std::fs::remove_file(format!("{}{ext}", self.final_path.display()));
+            let _ = std::fs::remove_file(format!("{}{ext}", self.building_path.display()));
+        }
+
+        let size_bytes = std::fs::metadata(&self.final_path)?.len() as i64;
+        let sha256 = sha256_file_hex(&self.final_path)?;
+
+        Ok(ArchiveShardRecord {
+            id: format!("{}:{}", self.group_id, self.shard_index),
+            root_id: self.root_id,
+            group_id: self.group_id,
+            shard_index: self.shard_index,
+            shard_total: 1,
+            file_path: self.final_path.to_string_lossy().to_string(),
+            file_name: self.file_name,
+            book_count: self.book_count,
+            readable_books: self.readable_books,
+            size_bytes,
+            sha256,
+            built_at,
+        })
+    }
+
+    fn abort(self) {
+        drop(self.conn);
+        let _ = std::fs::remove_file(&self.building_path);
+    }
+}
+
+fn update_shard_total(record: &mut ArchiveShardRecord, total: i64) -> Result<()> {
+    let path = Path::new(&record.file_path);
+    {
+        let conn = Connection::open(path)?;
+        conn.execute_batch("PRAGMA journal_mode = DELETE;")?;
+        conn.execute(
+            "INSERT INTO meta(key, value) VALUES ('shard_total', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![total.to_string().as_bytes()],
+        )?;
+    }
+    for ext in ["-wal", "-shm", "-journal"] {
+        let _ = std::fs::remove_file(format!("{}{ext}", path.display()));
+    }
+    record.shard_total = total;
+    record.size_bytes = std::fs::metadata(path)?.len() as i64;
+    record.sha256 = sha256_file_hex(path)?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Public entry point
+// ---------------------------------------------------------------------------
+
+fn is_supported_ebook(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| matches!(e.to_ascii_lowercase().as_str(), "epub" | "mobi" | "azw" | "azw3"))
+        .unwrap_or(false)
+}
+
+fn discover_ebook_files(root_path: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for entry in WalkDir::new(root_path).follow_links(false).into_iter().flatten() {
+        let path = entry.path();
+        if path.is_file() && is_supported_ebook(path) {
+            files.push(path.to_path_buf());
+        }
+    }
+    files
+}
+
+fn train_dictionary(files: &[PathBuf], cancel: &AtomicBool) -> Option<Vec<u8>> {
+    if files.is_empty() {
+        return None;
+    }
+    let sample_paths: Vec<&PathBuf> = files.iter().take(DICT_SAMPLE_BOOKS).collect();
+    let sampled_chunks: Vec<Vec<u8>> = sample_paths
+        .par_iter()
+        .flat_map_iter(|p| {
+            if cancel.load(Ordering::Relaxed) {
+                return Vec::new();
+            }
+            let Ok(book) = extract_book(p) else {
+                return Vec::new();
+            };
+            book.chapters
+                .into_iter()
+                .take(3)
+                .map(|c| encode_blocks_v1(&c.blocks))
+                .filter(|b| b.len() >= 128 && b.len() <= 64 * 1024)
+                .collect::<Vec<_>>()
+        })
+        .collect();
+
+    let mut total = 0usize;
+    let mut selected: Vec<Vec<u8>> = Vec::new();
+    for chunk in sampled_chunks {
+        if total + chunk.len() > DICT_SAMPLE_MAX_TOTAL {
+            break;
+        }
+        total += chunk.len();
+        selected.push(chunk);
+    }
+
+    if selected.len() < 20 || total < 256 * 1024 {
+        return None;
+    }
+    zstd::dict::from_samples(&selected, DICT_SIZE_BYTES).ok()
+}
+
+/// Builds shuffled, ~1 GB `.podbooks.db` shards for a single ebook root.
+pub fn build_root_archive<F>(
+    options: &ArchiveBuildOptions,
+    cancel: Arc<AtomicBool>,
+    mut on_progress: F,
+) -> Result<ArchiveBuildSummary>
+where
+    F: FnMut(ArchiveBuildProgress),
+{
+    let started = Instant::now();
+    let built_at = crate::models::now_ms();
+    let prefix = sanitize_filename_prefix(&options.library_name);
+    let group_id = uuid::Uuid::new_v4().to_string();
+
+    if options.rebuild && options.output_dir.exists() {
+        if let Ok(entries) = std::fs::read_dir(&options.output_dir) {
+            for ent in entries.flatten() {
+                let p = ent.path();
+                if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
+                    if name.ends_with(".podbooks.db") || name.ends_with(".podbooks.db.building") {
+                        let _ = std::fs::remove_file(&p);
+                    }
+                }
+            }
+        }
+    }
+
+    on_progress(ArchiveBuildProgress {
+        root_id: options.root_id,
+        root_name: options.library_name.clone(),
+        phase: "discover".to_string(),
+        processed: 0,
+        total: 0,
+        ok: 0,
+        skipped: 0,
+        failed: 0,
+        shard_index: 1,
+        shard_bytes: 0,
+        current_file: String::new(),
+    });
+
+    let mut files = discover_ebook_files(&options.root_path);
+    if files.is_empty() {
+        return Err(anyhow!("该目录下没有找到 EPUB/MOBI/AZW3 电子书"));
+    }
+
+    // Randomly shuffle books so each ~1 GB shard contains a representative mix.
+    {
+        let mut rng = rand::thread_rng();
+        files.shuffle(&mut rng);
+    }
+    let total = files.len();
+
+    on_progress(ArchiveBuildProgress {
+        root_id: options.root_id,
+        root_name: options.library_name.clone(),
+        phase: "dictionary".to_string(),
+        processed: 0,
+        total,
+        ok: 0,
+        skipped: 0,
+        failed: 0,
+        shard_index: 1,
+        shard_bytes: 0,
+        current_file: format!("正在采样训练 Zstd 字典 ({} 本)…", total.min(DICT_SAMPLE_BOOKS)),
+    });
+
+    let dict = train_dictionary(&files, &cancel);
+    if cancel.load(Ordering::Relaxed) {
+        return Ok(ArchiveBuildSummary {
+            root_id: options.root_id,
+            root_name: options.library_name.clone(),
+            group_id,
+            cancelled: true,
+            shards: Vec::new(),
+            ok: 0,
+            skipped: 0,
+            failed: 0,
+            duration_ms: started.elapsed().as_millis() as i64,
+        });
+    }
+
+    let soft_limit = options
+        .shard_size_bytes
+        .saturating_sub(options.shard_size_bytes / 20) // ~5% margin for VACUUM/indexes
+        .max(64 * 1024);
+
+    let mut shard_index: i64 = 1;
+    let mut writer = ShardWriter::open_new(
+        &options.output_dir,
+        &prefix,
+        shard_index,
+        &group_id,
+        options.root_id,
+        &options.library_name,
+        options.avif_max_px,
+        dict.as_deref(),
+    )?;
+
+    let mut seen_hashes: HashSet<[u8; 32]> = HashSet::new();
+    let mut shards: Vec<ArchiveShardRecord> = Vec::new();
+    let mut processed = 0usize;
+    let mut ok = 0usize;
+    let mut skipped = 0usize;
+    let mut failed = 0usize;
+    let mut last_emit = Instant::now();
+
+    for chunk in files.chunks(BATCH_SIZE) {
+        if cancel.load(Ordering::Relaxed) {
+            writer.abort();
+            for s in &shards {
+                let _ = std::fs::remove_file(&s.file_path);
+            }
+            return Ok(ArchiveBuildSummary {
+                root_id: options.root_id,
+                root_name: options.library_name.clone(),
+                group_id,
+                cancelled: true,
+                shards: Vec::new(),
+                ok,
+                skipped,
+                failed,
+                duration_ms: started.elapsed().as_millis() as i64,
+            });
+        }
+
+        let results: Vec<(String, Result<Option<PreparedBook>>)> = chunk
+            .par_iter()
+            .map(|p| {
+                let name = p
+                    .file_name()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let res = prepare_book(
+                    &options.root_path,
+                    p,
+                    dict.as_deref(),
+                    options.avif_max_px,
+                    options.avif_quality,
+                    &seen_hashes,
+                );
+                (name, res)
+            })
+            .collect();
+
+        let mut batch_to_write = Vec::with_capacity(results.len());
+        let mut last_name = String::new();
+        for (name, res) in results {
+            processed += 1;
+            last_name = name;
+            match res {
+                Ok(Some(book)) => {
+                    if seen_hashes.insert(book.content_hash) {
+                        ok += 1;
+                        batch_to_write.push(book);
+                    } else {
+                        skipped += 1;
+                    }
+                }
+                Ok(None) => skipped += 1,
+                Err(_) => failed += 1,
+            }
+        }
+
+        if !batch_to_write.is_empty() {
+            // Split batch if adding it exceeds shard limit and current shard already has books
+            for book in batch_to_write {
+                if writer.book_count > 0 && writer.current_size_bytes() >= soft_limit {
+                    let finalized = writer.finalize(built_at)?;
+                    shards.push(finalized);
+                    shard_index += 1;
+                    writer = ShardWriter::open_new(
+                        &options.output_dir,
+                        &prefix,
+                        shard_index,
+                        &group_id,
+                        options.root_id,
+                        &options.library_name,
+                        options.avif_max_px,
+                        dict.as_deref(),
+                    )?;
+                }
+                writer.write_batch(&[book])?;
+            }
+        }
+
+        if last_emit.elapsed().as_millis() >= 250 || processed == total {
+            last_emit = Instant::now();
+            on_progress(ArchiveBuildProgress {
+                root_id: options.root_id,
+                root_name: options.library_name.clone(),
+                phase: "building".to_string(),
+                processed,
+                total,
+                ok,
+                skipped,
+                failed,
+                shard_index: shard_index as usize,
+                shard_bytes: writer.current_size_bytes(),
+                current_file: last_name,
+            });
+        }
+    }
+
+    on_progress(ArchiveBuildProgress {
+        root_id: options.root_id,
+        root_name: options.library_name.clone(),
+        phase: "finalizing".to_string(),
+        processed,
+        total,
+        ok,
+        skipped,
+        failed,
+        shard_index: shard_index as usize,
+        shard_bytes: writer.current_size_bytes(),
+        current_file: String::new(),
+    });
+
+    if writer.book_count > 0 {
+        shards.push(writer.finalize(built_at)?);
+    } else {
+        writer.abort();
+    }
+
+    let shard_total = shards.len() as i64;
+    if shard_total > 1 {
+        for s in &mut shards {
+            update_shard_total(s, shard_total)?;
+        }
+    }
+
+    Ok(ArchiveBuildSummary {
+        root_id: options.root_id,
+        root_name: options.library_name.clone(),
+        group_id,
+        cancelled: false,
+        shards,
+        ok,
+        skipped,
+        failed,
+        duration_ms: started.elapsed().as_millis() as i64,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::html_clean::decode_blocks_v1;
+    use image::{ImageBuffer, ImageFormat, Rgba};
+    use std::io::{Cursor, Write};
+    use zip::write::SimpleFileOptions;
+
+    fn make_cover_png(w: u32, h: u32, seed: u8) -> Vec<u8> {
+        let img: ImageBuffer<Rgba<u8>, Vec<u8>> = ImageBuffer::from_fn(w, h, |x, y| {
+            Rgba([
+                ((x as u8).wrapping_add(seed)),
+                ((y as u8).wrapping_add(seed)),
+                100,
+                255,
+            ])
+        });
+        let mut out = Vec::new();
+        img.write_to(&mut Cursor::new(&mut out), ImageFormat::Png)
+            .unwrap();
+        out
+    }
+
+    fn write_test_epub(path: &Path, title: &str, chapters: usize, seed: u8) {
+        let file = File::create(path).unwrap();
+        let mut zw = zip::ZipWriter::new(file);
+        let opts = SimpleFileOptions::default();
+
+        zw.start_file("META-INF/container.xml", opts).unwrap();
+        zw.write_all(
+            br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+        )
+        .unwrap();
+
+        let mut manifest = String::from(r#"<item id="cover-img" href="cover.png" media-type="image/png" properties="cover-image"/>"#);
+        let mut spine = String::new();
+        for i in 0..chapters {
+            manifest.push_str(&format!(
+                r#"<item id="c{i}" href="c{i}.xhtml" media-type="application/xhtml+xml"/>"#
+            ));
+            spine.push_str(&format!(r#"<itemref idref="c{i}"/>"#));
+        }
+
+        let opf = format!(
+            r#"<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>{title}</dc:title>
+    <dc:creator>Author {seed}</dc:creator>
+    <dc:language>zh</dc:language>
+  </metadata>
+  <manifest>{manifest}</manifest>
+  <spine>{spine}</spine>
+</package>"#
+        );
+        zw.start_file("OEBPS/content.opf", opts).unwrap();
+        zw.write_all(opf.as_bytes()).unwrap();
+
+        zw.start_file("OEBPS/cover.png", opts).unwrap();
+        zw.write_all(&make_cover_png(600, 900, seed)).unwrap();
+
+        for i in 0..chapters {
+            let mut body = format!("<h1>第 {} 章 章节标题</h1>", i + 1);
+            for p in 0..12 {
+                body.push_str(&format!(
+                    "<p>这是《{title}》第{}章第{}段测试正文内容，用于验证压缩、随机阅读过滤以及块解码是否完全一致。种子={seed}</p>",
+                    i + 1,
+                    p + 1
+                ));
+            }
+            let xhtml = format!("<html><body>{body}</body></html>");
+            zw.start_file(format!("OEBPS/c{i}.xhtml"), opts).unwrap();
+            zw.write_all(xhtml.as_bytes()).unwrap();
+        }
+        zw.finish().unwrap();
+    }
+
+    #[test]
+    fn builds_sharded_shuffled_archives_with_avif_covers_and_no_sidecars() {
+        let dir = std::env::temp_dir().join(format!("aurora_archive_test_{}", uuid::Uuid::new_v4()));
+        let src = dir.join("books");
+        let out = dir.join("out");
+        std::fs::create_dir_all(src.join("sub")).unwrap();
+
+        for i in 0..8u8 {
+            let target = if i % 2 == 0 {
+                src.join(format!("book_{i}.epub"))
+            } else {
+                src.join("sub").join(format!("book_{i}.epub"))
+            };
+            write_test_epub(&target, &format!("测试书籍 {i}"), 4, i);
+        }
+
+        let summary = build_root_archive(
+            &ArchiveBuildOptions {
+                root_id: 7,
+                library_name: "测试书库".into(),
+                root_path: src.clone(),
+                output_dir: out.clone(),
+                // Force multiple shards (~90 KB each)
+                shard_size_bytes: 90 * 1024,
+                avif_max_px: 400,
+                avif_quality: 60.0,
+                rebuild: true,
+            },
+            Arc::new(AtomicBool::new(false)),
+            |_| {},
+        )
+        .unwrap();
+
+        assert!(!summary.cancelled);
+        assert_eq!(summary.ok, 8);
+        assert!(summary.shards.len() >= 2, "expected >=2 shards, got {}", summary.shards.len());
+
+        let mut total_books = 0i64;
+        let mut seen_hashes = HashSet::new();
+        for (idx, shard) in summary.shards.iter().enumerate() {
+            let p = Path::new(&shard.file_path);
+            assert!(p.is_file());
+            // Ensure no WAL/SHM/Journal sidecars remain
+            for ext in ["-wal", "-shm", "-journal"] {
+                assert!(!Path::new(&format!("{}{ext}", p.display())).exists());
+            }
+
+            let conn = Connection::open(p).unwrap();
+            let magic: Vec<u8> = conn
+                .query_row("SELECT value FROM meta WHERE key='magic'", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(magic, b"podbooks");
+
+            let shard_idx: Vec<u8> = conn
+                .query_row("SELECT value FROM meta WHERE key='shard_index'", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(shard_idx, (idx + 1).to_string().as_bytes());
+
+            let shard_tot: Vec<u8> = conn
+                .query_row("SELECT value FROM meta WHERE key='shard_total'", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(shard_tot, summary.shards.len().to_string().as_bytes());
+
+            let codec: Vec<u8> = conn
+                .query_row("SELECT value FROM meta WHERE key='codec'", [], |r| r.get(0))
+                .unwrap();
+            let dict: Option<Vec<u8>> = if codec == b"zstd_dict" {
+                Some(
+                    conn.query_row("SELECT value FROM meta WHERE key='zstd_dict'", [], |r| r.get(0))
+                        .unwrap(),
+                )
+            } else {
+                None
+            };
+
+            // Verify covers are <= 400px AVIF
+            let mut cov_stmt = conn.prepare("SELECT width, height, data FROM covers").unwrap();
+            let mut cov_rows = cov_stmt.query([]).unwrap();
+            while let Some(row) = cov_rows.next().unwrap() {
+                let w: i64 = row.get(0).unwrap();
+                let h: i64 = row.get(1).unwrap();
+                let data: Vec<u8> = row.get(2).unwrap();
+                assert!(w <= 400 && h <= 400);
+                assert_eq!(&data[4..12], b"ftypavif");
+            }
+
+            // Verify books & decompress chapters
+            let mut bk_stmt = conn
+                .prepare("SELECT id, content_hash, readable_chapters FROM books")
+                .unwrap();
+            let mut bk_rows = bk_stmt.query([]).unwrap();
+            while let Some(row) = bk_rows.next().unwrap() {
+                let bid: i64 = row.get(0).unwrap();
+                let chash: Vec<u8> = row.get(1).unwrap();
+                let readable: i64 = row.get(2).unwrap();
+                assert!(seen_hashes.insert(chash));
+                assert_eq!(readable, 4);
+                total_books += 1;
+
+                let blob: Vec<u8> = conn
+                    .query_row(
+                        "SELECT content FROM chapters WHERE book_id=?1 AND idx=0",
+                        params![bid],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                let raw = match dict.as_deref() {
+                    Some(d) => zstd::bulk::Decompressor::with_dictionary(d)
+                        .unwrap()
+                        .decompress(&blob, 1024 * 1024)
+                        .unwrap(),
+                    None => zstd::bulk::decompress(&blob, 1024 * 1024).unwrap(),
+                };
+                let blocks = decode_blocks_v1(&raw);
+                assert_eq!(blocks.len(), 13);
+                assert_eq!(blocks[0].level, 1);
+                assert_eq!(blocks[1].level, 0);
+            }
+        }
+        assert_eq!(total_books, 8);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

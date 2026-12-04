@@ -225,6 +225,21 @@ pub struct WireTrack {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct WireEbookArchive {
+    pub id: String,
+    pub group_id: String,
+    pub shard_index: i64,
+    pub shard_total: i64,
+    pub file_name: String,
+    pub book_count: i64,
+    pub readable_books: i64,
+    pub size_bytes: i64,
+    pub sha256: String,
+    pub built_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WireEbookRoot {
     pub key: String,
     pub root_path: String,
@@ -233,6 +248,8 @@ pub struct WireEbookRoot {
     pub book_count: i64,
     /// One-way fast-scan mode hint for clients (random picks drive lazy parsing).
     pub fast_scan: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub archives: Vec<WireEbookArchive>,
 }
 
 #[derive(Debug, Clone, Serialize)]

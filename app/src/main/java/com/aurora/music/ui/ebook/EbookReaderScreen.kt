@@ -123,6 +123,7 @@ import com.aurora.music.data.TTS_ENGINE_INTERNAL
 import com.aurora.music.data.UnifiedTtsPrefs
 import com.aurora.music.data.ebook.EbookTtsUnit
 import com.aurora.music.data.ebook.ParsedEbook
+import com.aurora.music.data.ebook.archive.isArchiveBookPath
 import com.aurora.music.model.Song
 import com.aurora.music.tts.MsVoices
 import com.aurora.music.tts.TtsEngineInfo
@@ -306,6 +307,8 @@ fun EbookReaderScreen(bookPath: String, onClose: () -> Unit) {
         }
     }
 
+    val isArchive = remember(bookPath) { isArchiveBookPath(bookPath) }
+
     LaunchedEffect(bookPath) {
         parsed = null
         failed = false
@@ -321,7 +324,17 @@ fun EbookReaderScreen(bookPath: String, onClose: () -> Unit) {
                 "char=${row?.charOffset} at=${row?.lastReadAt}) " +
                 "lastProgress=${container.ebookTts.lastProgress}",
         )
-        val p = store.openBook(bookPath)
+        val p = if (isArchive) {
+            val skel = container.ebookArchives.openBookSkeleton(bookPath)
+            if (skel != null && row == null) {
+                container.ebookArchives.resolveBook(bookPath)?.second?.let { summary ->
+                    store.ensureArchiveBookProgressRow(summary)
+                }
+            }
+            skel
+        } else {
+            store.openBook(bookPath)
+        }
         if (p == null || p.chapters.isEmpty()) failed = true
         else {
             parsed = p
@@ -329,7 +342,25 @@ fun EbookReaderScreen(bookPath: String, onClose: () -> Unit) {
                 (row?.spineIndex ?: 0).coerceIn(0, p.chapters.size - 1),
                 (row?.pageIndex ?: 0).coerceAtLeast(0),
             )
-            container.ebookTts.setBook(store.md5Of(bookPath), p, bookPath)
+            if (isArchive) {
+                val initCh = initPage.chapter
+                val loadedCh = container.ebookArchives.loadChapter(bookPath, initCh)
+                val hydrated = if (loadedCh != null) {
+                    p.copy(
+                        chapters = p.chapters.mapIndexed { i, ch ->
+                            if (i == initCh) loadedCh else ch
+                        },
+                    )
+                } else {
+                    p
+                }
+                container.ebookTts.setBook(store.md5Of(bookPath), hydrated, bookPath)
+                container.ebookTts.chapterTailLoader = { ci ->
+                    container.ebookArchives.loadChapter(bookPath, ci)?.blocks
+                }
+            } else {
+                container.ebookTts.setBook(store.md5Of(bookPath), p, bookPath)
+            }
             // Activity 重建（锁屏被回收/解锁）时，控制器在后台按单位推进的进度可能
             // 还没落进 DB（persistProgress=false 的随机阅读、或 IO 尚未完成）。
             // 内存里的 lastProgress 比 DB 新就以它为准。
@@ -369,8 +400,12 @@ fun EbookReaderScreen(bookPath: String, onClose: () -> Unit) {
                     "changingConfig=${activity?.isChangingConfigurations} " +
                     "destroyed=${activity?.isDestroyed} finishing=${activity?.isFinishing}",
             )
-            if (!systemRecreating) container.ebookTts.stop(savePos = false)
+            if (!systemRecreating) {
+                container.ebookTts.stop(savePos = false)
+                if (isArchive) container.ebookTts.chapterTailLoader = null
+            }
             // 离开阅读页即退出遥控/HDMI 投屏，并把方向交回手机（网页服务常驻，不关）
+            cast.setChapterProvider(null)
             cast.stop()
         }
     }
@@ -428,6 +463,8 @@ fun EbookReaderScreen(bookPath: String, onClose: () -> Unit) {
             onOpenMusic = { musicOpen = true },
             onOpenCast = { castOpen = true },
             castActive = castActive,
+            chapterLoader = if (isArchive) { ci -> container.ebookArchives.loadChapter(bookPath, ci)?.blocks } else null,
+            persistPageCache = !isArchive,
             onBookStarted = { playerVM.onBookStartedFromApp() },
         )
 
@@ -571,6 +608,8 @@ internal fun ReaderBody(
     chapterLoader: (suspend (Int) -> List<EbookBlock>?)? = null,
     /** false = 不写本地分页缓存/进度库（随机阅读）。 */
     persistPages: Boolean = true,
+    /** false = 不落盘分页断点 JSON（归档书与随机阅读均走纯内存分页缓存，保证零临时文件）。 */
+    persistPageCache: Boolean = persistPages,
     /** 前后盲预排章数；随机阅读传 0，只排当前章。 */
     prefetchChapters: Int = PREFETCH_CHAPTERS,
     feed: FeedReaderUi? = null,
@@ -656,7 +695,7 @@ internal fun ReaderBody(
             anchorChar = startChar,
             bookKey = bookKey,
             chapterLoader = chapterLoader,
-            persistPages = persistPages,
+            persistPages = persistPageCache,
             prefetchChapters = prefetchChapters,
         )
         val breaks: Map<Int, List<List<PageSlice>>> = win.breaks
@@ -665,8 +704,24 @@ internal fun ReaderBody(
         // 用 bookPath 做 key，避免拿整本书（大章节列表）做 Compose key 的深比较。
         // 随机阅读只有按章取到的片段，不参与投屏。
         if (feed == null) {
-            LaunchedEffect(bookPath) { container.ebookCast.setBook(book) }
-            DisposableEffect(bookPath) { onDispose { container.ebookCast.setBook(null) } }
+            LaunchedEffect(bookPath) {
+                container.ebookCast.setBook(book)
+                if (chapterLoader != null) {
+                    container.ebookCast.setChapterProvider { ci ->
+                        val title = book.chapters.getOrNull(ci)?.title.orEmpty()
+                        val blocks = win.blocksFor(ci)
+                            ?: kotlinx.coroutines.runBlocking { chapterLoader.invoke(ci) }
+                            ?: emptyList()
+                        com.aurora.music.data.ebook.EbookChapter(title, blocks)
+                    }
+                }
+            }
+            DisposableEffect(bookPath) {
+                onDispose {
+                    container.ebookCast.setChapterProvider(null)
+                    container.ebookCast.setBook(null)
+                }
+            }
         }
 
         val castPageSlot = win.slotAt(PAGE_WINDOW_CENTER)
@@ -680,9 +735,11 @@ internal fun ReaderBody(
             }
         }
 
-        // 章节字符统计（进度用，不依赖分页）
+        // 章节字符统计（进度用，不依赖分页；归档骨架章节使用预存的 charCount）
         val chapterChars = remember(book) {
-            book.chapters.map { c -> c.blocks.sumOf { it.text.length } }
+            book.chapters.map { c ->
+                c.blocks.sumOf { it.text.length }.takeIf { it > 0 } ?: c.charCount
+            }
         }
         val totalChars = remember(chapterChars) { chapterChars.sum().coerceAtLeast(1) }
         fun charsBeforeChapter(ci: Int): Int = chapterChars.take(ci).sum()
@@ -1218,8 +1275,27 @@ internal fun ReaderBody(
                         val (c, p) = win.center
                         val sl = breaks[c]?.filter { it.isNotEmpty() }?.getOrNull(p)?.firstOrNull()
                         if (sl != null) {
-                            if (feed != null) feed.onPlayFrom(c, sl.block, sl.start)
-                            else tts.playFrom(c, sl.block, sl.start)
+                            if (feed != null) {
+                                feed.onPlayFrom(c, sl.block, sl.start)
+                            } else if (chapterLoader != null) {
+                                scope.launch {
+                                    if (tts.bookPath != bookPath || !tts.hasChapterUnits(c)) {
+                                        val blocks = win.blocksFor(c) ?: chapterLoader.invoke(c)
+                                        if (blocks != null && blocks.isNotEmpty()) {
+                                            tts.replaceWithSingleChapter(
+                                                store.md5Of(bookPath),
+                                                book,
+                                                bookPath,
+                                                c,
+                                                blocks,
+                                            )
+                                        }
+                                    }
+                                    tts.playFrom(c, sl.block, sl.start)
+                                }
+                            } else {
+                                tts.playFrom(c, sl.block, sl.start)
+                            }
                             // 两者都 arm 时，阅读页播放键也要把音乐一起带起来。
                             onBookStarted()
                         }
@@ -1365,11 +1441,11 @@ private fun persistTargetOf(
 
 private fun charsOfPage(book: ParsedEbook, spine: Int, pages: List<List<PageSlice>>, page: Int): Int {
     if (page < 0) return 0
-    val blocks = book.chapters.getOrNull(spine)?.blocks ?: return 0
+    val blocks = book.chapters.getOrNull(spine)?.blocks.orEmpty()
     var n = 0
     for (i in 0 until page.coerceAtMost(pages.size)) {
         pages[i].forEach { s ->
-            val len = blocks.getOrNull(s.block)?.text?.length ?: 0
+            val len = blocks.getOrNull(s.block)?.text?.length ?: s.end
             n += (s.end.coerceAtMost(len) - s.start.coerceAtLeast(0)).coerceAtLeast(0)
         }
     }

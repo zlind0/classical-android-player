@@ -2,9 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   api,
+  formatBytes,
   kindLabel,
+  onArchiveDone,
+  onArchiveProgress,
   onScanDone,
   onScanProgress,
+  type ArchiveBuildProgress,
+  type ArchiveShardRecord,
   type AudiobookDto,
   type BookDto,
   type LibraryStats,
@@ -47,6 +52,9 @@ export default function App() {
   const [library, setLibrary] = useState<MusicLibrary | null>(null);
   const [audiobooks, setAudiobooks] = useState<AudiobookDto[]>([]);
   const [books, setBooks] = useState<BookDto[]>([]);
+  const [archives, setArchives] = useState<ArchiveShardRecord[]>([]);
+  const [archiveProgress, setArchiveProgress] = useState<Record<number, ArchiveBuildProgress>>({});
+  const [buildingRoots, setBuildingRoots] = useState<Record<number, boolean>>({});
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -72,18 +80,21 @@ export default function App() {
 
   const refresh = useCallback(async () => {
     try {
-      const [nextRoots, nextStats, nextLibrary, nextAudiobooks, nextBooks] = await Promise.all([
-        api.listRoots(),
-        api.libraryStats(),
-        api.musicLibrary(),
-        api.listAudiobooks(),
-        api.listBooks(),
-      ]);
+      const [nextRoots, nextStats, nextLibrary, nextAudiobooks, nextBooks, nextArchives] =
+        await Promise.all([
+          api.listRoots(),
+          api.libraryStats(),
+          api.musicLibrary(),
+          api.listAudiobooks(),
+          api.listBooks(),
+          api.listEbookArchives(),
+        ]);
       setRoots(nextRoots);
       setStats(nextStats);
       setLibrary(nextLibrary);
       setAudiobooks(nextAudiobooks);
       setBooks(nextBooks);
+      setArchives(nextArchives);
       setError(null);
     } catch (err) {
       setError(String(err));
@@ -127,6 +138,38 @@ export default function App() {
       if (summary.removed) parts.push(`移除 ${summary.removed}`);
       if (summary.errors.length) parts.push(`错误 ${summary.errors.length}`);
       showToast(`${kindLabel[summary.kind]}扫描完成 · ${parts.join(" · ")}`);
+    }).then((unlisten) => {
+      if (alive) unlisteners.push(unlisten);
+      else unlisten();
+    });
+    onArchiveProgress((value) => {
+      if (!alive) return;
+      setArchiveProgress((current) => ({ ...current, [value.rootId]: value }));
+    }).then((unlisten) => {
+      if (alive) unlisteners.push(unlisten);
+      else unlisten();
+    });
+    onArchiveDone((summary) => {
+      if (!alive) return;
+      setBuildingRoots((current) => {
+        const next = { ...current };
+        delete next[summary.rootId];
+        return next;
+      });
+      setArchiveProgress((current) => {
+        const next = { ...current };
+        delete next[summary.rootId];
+        return next;
+      });
+      if (summary.cancelled) {
+        showToast(`${summary.rootName}：已取消压缩书库构建`);
+      } else {
+        const totalSize = summary.shards.reduce((s, x) => s + x.sizeBytes, 0);
+        showToast(
+          `${summary.rootName}：压缩书库构建完成（${summary.shards.length} 片 · ${summary.ok} 本 · ${formatBytes(totalSize)}）`,
+        );
+      }
+      refresh();
     }).then((unlisten) => {
       if (alive) unlisteners.push(unlisten);
       else unlisten();
@@ -236,6 +279,47 @@ export default function App() {
       await api.removeRoot(id);
       if (rootFilter === id) setRootFilter(null);
       await refresh();
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const buildArchive = async (rootId: number, shardSizeMb: number, outputDir: string | null) => {
+    setBuildingRoots((current) => ({ ...current, [rootId]: true }));
+    setError(null);
+    try {
+      await api.startBuildEbookArchive(rootId, shardSizeMb, undefined, outputDir);
+    } catch (err) {
+      setBuildingRoots((current) => {
+        const next = { ...current };
+        delete next[rootId];
+        return next;
+      });
+      setError(String(err));
+    }
+  };
+
+  const cancelArchive = async (rootId: number) => {
+    try {
+      await api.cancelBuildEbookArchive(rootId);
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const deleteArchive = async (rootId: number) => {
+    try {
+      await api.deleteEbookArchives(rootId);
+      showToast("已删除离线压缩分片");
+      await refresh();
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const revealArchive = async (rootId: number) => {
+    try {
+      await api.revealEbookArchiveDir(rootId);
     } catch (err) {
       setError(String(err));
     }
@@ -354,7 +438,19 @@ export default function App() {
               onPlay={play}
             />
           ) : (
-            <BooksView books={books} baseUrl={info?.baseUrl ?? ""} rootId={rootFilter} />
+            <BooksView
+              books={books}
+              bookRoots={roots.filter((r) => r.kind === "book")}
+              archives={archives}
+              archiveProgress={archiveProgress}
+              buildingRoots={buildingRoots}
+              baseUrl={info?.baseUrl ?? ""}
+              rootId={rootFilter}
+              onBuildArchive={buildArchive}
+              onCancelArchive={cancelArchive}
+              onDeleteArchive={deleteArchive}
+              onRevealArchive={revealArchive}
+            />
           )}
         </div>
 

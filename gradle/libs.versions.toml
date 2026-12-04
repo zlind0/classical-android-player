@@ -22,6 +22,8 @@ camerax = "1.4.1"
 zxing = "3.5.3"
 libvlc = "3.7.7"
 litertlm = "0.19.1"
+zstdJni = "1.5.6-10"
+avifCoder = "2.2.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -64,6 +66,8 @@ androidx-camera-view = { group = "androidx.camera", name = "camera-view", versio
 zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
 libvlc-all = { group = "org.videolan.android", name = "libvlc-all", version.ref = "libvlc" }
 litertlm = { group = "com.google.ai.edge.litertlm", name = "litertlm-android", version.ref = "litertlm" }
+zstd-jni = { group = "com.github.luben", name = "zstd-jni", version.ref = "zstdJni" }
+avif-coder = { group = "io.github.awxkee", name = "avif-coder", version.ref = "avifCoder" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

@@ -64,12 +64,15 @@ fun EbooksTab(
     onStartRandomRemotePool: (deviceId: String, rootKey: String, poolPaths: List<String>) -> Unit =
         { _, _, _ -> },
     onOpenRemoteRoot: (deviceId: String, rootKey: String, title: String) -> Unit = { _, _, _ -> },
+    onOpenArchiveGroup: (groupId: String, title: String) -> Unit = { _, _ -> },
+    onStartRandomArchiveGroup: (groupId: String) -> Unit = {},
 ) {
     val container = (LocalContext.current.applicationContext as AuroraApplication).container
     val recents = container.ebookStore.recents.collectAsStateWithLifecycle()
     val recentLimit = container.ebookPrefs.recentLimit.collectAsStateWithLifecycle()
     val roots = container.ebookStore.roots.collectAsStateWithLifecycle()
     val counts = container.ebookStore.counts.collectAsStateWithLifecycle()
+    val archiveGroups = container.ebookArchives.groups.collectAsStateWithLifecycle()
     val enabledRoots = roots.value.filter { it.enabled }.sortedBy { it.displayName.lowercase() }
 
     // 快速扫描书库的书不在 /library/all 里：最近阅读的条目要单独补元信息，
@@ -174,6 +177,24 @@ fun EbooksTab(
                             },
                         )
                     }
+                    archiveGroups.value.forEach { g ->
+                        Ios5CellDivider()
+                        Ios5Cell(
+                            title = g.libraryName,
+                            subtitle = "离线压缩书库 · ${g.shards.size} 分片 · ${formatEbookArchiveSize(g.totalSizeBytes)}",
+                            showChevron = false,
+                            onClick = { onOpenArchiveGroup(g.groupId, g.libraryName) },
+                            leading = {
+                                Icon(Icons.Filled.Book, null, tint = Ios5Colors.IosBlue, modifier = Modifier.size(40.dp))
+                            },
+                            trailing = {
+                                Ios5RandomCollectionTrailing(
+                                    count = g.totalReadableBooks,
+                                    onClick = { onStartRandomArchiveGroup(g.groupId) },
+                                )
+                            },
+                        )
+                    }
                 }
             }
             remoteLibraries.filter { it.ebookRoots.isNotEmpty() }.forEach { lib ->
@@ -247,7 +268,7 @@ fun EbooksTab(
                     }
                 }
             }
-            if (recent.isEmpty() && remoteRecent.isEmpty() && enabledRoots.isEmpty() && remoteLibraries.all { it.ebookRoots.isEmpty() }) {
+            if (recent.isEmpty() && remoteRecent.isEmpty() && enabledRoots.isEmpty() && archiveGroups.value.isEmpty() && remoteLibraries.all { it.ebookRoots.isEmpty() }) {
                 item { Ios5Empty("还没有电子书\n请到 设置 → 电子书来源 添加目录并扫描\n也可以用其他应用打开 epub/mobi/azw3 存入默认书架") }
             }
         }
@@ -327,4 +348,11 @@ internal fun EbookRow(
 @Composable
 internal fun EbookLoadingRow() {
     Ios5Loading()
+}
+
+private fun formatEbookArchiveSize(bytes: Long): String {
+    if (bytes <= 0L) return "0 B"
+    val mb = bytes / (1024.0 * 1024.0)
+    if (mb < 1024.0) return String.format(java.util.Locale.US, "%.0f MB", mb)
+    return String.format(java.util.Locale.US, "%.2f GB", mb / 1024.0)
 }

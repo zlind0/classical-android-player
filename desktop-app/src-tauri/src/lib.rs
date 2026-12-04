@@ -1,13 +1,17 @@
 mod chapters;
 mod commands;
+mod cover_avif;
 mod db;
 mod discovery;
+mod ebook_archive;
 mod ebook_feed;
 mod ebook_parse;
 mod feed_rules;
+mod html_clean;
 mod http_server;
 mod media;
 mod meta;
+mod mobi_parse;
 mod models;
 mod relay_access;
 mod relay_backend;
@@ -29,6 +33,7 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub relay: Arc<relay_host::RelayManager>,
     pub feed: Arc<ebook_feed::FeedService>,
+    pub archive_manager: Arc<ebook_archive::ArchiveBuildManager>,
 }
 
 fn boxed_error(error: impl ToString) -> Box<dyn std::error::Error> {
@@ -70,6 +75,7 @@ pub fn run() {
             let pairing = Arc::new(relay_pairing::PairingState::new(pair_tx));
 
             let feed = Arc::new(ebook_feed::FeedService::new(cache_dir.clone(), &data_dir));
+            let archive_manager = Arc::new(ebook_archive::ArchiveBuildManager::default());
 
             let http_state = http_server::HttpState {
                 db: database.clone(),
@@ -101,6 +107,7 @@ pub fn run() {
                 data_dir,
                 relay,
                 feed,
+                archive_manager,
             });
 
             let discovery = discovery::start(&info);
@@ -137,6 +144,11 @@ pub fn run() {
             commands::get_feed_rules,
             commands::save_feed_rules,
             commands::reset_feed_rules,
+            commands::list_ebook_archives,
+            commands::start_build_ebook_archive,
+            commands::cancel_build_ebook_archive,
+            commands::delete_ebook_archives,
+            commands::reveal_ebook_archive_dir,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Aurora Desktop");

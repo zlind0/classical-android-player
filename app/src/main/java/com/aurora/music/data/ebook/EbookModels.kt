@@ -30,6 +30,7 @@ data class EbookRoot(
 
 /** 默认书架在库里用这个虚拟 rootId 标记，实际文件在应用私有目录 ebooks/shelf/ 下。 */
 const val EBOOK_SHELF_ROOT_ID = -1L
+const val EBOOK_ARCHIVE_ROOT_ID = -2L
 
 const val EBOOK_SHELF_DIR_NAME = "shelf"
 
@@ -79,7 +80,11 @@ data class EbookLink(
     val url: String = "",
 )
 
-data class EbookChapter(val title: String, val blocks: List<EbookBlock>)
+data class EbookChapter(
+    val title: String,
+    val blocks: List<EbookBlock>,
+    val charCount: Int = 0,
+)
 
 data class EbookTocEntry(
     val chapterIndex: Int,

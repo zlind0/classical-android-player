@@ -35,10 +35,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aurora.music.AuroraApplication
+import com.aurora.music.data.cast.ArchiveDownloadState
 import com.aurora.music.data.cast.RemoteDeviceLibrary
 import com.aurora.music.data.cast.RemoteDownloadKind
 import com.aurora.music.data.cast.RemoteDownloadStatus
 import com.aurora.music.data.cast.RemoteDownloadUi
+import com.aurora.music.data.cast.RemoteEbookArchiveWire
 import com.aurora.music.data.cast.RemoteEbookEntry
 import com.aurora.music.data.cast.RemoteEbookRootWire
 import com.aurora.music.data.cast.RemoteEbookWire
@@ -156,6 +158,8 @@ fun RemoteEbookLibraryScreen(
     val randomHistory by container.remoteLibrary.ebookRandomHistory.collectAsStateWithLifecycle()
     val randomRecents by container.remoteLibrary.ebookRandomRecents.collectAsStateWithLifecycle()
     val recentLimit by container.ebookPrefs.recentLimit.collectAsStateWithLifecycle()
+    val archiveShards by container.ebookArchives.shards.collectAsStateWithLifecycle()
+    val archiveDownloads by container.remoteDownloads.archiveDownloads.collectAsStateWithLifecycle()
     val lib = (if (allowOffline) cachedLibraries else libraries).firstOrNull { it.deviceId == deviceId }
     val root = lib?.let { container.remoteLibrary.ebookRootsOf(it) }
         ?.firstOrNull { it.key == rootKey }
@@ -439,9 +443,15 @@ fun RemoteEbookLibraryScreen(
             }
         }
 
-        if (!randomMode && dirs.isEmpty() && books.isEmpty()) {
+        val archives = remember(root) { root.archives.orEmpty().sortedBy { it.shardIndex } }
+        val hasArchivesBanner = dirPath.isBlank() && archives.isNotEmpty()
+        val downloadedShardIds = remember(archiveShards) {
+            archiveShards.filter { File(it.filePath).isFile }.map { it.id }.toSet()
+        }
+
+        if (!randomMode && dirs.isEmpty() && books.isEmpty() && !hasArchivesBanner) {
             Ios5Empty("这个文件夹是空的")
-        } else if (randomMode && online && poolBooks.isEmpty() && !remoteRandomLoading) {
+        } else if (randomMode && online && poolBooks.isEmpty() && !hasArchivesBanner && !remoteRandomLoading) {
             Ios5Empty("这个书库是空的")
         } else {
             LazyColumn(
@@ -449,6 +459,61 @@ fun RemoteEbookLibraryScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 16.dp),
             ) {
+                if (hasArchivesBanner) {
+                    item(key = "archive-header-${root.key}") {
+                        Ios5SectionTitle("离线压缩包（.podbooks.db）")
+                    }
+                    item(key = "archive-summary-${root.key}") {
+                        val allDone = archives.all { it.id in downloadedShardIds }
+                        val anyDownloading = archives.any { archiveDownloads[it.id]?.downloading == true }
+                        val totalBytes = archives.sumOf { it.sizeBytes }
+                        val totalBooks = archives.sumOf { it.readableBooks.coerceAtLeast(it.bookCount) }
+                        Ios5Cell(
+                            title = "${archives.size} 个分片 · 共 $totalBooks 本",
+                            subtitle = "总计 ${formatRemoteArchiveSize(totalBytes)} · 下载后支持完全离线阅读与随机取书",
+                            showChevron = false,
+                            onClick = {},
+                            trailing = {
+                                when {
+                                    allDone -> Text(
+                                        "已全部缓存",
+                                        color = Ios5Colors.IosBlue,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    online && !anyDownloading -> Ios5SmallButton(
+                                        text = "全部缓存",
+                                        onClick = {
+                                            downloads.downloadAllEbookArchives(
+                                                lib.deviceId,
+                                                lib.baseUrl,
+                                                archives.filter { it.id !in downloadedShardIds },
+                                            )
+                                        },
+                                    )
+                                    anyDownloading -> Text(
+                                        "下载中",
+                                        color = Ios5Colors.IosBlue,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            },
+                        )
+                    }
+                    ios5Rows(archives, key = { "arch:${it.id}" }) { _, arch ->
+                        val isCached = arch.id in downloadedShardIds
+                        val st = archiveDownloads[arch.id]
+                        RemoteArchiveShardRow(
+                            shard = arch,
+                            cached = isCached,
+                            state = st,
+                            online = online,
+                            onDownload = { downloads.downloadEbookArchiveShard(lib.deviceId, lib.baseUrl, arch) },
+                            onCancel = { downloads.cancelEbookArchiveDownload(arch.id) },
+                        )
+                    }
+                }
                 if (randomMode && !online) {
                     item { Ios5Empty("设备离线：随机书库需要在线连接") }
                 }
@@ -820,4 +885,57 @@ private fun subDirs(
         .sortedBy { it.lowercase() }
         .map { name -> name to (prefix + name) }
         .toList()
+}
+
+@Composable
+private fun RemoteArchiveShardRow(
+    shard: RemoteEbookArchiveWire,
+    cached: Boolean,
+    state: ArchiveDownloadState?,
+    online: Boolean,
+    onDownload: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val pct = if (state != null && state.totalBytes > 0L) {
+        ((state.downloadedBytes * 100.0) / state.totalBytes).toInt().coerceIn(0, 100)
+    } else {
+        0
+    }
+    val statusText = when {
+        cached -> "已缓存到本地 · 可离线阅读"
+        state?.downloading == true -> "下载中 $pct% (${formatRemoteArchiveSize(state.downloadedBytes)} / ${formatRemoteArchiveSize(state.totalBytes)})"
+        state?.error != null -> "失败：${state.error}"
+        else -> "${shard.readableBooks.coerceAtLeast(shard.bookCount)} 本 · ${formatRemoteArchiveSize(shard.sizeBytes)}"
+    }
+    Ios5Cell(
+        title = shard.fileName.ifBlank { "分片 ${shard.shardIndex}/${shard.shardTotal}" },
+        subtitle = statusText,
+        showChevron = false,
+        onClick = {},
+        trailing = {
+            when {
+                cached -> Text(
+                    "已缓存",
+                    color = Ios5Colors.IosBlue,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                state?.downloading == true -> Ios5SmallButton(
+                    text = "取消",
+                    onClick = onCancel,
+                )
+                online -> Ios5SmallButton(
+                    text = if (state?.error != null) "重试" else "缓存",
+                    onClick = onDownload,
+                )
+            }
+        },
+    )
+}
+
+private fun formatRemoteArchiveSize(bytes: Long): String {
+    if (bytes <= 0L) return "0 B"
+    val mb = bytes / (1024.0 * 1024.0)
+    if (mb < 1024.0) return String.format(Locale.US, "%.0f MB", mb)
+    return String.format(Locale.US, "%.2f GB", mb / 1024.0)
 }

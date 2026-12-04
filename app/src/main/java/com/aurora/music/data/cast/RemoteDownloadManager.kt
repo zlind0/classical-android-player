@@ -8,13 +8,18 @@ import com.aurora.music.util.accentFor
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,8 +39,17 @@ object RemoteDownloadKind {
     const val EBOOK = "ebook"
     const val EBOOK_FOLDER = "ebookFolder"
     const val EBOOK_ROOT = "ebookRoot"
+    const val EBOOK_ARCHIVE = "ebookArchive"
     const val AUDIOBOOK = "audiobook"
 }
+
+data class ArchiveDownloadState(
+    val downloading: Boolean = false,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val error: String? = null,
+    val completed: Boolean = false,
+)
 
 enum class RemoteDownloadStatus { IDLE, DOWNLOADING, DOWNLOADED }
 
@@ -117,7 +131,13 @@ class RemoteDownloadManager(context: Context) {
     private val _ui = MutableStateFlow<Map<String, RemoteDownloadUi>>(emptyMap())
     val ui: StateFlow<Map<String, RemoteDownloadUi>> = _ui.asStateFlow()
 
+    private val _archiveDownloads = MutableStateFlow<Map<String, ArchiveDownloadState>>(emptyMap())
+    val archiveDownloads: StateFlow<Map<String, ArchiveDownloadState>> = _archiveDownloads.asStateFlow()
+
+    var onArchiveDownloaded: (suspend (filePath: String, deviceId: String, expectedSha256: String) -> Unit)? = null
+
     private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val archiveJobs = ConcurrentHashMap<String, Job>()
     private val activeProgress = ConcurrentHashMap<String, Float>()
     private val activeChildren = ConcurrentHashMap<String, List<String>>()
 
@@ -1050,6 +1070,199 @@ class RemoteDownloadManager(context: Context) {
         MessageDigest.getInstance("SHA-1").digest(s.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
     }.getOrDefault(s.hashCode().toString())
+
+    fun cancelEbookArchiveDownload(archiveId: String) {
+        archiveJobs.remove(archiveId)?.cancel()
+        _archiveDownloads.update { it - archiveId }
+    }
+
+    fun downloadAllEbookArchives(
+        deviceId: String,
+        baseUrl: String,
+        archives: List<RemoteEbookArchiveWire>,
+    ) {
+        archives.forEach { shard ->
+            downloadEbookArchiveShard(deviceId, baseUrl, shard)
+        }
+    }
+
+    fun downloadEbookArchiveShard(
+        deviceId: String,
+        baseUrl: String,
+        archive: RemoteEbookArchiveWire,
+    ) {
+        if (deviceId.isBlank() || baseUrl.isBlank() || archive.id.isBlank()) return
+        if (archiveJobs[archive.id]?.isActive == true) return
+        val job = scope.launch {
+            try {
+                downloadArchiveShardInternal(deviceId, baseUrl, archive)
+            } catch (_: CancellationException) {
+                // Keep .part file on cancel for HTTP Range resume.
+            } catch (t: Throwable) {
+                Log.w("RemoteDownload", "archive download failed ${archive.id}", t)
+                _archiveDownloads.update {
+                    it + (
+                        archive.id to ArchiveDownloadState(
+                            downloading = false,
+                            downloadedBytes = 0L,
+                            totalBytes = archive.sizeBytes,
+                            error = t.message ?: "下载失败",
+                            completed = false,
+                        )
+                    )
+                }
+            } finally {
+                archiveJobs.remove(archive.id)
+            }
+        }
+        archiveJobs[archive.id] = job
+    }
+
+    private suspend fun downloadArchiveShardInternal(
+        deviceId: String,
+        baseUrl: String,
+        archive: RemoteEbookArchiveWire,
+    ) {
+        val dir = File(
+            appContext.filesDir,
+            "ebook_archives/${sha1(deviceId).take(20)}/${safeArchiveName(archive.groupId.ifBlank { "default" })}",
+        )
+        if (!dir.isDirectory) dir.mkdirs()
+        val fileName = safeArchiveName(archive.fileName.ifBlank { "shard_${archive.shardIndex}.podbooks.db" })
+        val dest = File(dir, fileName)
+        val partFile = File(dir, "$fileName.part")
+
+        var existingPart = if (partFile.isFile) partFile.length() else 0L
+        if (archive.sizeBytes > 0L && existingPart > archive.sizeBytes) {
+            runCatching { partFile.delete() }
+            existingPart = 0L
+        }
+        val useRange = existingPart > 0L && (archive.sizeBytes <= 0L || existingPart < archive.sizeBytes)
+        val url = "${baseUrl.trimEnd('/')}/media/ebook-archive?id=${enc(archive.id)}"
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .header("X-Aurora-Device", "1")
+            .get()
+        if (useRange) {
+            reqBuilder.header("Range", "bytes=$existingPart-")
+        }
+
+        _archiveDownloads.update {
+            it + (
+                archive.id to ArchiveDownloadState(
+                    downloading = true,
+                    downloadedBytes = existingPart,
+                    totalBytes = archive.sizeBytes,
+                    error = null,
+                    completed = false,
+                )
+            )
+        }
+
+        client.newCall(reqBuilder.build()).execute().use { resp ->
+            if (!resp.isSuccessful && resp.code != 206) {
+                if (resp.code == 416) {
+                    runCatching { partFile.delete() }
+                }
+                error("HTTP ${resp.code}")
+            }
+            val body = resp.body ?: error("空响应体")
+            val append = resp.code == 206 && useRange
+            val startOffset = if (append) existingPart else 0L
+            val contentLen = body.contentLength()
+            val total = when {
+                archive.sizeBytes > 0L -> archive.sizeBytes
+                contentLen > 0L -> startOffset + contentLen
+                else -> 0L
+            }
+
+            body.byteStream().use { input ->
+                FileOutputStream(partFile, append).use { out ->
+                    val buf = ByteArray(128 * 1024)
+                    var downloaded = startOffset
+                    var lastPublish = 0L
+                    while (currentCoroutineContext().isActive) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        if (n == 0) continue
+                        out.write(buf, 0, n)
+                        downloaded += n
+                        val now = System.currentTimeMillis()
+                        if (now - lastPublish >= 150L) {
+                            lastPublish = now
+                            _archiveDownloads.update {
+                                it + (
+                                    archive.id to ArchiveDownloadState(
+                                        downloading = true,
+                                        downloadedBytes = downloaded,
+                                        totalBytes = total,
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    out.flush()
+                    if (!currentCoroutineContext().isActive) {
+                        throw CancellationException("Archive download cancelled")
+                    }
+                }
+            }
+        }
+
+        if (!hasSqliteMagic(partFile)) {
+            runCatching { partFile.delete() }
+            error("文件头校验失败（非 SQLite 分片）")
+        }
+        if (archive.sha256.isNotBlank()) {
+            val actualSha = computeSha256(partFile)
+            if (!actualSha.equals(archive.sha256, ignoreCase = true)) {
+                runCatching { partFile.delete() }
+                error("SHA-256 校验不匹配")
+            }
+        }
+        if (dest.exists()) runCatching { dest.delete() }
+        if (!partFile.renameTo(dest)) {
+            partFile.copyTo(dest, overwrite = true)
+            runCatching { partFile.delete() }
+        }
+        onArchiveDownloaded?.invoke(dest.absolutePath, deviceId, archive.sha256)
+        _archiveDownloads.update {
+            it + (
+                archive.id to ArchiveDownloadState(
+                    downloading = false,
+                    downloadedBytes = dest.length(),
+                    totalBytes = dest.length(),
+                    error = null,
+                    completed = true,
+                )
+            )
+        }
+    }
+
+    private fun hasSqliteMagic(file: File): Boolean {
+        if (!file.isFile || file.length() < 16L) return false
+        val header = ByteArray(16)
+        FileInputStream(file).use { ins ->
+            if (ins.read(header) < 16) return false
+        }
+        return header.decodeToString() == "SQLite format 3\u0000"
+    }
+
+    private fun computeSha256(file: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(128 * 1024)
+        FileInputStream(file).use { ins ->
+            while (true) {
+                val n = ins.read(buf)
+                if (n < 0) break
+                if (n > 0) md.update(buf, 0, n)
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun safeArchiveName(raw: String): String =
+        raw.replace(Regex("[/\\\\:*?\"<>|\\s]+"), "_").trim('_').ifBlank { "shard" }
 
     private fun childKeysOf(rec: RemoteDownloadRecord): List<String> = when (rec.kind) {
         RemoteDownloadKind.TRACK,

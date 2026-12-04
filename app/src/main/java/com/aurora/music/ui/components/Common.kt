@@ -71,13 +71,15 @@ fun Artwork(
         modifier = modifier.clip(RoundedCornerShape(artCorner)),
         contentAlignment = Alignment.Center,
     ) {
+        val isArchiveCover = url.startsWith("archive-cover://")
         SubcomposeAsyncImage(
             model = ImageRequest.Builder(LocalContext.current)
                 .data(url)
                 .crossfade(true)
-                // MediaStore 封面 URI 默认按显示尺寸解码：小条里够用，
-                // 放大到播放页会被拉伸成马赛克，原图只让播放器大封面用。
-                .apply { if (fullQuality) size(coil.size.Size.ORIGINAL) }
+                .apply {
+                    if (isArchiveCover) diskCachePolicy(coil.request.CachePolicy.DISABLED)
+                    if (fullQuality) size(coil.size.Size.ORIGINAL)
+                }
                 .build(),
             contentDescription = null,
             contentScale = contentScale,

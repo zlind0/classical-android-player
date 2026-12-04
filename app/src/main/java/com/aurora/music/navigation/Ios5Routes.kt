@@ -67,6 +67,10 @@ object Ios5Routes {
         "ios5_remote_ebook_lib?device={device}&root={root}&dir={dir}&title={title}"
     fun remoteEbookLib(device: String, root: String, dir: String = "", title: String = "") =
         "ios5_remote_ebook_lib?device=${Uri.encode(device)}&root=${Uri.encode(root)}&dir=${Uri.encode(dir)}&title=${Uri.encode(title)}"
+    const val ARCHIVE_EBOOK_LIB =
+        "ios5_archive_ebook_lib?group={group}&dir={dir}&title={title}"
+    fun archiveEbookLib(group: String, dir: String = "", title: String = "") =
+        "ios5_archive_ebook_lib?group=${Uri.encode(group)}&dir=${Uri.encode(dir)}&title=${Uri.encode(title)}"
     const val EBOOK_READER = "ebook_reader?epath={epath}"
     fun ebookReader(path: String) = "ebook_reader?epath=${Uri.encode(path)}"
     const val EBOOK_EXPORT = "ebook_export?epath={epath}"

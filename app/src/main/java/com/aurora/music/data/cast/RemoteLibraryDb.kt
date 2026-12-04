@@ -35,7 +35,7 @@ internal data class RemoteLibrarySnapshot(
  */
 internal object RemoteLibraryDb {
 
-    private const val SCHEMA_VERSION = 8
+    private const val SCHEMA_VERSION = 9
     private const val DB_EXT = ".db"
 
     fun file(dir: File, deviceId: String): File = File(dir, safeId(deviceId) + DB_EXT)
@@ -83,19 +83,43 @@ internal object RemoteLibraryDb {
                 }
             }
 
-            val roots = ArrayList<RemoteEbookRootWire>()
+            val archivesByRoot = HashMap<Long, MutableList<RemoteEbookArchiveWire>>()
             it.rawQuery(
-                "SELECT key, rootPath, displayName, shelf, bookCount, fastScan FROM ebook_roots ORDER BY ord",
+                "SELECT rootOrd, id, groupId, shardIndex, shardTotal, fileName, bookCount, readableBooks, sizeBytes, sha256, builtAt " +
+                    "FROM ebook_archives ORDER BY rootOrd, ord",
                 null,
             ).use { c ->
                 while (c.moveToNext()) {
+                    archivesByRoot.getOrPut(c.getLong(0)) { mutableListOf() } += RemoteEbookArchiveWire(
+                        id = c.getString(1),
+                        groupId = c.getString(2),
+                        shardIndex = c.getInt(3),
+                        shardTotal = c.getInt(4),
+                        fileName = c.getString(5),
+                        bookCount = c.getInt(6),
+                        readableBooks = c.getInt(7),
+                        sizeBytes = c.getLong(8),
+                        sha256 = c.getString(9),
+                        builtAt = c.getLong(10),
+                    )
+                }
+            }
+
+            val roots = ArrayList<RemoteEbookRootWire>()
+            it.rawQuery(
+                "SELECT ord, key, rootPath, displayName, shelf, bookCount, fastScan FROM ebook_roots ORDER BY ord",
+                null,
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val ord = c.getLong(0)
                     roots += RemoteEbookRootWire(
-                        key = c.getString(0),
-                        rootPath = c.getString(1),
-                        displayName = c.getString(2),
-                        shelf = c.getInt(3) != 0,
-                        bookCount = c.getInt(4),
-                        fastScan = c.getInt(5) != 0,
+                        key = c.getString(1),
+                        rootPath = c.getString(2),
+                        displayName = c.getString(3),
+                        shelf = c.getInt(4) != 0,
+                        bookCount = c.getInt(5),
+                        fastScan = c.getInt(6) != 0,
+                        archives = archivesByRoot[ord].orEmpty(),
                     )
                 }
             }
@@ -248,6 +272,7 @@ internal object RemoteLibraryDb {
                 }
 
                 val root = ContentValues()
+                val archive = ContentValues()
                 snapshot.payload.ebookRoots.forEachIndexed { ord, r ->
                     root.clear()
                     root.put("ord", ord.toLong())
@@ -258,6 +283,23 @@ internal object RemoteLibraryDb {
                     root.put("bookCount", r.bookCount)
                     root.put("fastScan", if (r.fastScan) 1 else 0)
                     it.insert("ebook_roots", null, root)
+
+                    r.archives.orEmpty().forEachIndexed { aOrd, a ->
+                        archive.clear()
+                        archive.put("rootOrd", ord.toLong())
+                        archive.put("ord", aOrd.toLong())
+                        archive.put("id", a.id)
+                        archive.put("groupId", a.groupId)
+                        archive.put("shardIndex", a.shardIndex)
+                        archive.put("shardTotal", a.shardTotal)
+                        archive.put("fileName", a.fileName)
+                        archive.put("bookCount", a.bookCount)
+                        archive.put("readableBooks", a.readableBooks)
+                        archive.put("sizeBytes", a.sizeBytes)
+                        archive.put("sha256", a.sha256)
+                        archive.put("builtAt", a.builtAt)
+                        it.insert("ebook_archives", null, archive)
+                    }
                 }
 
                 val ebook = ContentValues()
@@ -367,6 +409,7 @@ internal object RemoteLibraryDb {
                 db.execSQL("DROP TABLE IF EXISTS meta")
                 db.execSQL("DROP TABLE IF EXISTS tracks")
                 db.execSQL("DROP TABLE IF EXISTS ebook_roots")
+                db.execSQL("DROP TABLE IF EXISTS ebook_archives")
                 db.execSQL("DROP TABLE IF EXISTS ebooks")
                 db.execSQL("DROP TABLE IF EXISTS audiobooks")
                 db.execSQL("DROP TABLE IF EXISTS chapters")
@@ -386,6 +429,14 @@ internal object RemoteLibraryDb {
                         "ord INTEGER PRIMARY KEY NOT NULL, key TEXT NOT NULL, rootPath TEXT NOT NULL, " +
                         "displayName TEXT NOT NULL, shelf INTEGER NOT NULL, bookCount INTEGER NOT NULL, " +
                         "fastScan INTEGER NOT NULL)",
+                )
+                db.execSQL(
+                    "CREATE TABLE ebook_archives (" +
+                        "rootOrd INTEGER NOT NULL, ord INTEGER NOT NULL, id TEXT NOT NULL, " +
+                        "groupId TEXT NOT NULL, shardIndex INTEGER NOT NULL, shardTotal INTEGER NOT NULL, " +
+                        "fileName TEXT NOT NULL, bookCount INTEGER NOT NULL, readableBooks INTEGER NOT NULL, " +
+                        "sizeBytes INTEGER NOT NULL, sha256 TEXT NOT NULL, builtAt INTEGER NOT NULL, " +
+                        "PRIMARY KEY(rootOrd, ord))",
                 )
                 db.execSQL(
                     "CREATE TABLE ebooks (" +

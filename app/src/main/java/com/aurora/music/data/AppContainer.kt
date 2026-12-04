@@ -116,9 +116,11 @@ class AppContainer(context: Context) {
     // 电子书栈：独立 Room 库 + 仓库 + 扫描器 + 阅读偏好
     private val ebookDb: com.aurora.music.data.ebook.EbookDb = Room.databaseBuilder(
         appContext, com.aurora.music.data.ebook.EbookDb::class.java, "ebook_library.db",
-    ).fallbackToDestructiveMigration().build()
+    ).addMigrations(com.aurora.music.data.ebook.EBOOK_DB_MIGRATION_3_4)
+        .fallbackToDestructiveMigration().build()
     val ebookStore = com.aurora.music.data.ebook.EbookStore(appContext, ebookDb.ebookDao())
-    val ebookScanner = com.aurora.music.data.ebook.EbookScanner(ebookStore, ebookDb.ebookDao())
+    val ebookArchives = com.aurora.music.data.ebook.archive.EbookArchiveManager(appContext, ebookDb.ebookDao())
+    val ebookScanner = com.aurora.music.data.ebook.EbookScanner(ebookStore, ebookDb.ebookDao(), ebookArchives)
     val ebookPrefs = com.aurora.music.data.ebook.EbookPrefs(appContext)
 
     /** 网页端投屏时静音本地音乐（声音从浏览器出）；PlaybackService 的 volBase 读这一份。 */
@@ -168,7 +170,12 @@ class AppContainer(context: Context) {
     )
 
     /** 随机阅读：服务端保持 3 本随机书，客户端按章取正文（只读，不入本地书库）。 */
-    val randomFeed = com.aurora.music.data.cast.RandomFeedManager(appContext, remoteLibrary, ebookStore)
+    val randomFeed = com.aurora.music.data.cast.RandomFeedManager(
+        appContext,
+        remoteLibrary,
+        ebookStore,
+        ebookArchives,
+    )
 
     /** 全应用缓存管理（LRU + TTL + 手动清理）。 */
     val cacheManager = CacheManager(appContext, remoteLibrary, randomFeed)
@@ -535,6 +542,9 @@ class AppContainer(context: Context) {
     ) { castAudioChain.createSink() }
     // 旧协议投屏也走同一套 DSP 链（原来是无效果的独立 ExoPlayer）。
     init {
+        remoteDownloads.onArchiveDownloaded = { path, devId, sha256 ->
+            ebookArchives.mountDownloadedShard(path, devId, sha256)
+        }
         castReceiver.playerFactory = { castAudioChain.createPlayer() }
         // AirPlay 固定缓冲 / 重传 / PLC 参数：DataStore 是唯一真相源，实时同步到接收端。
         scope.launch {

@@ -61,9 +61,28 @@ fun EbookSourcesScreen(
     val roots by container.ebookStore.roots.collectAsStateWithLifecycle()
     val counts by container.ebookStore.counts.collectAsStateWithLifecycle()
     val progress by container.ebookStore.scanProgress.collectAsStateWithLifecycle()
+    val archiveGroups by container.ebookArchives.groups.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var picking by remember { mutableStateOf(false) }
     var scanJob by remember { mutableStateOf<Job?>(null) }
+    val openArchiveLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        scope.launch {
+            var mounted = 0
+            var failed = 0
+            uris.forEach { uri ->
+                if (container.ebookArchives.mountContentUri(uri) != null) mounted++ else failed++
+            }
+            val msg = when {
+                mounted > 0 && failed == 0 -> "已挂载 $mounted 个离线压缩书库分片"
+                mounted > 0 -> "已挂载 $mounted 个分片，$failed 个未能识别"
+                else -> "未挂载任何 .podbooks.db 压缩书库"
+            }
+            confirm(msg)
+        }
+    }
 
     val owner = LocalLifecycleOwner.current
     var resumeTick by remember { mutableIntStateOf(0) }
@@ -170,6 +189,49 @@ fun EbookSourcesScreen(
         ios5Section("添加电子书文件夹") {
             Ios5NavRow(title = "添加", subtitle = "内部存储、SD 卡或 USB", onClick = { picking = true })
         }
+        ios5Section("离线压缩书库（.podbooks.db）") {
+            if (archiveGroups.isEmpty()) {
+                Ios5StaticText("还没有挂载离线压缩书库。可直接拷贝桌面端构建的 .podbooks.db 分片后导入，或通过局域网缓存。")
+                Ios5CellDivider()
+            } else {
+                archiveGroups.forEach { group ->
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
+                        Text(
+                            group.libraryName,
+                            color = Ios5Colors.TextPrimary,
+                            fontSize = 15.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "${group.totalReadableBooks} 本可读 · ${group.shards.size} 分片 · ${formatArchiveSize(group.totalSizeBytes)}",
+                            color = Ios5Colors.TextSecondary,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Ios5MiniButton(
+                            text = "移除",
+                            icon = Icons.Filled.Delete,
+                            onClick = {
+                                scope.launch {
+                                    container.ebookArchives.removeGroup(group.groupId, deleteLanFiles = true)
+                                    confirm("已移除离线压缩书库")
+                                }
+                            },
+                        )
+                    }
+                    Ios5CellDivider()
+                }
+            }
+            Ios5NavRow(
+                title = "添加压缩书库文件",
+                subtitle = "选择一个或多个 .podbooks.db 分片",
+                onClick = { openArchiveLauncher.launch(arrayOf("*/*")) },
+            )
+        }
         ios5FootNote("扫描只会进入上面的文件夹；用其他应用打开的 epub/mobi/azw3 会自动存入默认书架。")
         item { Spacer(Modifier.height(bottomPad)) }
     }
@@ -216,4 +278,13 @@ private fun EbookRootCard(
             }
         }
     }
+}
+
+private fun formatArchiveSize(bytes: Long): String {
+    if (bytes <= 0L) return "0 B"
+    val kb = bytes / 1024.0
+    if (kb < 1024.0) return String.format(Locale.US, "%.0f KB", kb)
+    val mb = kb / 1024.0
+    if (mb < 1024.0) return String.format(Locale.US, "%.1f MB", mb)
+    return String.format(Locale.US, "%.2f GB", mb / 1024.0)
 }

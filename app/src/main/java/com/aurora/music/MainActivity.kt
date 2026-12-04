@@ -6,17 +6,21 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.aurora.music.data.UiPrefs
 import com.aurora.music.data.ebook.EbookDebugLog
+import com.aurora.music.data.ebook.archive.isArchiveFile
 import com.aurora.music.data.ebook.isEbookFile
 import com.aurora.music.ui.AuroraApp
 import com.aurora.music.ui.theme.AuroraTheme
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: Context) {
@@ -104,15 +108,28 @@ class MainActivity : ComponentActivity() {
         (application as AuroraApplication).container.relayService.acceptPairUri(data)
     }
 
-    /** 文件关联打开 epub/mobi/azw/azw3：拷入默认书架（md5+大小去重）后在阅读页打开。 */
+    /** 文件关联打开 epub/mobi/azw/azw3 或 .podbooks.db：普通电子书拷入默认书架，压缩书库直接只读挂载。 */
     private fun handleEbookIntent(intent: Intent?) {
         if (intent?.action != Intent.ACTION_VIEW) return
         val uri = intent.data ?: return
+        if (uri.scheme.equals("podrelay", ignoreCase = true)) return
         val name = queryDisplayName(uri) ?: uri.lastPathSegment.orEmpty()
+        val container = (application as AuroraApplication).container
+        if (isArchiveFile(name)) {
+            lifecycleScope.launch {
+                val meta = container.ebookArchives.mountContentUri(uri)
+                val msg = if (meta != null) {
+                    "已挂载离线压缩书库：${meta.libraryName} (${meta.shardIndex}/${meta.shardTotal})"
+                } else {
+                    "挂载压缩书库失败：$name"
+                }
+                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
         if (!isEbookFile(name)) {
             // 部分文件管理器不带扩展名/类型：仍尝试按内容导入，失败会在 UI 提示
         }
-        val container = (application as AuroraApplication).container
         container.ebookStore.handleOpenUri(uri, name.ifBlank { null })
     }
 

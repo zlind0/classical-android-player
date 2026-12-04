@@ -215,6 +215,47 @@ export interface ScanSummary {
   errors: string[];
 }
 
+export interface ArchiveShardRecord {
+  id: string;
+  rootId: number;
+  groupId: string;
+  shardIndex: number;
+  shardTotal: number;
+  filePath: string;
+  fileName: string;
+  bookCount: number;
+  readableBooks: number;
+  sizeBytes: number;
+  sha256: string;
+  builtAt: number;
+}
+
+export interface ArchiveBuildProgress {
+  rootId: number;
+  rootName: string;
+  phase: string;
+  processed: number;
+  total: number;
+  ok: number;
+  skipped: number;
+  failed: number;
+  shardIndex: number;
+  shardBytes: number;
+  currentFile: string;
+}
+
+export interface ArchiveBuildSummary {
+  rootId: number;
+  rootName: string;
+  groupId: string;
+  cancelled: boolean;
+  shards: ArchiveShardRecord[];
+  ok: number;
+  skipped: number;
+  failed: number;
+  durationMs: number;
+}
+
 export const api = {
   getServerInfo: () => invoke<ServerInfo>("get_server_info"),
   listRoots: () => invoke<RootInfo[]>("list_roots"),
@@ -256,6 +297,26 @@ export const api = {
   getFeedRules: () => invoke<FeedRules>("get_feed_rules"),
   saveFeedRules: (script: string) => invoke<FeedRules>("save_feed_rules", { script }),
   resetFeedRules: () => invoke<FeedRules>("reset_feed_rules"),
+  listEbookArchives: (rootId: number | null = null) =>
+    invoke<ArchiveShardRecord[]>("list_ebook_archives", { rootId }),
+  startBuildEbookArchive: (
+    rootId: number,
+    shardSizeMb?: number,
+    avifQuality?: number,
+    outputDir?: string | null,
+  ) =>
+    invoke<ArchiveBuildSummary>("start_build_ebook_archive", {
+      rootId,
+      shardSizeMb: shardSizeMb ?? null,
+      avifQuality: avifQuality ?? null,
+      outputDir: outputDir ?? null,
+    }),
+  cancelBuildEbookArchive: (rootId: number) =>
+    invoke<boolean>("cancel_build_ebook_archive", { rootId }),
+  deleteEbookArchives: (rootId: number) =>
+    invoke<number>("delete_ebook_archives", { rootId }),
+  revealEbookArchiveDir: (rootId: number) =>
+    invoke<void>("reveal_ebook_archive_dir", { rootId }),
 };
 
 export function onScanProgress(handler: (progress: ScanProgress) => void): Promise<UnlistenFn> {
@@ -264,6 +325,18 @@ export function onScanProgress(handler: (progress: ScanProgress) => void): Promi
 
 export function onScanDone(handler: (summary: ScanSummary) => void): Promise<UnlistenFn> {
   return listen<ScanSummary>("scan:done", (event) => handler(event.payload));
+}
+
+export function onArchiveProgress(
+  handler: (progress: ArchiveBuildProgress) => void,
+): Promise<UnlistenFn> {
+  return listen<ArchiveBuildProgress>("archive:progress", (event) => handler(event.payload));
+}
+
+export function onArchiveDone(
+  handler: (summary: ArchiveBuildSummary) => void,
+): Promise<UnlistenFn> {
+  return listen<ArchiveBuildSummary>("archive:done", (event) => handler(event.payload));
 }
 
 export function formatDuration(seconds: number): string {

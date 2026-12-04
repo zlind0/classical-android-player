@@ -11,6 +11,7 @@ import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import com.aurora.music.data.AppContainer
 import com.aurora.music.data.ebook.EbookDebugLog
+import com.aurora.music.data.ebook.archive.ArchiveCoverFetcher
 import com.aurora.music.util.AppLocale
 import java.io.File
 
@@ -22,6 +23,9 @@ class AuroraApplication : Application(), ImageLoaderFactory {
         // 上限由 AppContainer 在后台从缓存策略里读好，这里不再 runBlocking 卡主线程。
         val maxBytes = runCatching { container.imageCacheMaxBytes }.getOrDefault(256L * 1024L * 1024L)
         return ImageLoader.Builder(this)
+            .components {
+                add(ArchiveCoverFetcher.Factory { container.ebookArchives })
+            }
             .diskCache {
                 DiskCache.Builder()
                     .directory(File(cacheDir, "image_cache"))

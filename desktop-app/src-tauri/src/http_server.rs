@@ -48,6 +48,7 @@ pub fn build_router(state: HttpState) -> Router {
         .route("/media/music", get(media_music))
         .route("/media/audiobook", get(media_audiobook))
         .route("/media/ebook", get(media_ebook))
+        .route("/media/ebook-archive", get(media_ebook_archive))
         .route("/media/video", get(media_video))
         .route("/library/video/list", get(library_video_list))
         .route("/library/video/random", get(library_video_random))
@@ -730,6 +731,43 @@ async fn media_ebook(
     serve_file(&found.0, &mime, range).await
 }
 
+async fn media_ebook_archive(
+    State(state): State<HttpState>,
+    Query(query): Query<HashMap<String, String>>,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let Some(id) = query.get("id") else {
+        return text_response(
+            StatusCode::BAD_REQUEST,
+            "missing id".into(),
+            "text/plain; charset=utf-8",
+        );
+    };
+    let id = id.clone();
+    let found = match run_db(&state, move |conn| db::archive_by_id(conn, &id)).await {
+        Ok(Some(row)) => row,
+        Ok(None) => {
+            return text_response(
+                StatusCode::NOT_FOUND,
+                "unknown archive".into(),
+                "text/plain; charset=utf-8",
+            )
+        }
+        Err(err) => {
+            return text_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                err.to_string(),
+                "text/plain; charset=utf-8",
+            )
+        }
+    };
+    let range = headers
+        .get(header::RANGE)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
+    serve_file(Path::new(&found.file_path), "application/vnd.sqlite3", range).await
+}
+
 // ------------------------------------------------------------------- videos
 
 /// Transcode profiles the relay/host can serve for `/media/video`.
@@ -1117,5 +1155,113 @@ mod tests {
             parse_range(Some("bytes=-0"), 100),
             RangeSpec::Invalid
         ));
+    }
+
+    #[tokio::test]
+    async fn media_ebook_archive_serves_200_206_and_404() {
+        use axum::body::to_bytes;
+        use axum::http::{header, Request, StatusCode};
+        use std::sync::Arc;
+        use tower::ServiceExt;
+
+        let dir = std::env::temp_dir().join(format!("aurora_http_arch_{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Arc::new(crate::db::Db::open(&dir.join("library.db")).unwrap());
+        let archive_path = dir.join("test_001.podbooks.db");
+        let payload = b"SQLite format 3\x00test-archive-payload-bytes-0123456789";
+        std::fs::write(&archive_path, payload).unwrap();
+
+        {
+            let conn = db.lock();
+            conn.execute(
+                "INSERT INTO roots(id, path, kind, display_name, created_at)
+                 VALUES (1, '/books', 'book', 'Books', 0)",
+                [],
+            )
+            .unwrap();
+            crate::db::replace_root_archives(
+                &conn,
+                1,
+                &[crate::ebook_archive::ArchiveShardRecord {
+                    id: "grp1:1".into(),
+                    root_id: 1,
+                    group_id: "grp1".into(),
+                    shard_index: 1,
+                    shard_total: 1,
+                    file_path: archive_path.to_string_lossy().to_string(),
+                    file_name: "test_001.podbooks.db".into(),
+                    book_count: 1,
+                    readable_books: 1,
+                    size_bytes: payload.len() as i64,
+                    sha256: "abc".into(),
+                    built_at: 100,
+                }],
+            )
+            .unwrap();
+        }
+
+        let (pair_tx, _) = tokio::sync::mpsc::unbounded_channel();
+        let state = super::HttpState {
+            db,
+            info: Arc::new(crate::models::ServerInfo {
+                device_id: "dev1".into(),
+                device_name: "Dev".into(),
+                port: 8080,
+                started_at: 0,
+            }),
+            cache_dir: dir.clone(),
+            pairing: Arc::new(crate::relay_pairing::PairingState::new(pair_tx)),
+            feed: Arc::new(crate::ebook_feed::FeedService::new(dir.clone(), &dir)),
+        };
+        let app = super::build_router(state);
+
+        // 404 unknown
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/media/ebook-archive?id=missing")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::NOT_FOUND);
+
+        // 200 full
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/media/ebook-archive?id=grp1:1")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = to_bytes(res.into_body(), 1024 * 1024).await.unwrap();
+        assert_eq!(&body[..], payload);
+
+        // 206 partial Range
+        let res = app
+            .oneshot(
+                Request::builder()
+                    .uri("/media/ebook-archive?id=grp1:1")
+                    .header(header::RANGE, "bytes=16-25")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            res.headers().get(header::CONTENT_RANGE).unwrap(),
+            &format!("bytes 16-25/{}", payload.len())
+        );
+        let body = to_bytes(res.into_body(), 1024 * 1024).await.unwrap();
+        assert_eq!(&body[..], &payload[16..=25]);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

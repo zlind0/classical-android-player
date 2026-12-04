@@ -1,12 +1,18 @@
 package com.aurora.music.data.ebook
 
+import com.aurora.music.data.ebook.archive.EbookArchiveManager
+import com.aurora.music.data.ebook.archive.isArchiveFile
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-// 电子书扫描：只递归用户选定的目录；只认 epub/mobi/azw/azw3。
+// 电子书扫描：只递归用户选定的目录；认 epub/mobi/azw/azw3 与 .podbooks.db 离线压缩书库。
 // 增量：path+size+mtime 一致则复用旧行（含标题/封面/进度），只解析新增或变化的文件。
-class EbookScanner(private val store: EbookStore, private val dao: EbookDao) {
+class EbookScanner(
+    private val store: EbookStore,
+    private val dao: EbookDao,
+    private val archiveManager: EbookArchiveManager? = null,
+) {
 
     suspend fun scan(root: EbookRoot, onProgress: (EbookScanProgress) -> Unit) {
         withContext(Dispatchers.IO) {
@@ -18,6 +24,7 @@ class EbookScanner(private val store: EbookStore, private val dao: EbookDao) {
             onProgress(EbookScanProgress(running = true, rootId = root.id, current = root.rootPath))
             // Stage A：枚举
             val files = mutableListOf<File>()
+            val archiveFiles = mutableListOf<File>()
             val stack = ArrayDeque<File>()
             stack.add(base)
             while (stack.isNotEmpty()) {
@@ -27,13 +34,23 @@ class EbookScanner(private val store: EbookStore, private val dao: EbookDao) {
                     runCatching {
                         if (f.isDirectory) {
                             if (!f.isHidden && f.canRead()) stack.add(f)
-                        } else if (f.isFile && isEbookFile(f.name)) {
-                            files.add(f)
+                        } else if (f.isFile) {
+                            if (isArchiveFile(f.name)) {
+                                archiveFiles.add(f)
+                            } else if (isEbookFile(f.name)) {
+                                files.add(f)
+                            }
                         }
                     }
                 }
                 if (files.size % 200 == 0) {
                     onProgress(EbookScanProgress(running = true, rootId = root.id, current = d.name))
+                }
+            }
+            if (archiveFiles.isNotEmpty() && archiveManager != null) {
+                archiveFiles.forEach { af ->
+                    onProgress(EbookScanProgress(running = true, rootId = root.id, current = af.name))
+                    runCatching { archiveManager.mountLocalFile(af.absolutePath) }
                 }
             }
             // Stage B：元信息（增量复用）

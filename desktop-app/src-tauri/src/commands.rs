@@ -306,3 +306,151 @@ pub fn reset_feed_rules(state: State<'_, AppState>) -> CmdResult<FeedRulesView> 
     state.feed.reset_rules().map_err(|err| err.to_string())?;
     Ok(feed_rules_view(&state))
 }
+
+// ------------------------------------------------------------- ebook archives
+
+#[tauri::command]
+pub async fn list_ebook_archives(
+    state: State<'_, AppState>,
+    root_id: Option<i64>,
+) -> CmdResult<Vec<crate::ebook_archive::ArchiveShardRecord>> {
+    let db = state.db.clone();
+    blocking(move || {
+        let conn = db.lock();
+        db::list_archives(&conn, root_id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn start_build_ebook_archive(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    root_id: i64,
+    shard_size_mb: Option<u64>,
+    avif_quality: Option<f32>,
+    output_dir: Option<String>,
+) -> CmdResult<crate::ebook_archive::ArchiveBuildSummary> {
+    let root = {
+        let db = state.db.clone();
+        blocking(move || {
+            let conn = db.lock();
+            db::get_root(&conn, root_id)
+        })
+        .await?
+    };
+    if root.kind != crate::models::KIND_BOOK {
+        return Err("只能为书籍目录构建离线压缩书库".into());
+    }
+
+    let cancel = state
+        .archive_manager
+        .try_start(root_id)
+        .map_err(|e| e.to_string())?;
+    let out_dir = output_dir
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| state.data_dir.join("archives").join(format!("root_{root_id}")));
+    let shard_bytes = shard_size_mb
+        .map(|mb| mb.clamp(64, 4096) * 1024 * 1024)
+        .unwrap_or(crate::ebook_archive::DEFAULT_SHARD_SIZE_BYTES);
+    let quality = avif_quality.unwrap_or(crate::ebook_archive::DEFAULT_AVIF_QUALITY);
+
+    let options = crate::ebook_archive::ArchiveBuildOptions {
+        root_id,
+        library_name: root.display_name,
+        root_path: std::path::PathBuf::from(&root.path),
+        output_dir: out_dir,
+        shard_size_bytes: shard_bytes,
+        avif_max_px: crate::ebook_archive::DEFAULT_AVIF_MAX_PX,
+        avif_quality: quality,
+        rebuild: true,
+    };
+
+    let db = state.db.clone();
+    let manager = state.archive_manager.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        let handle = app.clone();
+        let result = crate::ebook_archive::build_root_archive(&options, cancel, move |p| {
+            let _ = handle.emit("archive:progress", &p);
+        });
+        manager.finish(root_id);
+        match result {
+            Ok(summary) => {
+                if !summary.cancelled {
+                    let conn = db.lock();
+                    db::replace_root_archives(&conn, root_id, &summary.shards)?;
+                }
+                let _ = app.emit("archive:done", &summary);
+                Ok(summary)
+            }
+            Err(err) => Err(err),
+        }
+    })
+    .await;
+
+    match res {
+        Ok(Ok(summary)) => Ok(summary),
+        Ok(Err(err)) => Err(err.to_string()),
+        Err(err) => Err(err.to_string()),
+    }
+}
+
+#[tauri::command]
+pub fn cancel_build_ebook_archive(state: State<'_, AppState>, root_id: i64) -> bool {
+    state.archive_manager.cancel(root_id)
+}
+
+#[tauri::command]
+pub async fn delete_ebook_archives(
+    state: State<'_, AppState>,
+    root_id: i64,
+) -> CmdResult<usize> {
+    if state.archive_manager.is_running(root_id) {
+        return Err("请先取消正在进行的构建".into());
+    }
+    let db = state.db.clone();
+    blocking(move || {
+        let conn = db.lock();
+        let removed = db::delete_root_archives(&conn, root_id)?;
+        Ok(removed.len())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn reveal_ebook_archive_dir(
+    state: State<'_, AppState>,
+    root_id: i64,
+) -> CmdResult<()> {
+    let db = state.db.clone();
+    let default_dir = state.data_dir.join("archives").join(format!("root_{root_id}"));
+    let target = blocking(move || {
+        let conn = db.lock();
+        let list = db::list_archives(&conn, Some(root_id))?;
+        let dir = list
+            .first()
+            .and_then(|s| std::path::Path::new(&s.file_path).parent())
+            .map(|p| p.to_path_buf())
+            .unwrap_or(default_dir);
+        Ok(dir)
+    })
+    .await?;
+
+    if !target.exists() {
+        return Err("尚未生成压缩书库目录".into());
+    }
+    #[cfg(target_os = "macos")]
+    let status = std::process::Command::new("open").arg(&target).status();
+    #[cfg(target_os = "windows")]
+    let status = std::process::Command::new("explorer").arg(&target).status();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let status = std::process::Command::new("xdg-open").arg(&target).status();
+
+    match status {
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => Err(format!("打开目录失败: exit {s}")),
+        Err(e) => Err(format!("打开目录失败: {e}")),
+    }
+}

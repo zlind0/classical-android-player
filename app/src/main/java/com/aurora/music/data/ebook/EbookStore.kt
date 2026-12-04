@@ -3,6 +3,9 @@ package com.aurora.music.data.ebook
 import android.content.Context
 import android.net.Uri
 import com.aurora.music.data.StorageType
+import com.aurora.music.data.ebook.archive.ArchiveBookSummary
+import com.aurora.music.data.ebook.archive.archiveBookHash
+import com.aurora.music.data.ebook.archive.isArchiveBookPath
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import java.io.File
@@ -177,6 +180,7 @@ class EbookStore(context: Context, private val dao: EbookDao) {
 
     /** 打开一本书：缓存命中直接读，否则解析后写缓存。IO 线程调用。 */
     suspend fun openBook(path: String, registerIfMissing: Boolean = true): ParsedEbook? = withContext(Dispatchers.IO) {
+        if (isArchiveBookPath(path)) return@withContext null
         val file = File(path)
         if (!file.exists()) return@withContext null
         val row = dao.bookByPath(path)
@@ -292,8 +296,30 @@ class EbookStore(context: Context, private val dao: EbookDao) {
     }
 
     suspend fun md5Of(path: String): String = runCatching {
-        bookByPath(path)?.md5?.ifBlank { null } ?: fingerprintOf(File(path))
+        archiveBookHash(path) ?: bookByPath(path)?.md5?.ifBlank { null } ?: fingerprintOf(File(path))
     }.getOrDefault("")
+
+    /** 为归档书登记一条轻量进度行（不写任何缓存或封面文件），使最近阅读与断点恢复生效。 */
+    suspend fun ensureArchiveBookProgressRow(book: ArchiveBookSummary) = withContext(Dispatchers.IO) {
+        val path = book.bookPath
+        if (dao.bookByPath(path) != null) return@withContext
+        dao.upsertBooks(
+            listOf(
+                EbookRow(
+                    path = path,
+                    md5 = book.contentHashHex,
+                    size = book.totalChars.toLong(),
+                    lastModified = 0L,
+                    title = book.title,
+                    author = book.author,
+                    coverPath = book.coverUri,
+                    rootId = EBOOK_ARCHIVE_ROOT_ID,
+                    inShelf = false,
+                ),
+            ),
+        )
+        refresh()
+    }
 
     // ---- 从局域网随机书库保存到默认书架（纯本地文件 + 本地数据库） ----
 

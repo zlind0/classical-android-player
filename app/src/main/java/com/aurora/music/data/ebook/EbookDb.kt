@@ -10,6 +10,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 // 电子书独立库：ebook_library.db。主键 path（绝对路径唯一）。
 // 扫描库与默认书架共用一张表，用 rootId 区分（默认书架 rootId = EBOOK_SHELF_ROOT_ID）。
@@ -63,6 +65,28 @@ data class EbookProgressHistoryRow(
     val spine: Int = 0,
     val block: Int = 0,
     val updatedAt: Long = 0L,
+)
+
+@Entity(
+    tableName = "ebook_archives",
+    indices = [Index(value = ["groupId"]), Index(value = ["filePath"])],
+)
+data class ArchiveShardRow(
+    @PrimaryKey val id: String,
+    val groupId: String,
+    val libraryName: String,
+    val shardIndex: Int,
+    val shardTotal: Int,
+    val bookCount: Int,
+    val readableBooks: Int,
+    val sizeBytes: Long,
+    val sha256: String,
+    val builtAt: Long,
+    val codec: String,
+    val filePath: String,
+    val sourceType: String,
+    val deviceId: String = "",
+    val enabled: Boolean = true,
 )
 
 @Dao
@@ -152,9 +176,61 @@ interface EbookDao {
         val gone = (oldPaths - keep).toList()
         if (gone.isNotEmpty()) deleteHistoryOf(gone)
     }
+
+    // ---- 离线压缩书库分片（.podbooks.db） ----
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertArchiveShard(shard: ArchiveShardRow)
+
+    @Query("SELECT * FROM ebook_archives ORDER BY libraryName COLLATE NOCASE ASC, shardIndex ASC")
+    suspend fun allArchiveShards(): List<ArchiveShardRow>
+
+    @Query("DELETE FROM ebook_archives WHERE id = :id")
+    suspend fun deleteArchiveShard(id: String)
+
+    @Query("DELETE FROM ebook_archives WHERE groupId = :groupId")
+    suspend fun deleteArchiveGroup(groupId: String)
 }
 
-@Database(entities = [EbookRootRow::class, EbookRow::class, EbookProgressHistoryRow::class], version = 3, exportSchema = false)
+val EBOOK_DB_MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `ebook_archives` (
+                `id` TEXT NOT NULL,
+                `groupId` TEXT NOT NULL,
+                `libraryName` TEXT NOT NULL,
+                `shardIndex` INTEGER NOT NULL,
+                `shardTotal` INTEGER NOT NULL,
+                `bookCount` INTEGER NOT NULL,
+                `readableBooks` INTEGER NOT NULL,
+                `sizeBytes` INTEGER NOT NULL,
+                `sha256` TEXT NOT NULL,
+                `builtAt` INTEGER NOT NULL,
+                `codec` TEXT NOT NULL,
+                `filePath` TEXT NOT NULL,
+                `sourceType` TEXT NOT NULL,
+                `deviceId` TEXT NOT NULL,
+                `enabled` INTEGER NOT NULL,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_ebook_archives_groupId` ON `ebook_archives` (`groupId`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_ebook_archives_filePath` ON `ebook_archives` (`filePath`)")
+    }
+}
+
+@Database(
+    entities = [
+        EbookRootRow::class,
+        EbookRow::class,
+        EbookProgressHistoryRow::class,
+        ArchiveShardRow::class,
+    ],
+    version = 4,
+    exportSchema = false,
+)
 abstract class EbookDb : RoomDatabase() {
     abstract fun ebookDao(): EbookDao
 }
