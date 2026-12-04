@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,13 +53,17 @@ import com.aurora.music.ui.ios5.Ios5GlossButton
 import com.aurora.music.ui.ios5.Ios5MiniButton
 import com.aurora.music.ui.ios5.Ios5NavRow
 import com.aurora.music.ui.ios5.Ios5SettingsPage
+import com.aurora.music.ui.ios5.Ios5SliderRow
 import com.aurora.music.ui.ios5.Ios5StaticText
 import com.aurora.music.ui.ios5.Ios5SwitchRow
 import com.aurora.music.ui.ios5.ios5FootNote
 import com.aurora.music.ui.ios5.ios5Section
+import com.aurora.titlemerge.MERGE_NOISE_MAX_MAX
+import com.aurora.titlemerge.MERGE_NOISE_MAX_MIN
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 // Classical fork v0.3 (plan §55-56): the user's scan roots. Only these
@@ -76,6 +81,7 @@ fun MusicSourcesScreen(
     val roots by container.musicRoots.roots.collectAsStateWithLifecycle()
     val counts by container.musicRoots.trackCounts.collectAsStateWithLifecycle()
     val progress by container.musicRoots.progress.collectAsStateWithLifecycle()
+    val mergeNoiseMax by container.musicRoots.mergeNoiseMax.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     var picking by remember { mutableStateOf(false) }
@@ -219,6 +225,8 @@ fun MusicSourcesScreen(
                         },
                         onToggle = { v -> scope.launch { container.musicRoots.setEnabled(root.id, v) } },
                         onMerge = { v -> scope.launch { container.musicRoots.setMergeTitles(root.id, v) } },
+                        mergeNoiseMax = mergeNoiseMax,
+                        onMergeNoiseMax = { v -> scope.launch { container.musicRoots.setMergeNoiseMax(v) } },
                         onRemove = {
                             scope.launch {
                                 scanManager.dropRoot(root.id)
@@ -314,6 +322,8 @@ private fun RootCard(
     onScan: () -> Unit,
     onToggle: (Boolean) -> Unit,
     onMerge: (Boolean) -> Unit,
+    mergeNoiseMax: Int,
+    onMergeNoiseMax: (Int) -> Unit,
     onRemove: () -> Unit,
     onClean: () -> Unit,
 ) {
@@ -327,6 +337,8 @@ private fun RootCard(
     val strClean = stringResource(R.string.sources_clean)
     val strRemove = stringResource(R.string.sources_remove)
     val timeSuffix = if (root.lastScanTime > 0) " · " + fmtTime(root.lastScanTime) else ""
+    var noiseSlider by remember(root.id) { mutableFloatStateOf(mergeNoiseMax.toFloat()) }
+    LaunchedEffect(mergeNoiseMax) { noiseSlider = mergeNoiseMax.toFloat() }
     Column(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
             Text(root.rootPath, color = Ios5Colors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -344,6 +356,16 @@ private fun RootCard(
             subtitle = stringResource(R.string.sources_merge_sub),
             checked = root.mergeTitles,
             onCheckedChange = onMerge,
+        )
+        Ios5CellDivider()
+        Ios5SliderRow(
+            title = stringResource(R.string.sources_merge_noise_max),
+            valueLabel = noiseSlider.roundToInt().toString(),
+            value = noiseSlider,
+            range = MERGE_NOISE_MAX_MIN.toFloat()..MERGE_NOISE_MAX_MAX.toFloat(),
+            steps = MERGE_NOISE_MAX_MAX - MERGE_NOISE_MAX_MIN - 1,
+            onValueChange = { noiseSlider = it },
+            onValueChangeFinished = { onMergeNoiseMax(noiseSlider.roundToInt()) },
         )
         if (progress != null) {
             // 总数已知后走确定性进度（found/total），遍历文件清单阶段总数未知则不定

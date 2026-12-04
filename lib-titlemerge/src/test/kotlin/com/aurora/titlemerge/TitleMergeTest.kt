@@ -126,4 +126,32 @@ class TitleMergeTest {
         )
         assertNull(mergedTitleOf(rows, input.map { it.id }, "nope"))
     }
+
+    @Test
+    fun longMajorBypassesGarbageEvenWhenMajority() {
+        // "10 Themes with Variations:" 占 10/16，按旧逻辑整段都是 garbage；
+        // 但大标题有 4 个词，超过默认噪音上限 2，应直接合并。
+        val titles = (1..10).map { "10 Themes with Variations: $it. Allegro" } +
+            (1..6).map { "6 Themes with Variations: $it. Adagio" }
+        val rows = mergeTracks(tracks(*titles.toTypedArray()))
+        assertTrue(
+            rows.any {
+                it is MergedRow.Group &&
+                    it.major == "10 Themes with Variations:" &&
+                    it.items.size == 10
+            },
+        )
+    }
+
+    @Test
+    fun wholeAlbumWorkTitleIsNotStrippedAsStamp() {
+        // 单作品专辑：全局前缀就是作品名，不能因为“看起来像全局戳”被削成 BWV 988。
+        val titles = listOf("Aria with 30 Variations BWV 988 - Aria") +
+            (1..10).map { "Aria with 30 Variations BWV 988 - Variatio $it" } +
+            listOf("Aria with 30 Variations BWV 988 - Aria da capo")
+        val rows = mergeTracks(tracks(*titles.toTypedArray()))
+        val group = rows.filterIsInstance<MergedRow.Group>().firstOrNull()
+        assertEquals("Aria with 30 Variations BWV 988", group?.major)
+        assertEquals(12, group?.items?.size)
+    }
 }

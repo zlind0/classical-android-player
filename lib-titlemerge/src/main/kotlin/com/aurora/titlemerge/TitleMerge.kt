@@ -9,13 +9,21 @@ package com.aurora.titlemerge
  * 规则（按优先级）：
  * 1. 全体共有的前缀可能是噪音（"Bach -"），也可能是正文（"Symphony"）：
  *    剥掉重并一次，只计全局之外的词，谁多用谁；打平用原版。
- * 2. 大标题 ≥2 个非垃圾词直接并；只剩 1 个时必须半数覆盖（含恰好一半）；
+ * 2. 大标题词数 > [maxNoiseWords] 时直接放行，不再看垃圾词——一个 3 词以上的
+ *    标题本身就有足够信息，即使它在专辑里占多数也不该被当成噪音。
+ * 3. 大标题词数 ≤ [maxNoiseWords] 时仍走垃圾词门槛：
+ *    ≥2 个非垃圾词直接并；只剩 1 个时必须半数覆盖（含恰好一半）；
  *    0 个永不并（纯垃圾桩）。
- * 3. 垃圾词：从第 0 位起逐位置统计，某词出现次数严格大于半数
+ * 4. 垃圾词：从第 0 位起逐位置统计，某词出现次数严格大于半数
  *    （同位置样本 ≥3 才统计），标点不算词。
- * 4. 每一首合并后都必须剩点东西（重名文件不并）。
- * 5. 展示去戳：大标题以全局前缀开头、且去掉后还剩 ≥2 词的，去掉。
+ * 5. 每一首合并后都必须剩点东西（重名文件不并）。
+ * 6. 展示去戳：大标题以全局前缀开头、全局前缀不超过 [maxNoiseWords]、
+ *    且大标题比前缀更长、去掉后还剩 ≥2 词的，去掉。
  */
+const val MERGE_NOISE_MAX_MIN = 1
+const val MERGE_NOISE_MAX_MAX = 8
+const val MERGE_NOISE_MAX_DEFAULT = 2
+
 data class MergeInput(val id: String, val title: String)
 
 data class MergedItem(val index: Int, val minor: String)
@@ -82,8 +90,10 @@ private fun qualityBeyondGlobal(rows: List<MergedRow>, global: List<String>): In
         } else 0
     }
 
-private fun displayMajor(major: String, global: List<String>): String {
+private fun displayMajor(major: String, global: List<String>, maxNoiseWords: Int): String {
     val w = major.split(Regex("\\s+"))
+    // 全局前缀本身就是一个完整作品名（单作品专辑）：别把它当艺人戳削掉。
+    if (global.isEmpty() || global.size >= w.size || global.size > maxNoiseWords) return major
     var drop = 0
     while (drop < w.size && drop < global.size &&
         w[drop].lowercase() == global[drop].lowercase() &&
@@ -92,25 +102,29 @@ private fun displayMajor(major: String, global: List<String>): String {
     return if (drop == 0) major else w.drop(drop).joinToString(" ")
 }
 
-fun mergeTracks(tracks: List<MergeInput>): List<MergedRow> {
+fun mergeTracks(
+    tracks: List<MergeInput>,
+    maxNoiseWords: Int = MERGE_NOISE_MAX_DEFAULT,
+): List<MergedRow> {
     if (tracks.size < 2) return tracks.indices.map { MergedRow.Single(it) }
+    val noiseMax = maxNoiseWords.coerceIn(MERGE_NOISE_MAX_MIN, MERGE_NOISE_MAX_MAX)
     val raw = tracks.map { wordsOf(it.title) }
     val garbage = garbageWords(raw)
-    val rawRows = greedy(raw, garbage)
+    val rawRows = greedy(raw, garbage, noiseMax)
     val g = commonAll(raw)
     val chosen = if (g > 0 && raw.all { it.size > g }) {
         val global = raw[0].take(g)
-        val strippedRows = greedy(raw.map { it.drop(g) }, garbage)
+        val strippedRows = greedy(raw.map { it.drop(g) }, garbage, noiseMax)
         if (qualityBeyondGlobal(strippedRows, global) > qualityBeyondGlobal(rawRows, global)) {
             strippedRows
         } else rawRows
     } else rawRows
     return chosen.map { row ->
-        if (row is MergedRow.Group) row.copy(major = displayMajor(row.major, raw[0].take(g))) else row
+        if (row is MergedRow.Group) row.copy(major = displayMajor(row.major, raw[0].take(g), noiseMax)) else row
     }
 }
 
-private fun greedy(ws: List<List<String>>, garbage: Set<String>): List<MergedRow> {
+private fun greedy(ws: List<List<String>>, garbage: Set<String>, maxNoiseWords: Int): List<MergedRow> {
     val out = ArrayList<MergedRow>(ws.size)
     var i = 0
     while (i < ws.size) {
@@ -129,9 +143,13 @@ private fun greedy(ws: List<List<String>>, garbage: Set<String>): List<MergedRow
         val size = bestK - i + 1
         val solid = if (bestK < 0) 0
         else ws[i].take(bestLen).count { it.lowercase() !in garbage }
+        // 词数超过噪音上限的大标题直接放行：3 词以上本身就是有信息量的作品名，
+        // 即使它在这个专辑里占多数（因此被 garbageWords 标成垃圾）也不该被拦。
+        val substantive = bestLen > maxNoiseWords ||
+            solid >= 2 || (solid >= 1 && size * 2 >= ws.size)
         val ok = bestK >= 0 &&
             (i..bestK).all { ws[it].size > bestLen } &&
-            (solid >= 2 || (solid >= 1 && size * 2 >= ws.size))
+            substantive
         if (ok) {
             out += MergedRow.Group(
                 major = ws[i].take(bestLen).joinToString(" "),

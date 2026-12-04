@@ -94,7 +94,12 @@ class AppContainer(context: Context) {
         .fallbackToDestructiveMigration().build()
 
     // MEDIASTORE 栈：DB 快照 → 内存；MediaStore 查询只在首次同步/手动重同步时发生
-    val localLibrary = LocalLibrary(appContext, mediastoreDb.mediastoreDao(), gainProvider = { path -> replayGainStore.gainsFor(path) })
+    val localLibrary = LocalLibrary(
+        appContext,
+        mediastoreDb.mediastoreDao(),
+        gainProvider = { path -> replayGainStore.gainsFor(path) },
+        mergeNoiseMaxProvider = { musicRoots.mergeNoiseMax.value },
+    )
     val localStore = LocalStore(appContext)
 
     val tagEditor = TagEditor(appContext)
@@ -196,6 +201,12 @@ class AppContainer(context: Context) {
         scope.launch {
             ebookPrefs.debugLog.collect {
                 com.aurora.music.data.ebook.EbookDebugLog.setEnabled(it)
+            }
+        }
+        // 标题合并的“最大噪音标题长度”是全局设置：FILE 栈自己重算，MEDIASTORE 栈跟着重算。
+        scope.launch {
+            musicRoots.mergeNoiseMax.collect {
+                runCatching { localLibrary.rebuildMerges() }
             }
         }
         // AirPlay 诊断日志开关（默认关）：实时计数器始终工作，日志/文件落盘由开关控制。

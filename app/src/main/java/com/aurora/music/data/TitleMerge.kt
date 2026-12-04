@@ -1,6 +1,7 @@
 package com.aurora.music.data
 
 import com.aurora.music.model.Song
+import com.aurora.titlemerge.MERGE_NOISE_MAX_DEFAULT
 import com.aurora.titlemerge.MergeInput
 import com.aurora.titlemerge.MergedRow
 import com.aurora.titlemerge.mergeTracks
@@ -164,8 +165,11 @@ private val mergeGson = Gson()
 private val storedRowsType = object : TypeToken<List<StoredMergeRow>>() {}.type
 
 /** 深扫时：同一专辑标准序 → JSON（与 albumTracksSorted 同一份顺序，序号对齐）。 */
-fun buildMergeJson(songsInAlbumOrder: List<Song>): String {
-    val rows = mergeTracks(songsInAlbumOrder.map { MergeInput(it.id, it.title) })
+fun buildMergeJson(
+    songsInAlbumOrder: List<Song>,
+    maxNoiseWords: Int = MERGE_NOISE_MAX_DEFAULT,
+): String {
+    val rows = mergeTracks(songsInAlbumOrder.map { MergeInput(it.id, it.title) }, maxNoiseWords)
     return mergeGson.toJson(rows.map { r ->
         when (r) {
             is MergedRow.Single -> StoredMergeRow("s", index = r.index)

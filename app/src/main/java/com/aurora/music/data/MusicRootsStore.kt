@@ -13,6 +13,9 @@ import com.aurora.music.model.Album
 import com.aurora.music.model.Artist
 import com.aurora.music.model.Song
 import com.aurora.music.util.accentFor
+import com.aurora.titlemerge.MERGE_NOISE_MAX_DEFAULT
+import com.aurora.titlemerge.MERGE_NOISE_MAX_MAX
+import com.aurora.titlemerge.MERGE_NOISE_MAX_MIN
 import com.aurora.titlemerge.MergedRow
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
@@ -33,6 +36,9 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 private val Context.musicRootsDataStore by preferencesDataStore(name = "music_roots")
+
+/** 合并算法版本：改合并规则时 +1，启动后强制重算一次 merges。 */
+private const val MERGE_ALGO_VERSION = 2
 
 // Classical fork v0.3 (plan §7-13): owns the user's scan roots and the per-root
 // file index. Roots live in DataStore; track rows live in library_files.db
@@ -76,6 +82,10 @@ class MusicRootsStore(
         val NEXT_ID = longPreferencesKey("next_id")
     }
 
+    // 合并算法版本：算法改动后即使 merges 表非空也要重算一次，避免老结果一直挂着。
+    private val mergeAlgoVersionFile = File(context.filesDir, "files_merge_algo_version")
+    private val mergeNoiseMaxFile = File(context.filesDir, "merge_noise_max.txt")
+
     private val indexType = object : TypeToken<List<ScannedTrack>>() {}.type
     private val rootsType = object : TypeToken<List<MusicRoot>>() {}.type
 
@@ -91,6 +101,10 @@ class MusicRootsStore(
     // 归一专辑 key → 预计算合并行，全局重算，UI 只查表
     private val _fileMerges = MutableStateFlow<Map<String, List<MergedRow>>>(emptyMap())
     val fileMerges: StateFlow<Map<String, List<MergedRow>>> = _fileMerges.asStateFlow()
+
+    // 全局合并参数：大标题不超过这个词数才参与垃圾词判定，更长直接放行。
+    private val _mergeNoiseMax = MutableStateFlow(MERGE_NOISE_MAX_DEFAULT)
+    val mergeNoiseMax: StateFlow<Int> = _mergeNoiseMax.asStateFlow()
 
     // 内存缓存：DB 变化时重建，UI/Backend 直接读，O(1)
     @Volatile private var cachedSongs: List<Song> = emptyList()
@@ -110,6 +124,7 @@ class MusicRootsStore(
         synchronized(rootsLock) {
             if (rootsLoaded.get()) return
             _roots.value = readRoots()
+            _mergeNoiseMax.value = readMergeNoiseMax()
             rootsLoaded.set(true)
         }
     }
@@ -136,8 +151,13 @@ class MusicRootsStore(
         mergeJob = scope.launch {
             mergeMutex.withLock {
                 val stored = filesDao.allMerges()
-                if ((stored.isEmpty() && rows.isNotEmpty()) || stored.any { isLegacyUnknownAlbumKey(it.albumId) }) {
+                val algoStale = readMergeAlgoVersion() != MERGE_ALGO_VERSION
+                if ((stored.isEmpty() && rows.isNotEmpty()) ||
+                    stored.any { isLegacyUnknownAlbumKey(it.albumId) } ||
+                    algoStale
+                ) {
                     recomputeMergesLocked()
+                    persistMergeAlgoVersion(MERGE_ALGO_VERSION)
                 } else {
                     _fileMerges.value = stored.associate { it.albumId to parseMergeJson(it.rowsJson) }
                 }
@@ -161,6 +181,23 @@ class MusicRootsStore(
         val file = File(context.filesDir, "music_roots.json")
         if (!file.exists()) emptyList() else parseRoots(file.readText())
     }.getOrDefault(emptyList())
+
+    private fun readMergeNoiseMax(): Int = runCatching {
+        if (!mergeNoiseMaxFile.exists()) MERGE_NOISE_MAX_DEFAULT
+        else mergeNoiseMaxFile.readText().trim().toInt()
+    }.getOrDefault(MERGE_NOISE_MAX_DEFAULT).coerceIn(MERGE_NOISE_MAX_MIN, MERGE_NOISE_MAX_MAX)
+
+    private fun persistMergeNoiseMax(v: Int) {
+        runCatching { mergeNoiseMaxFile.writeText(v.toString()) }
+    }
+
+    private fun readMergeAlgoVersion(): Int = runCatching {
+        if (!mergeAlgoVersionFile.exists()) 0 else mergeAlgoVersionFile.readText().trim().toInt()
+    }.getOrDefault(0)
+
+    private fun persistMergeAlgoVersion(v: Int) {
+        runCatching { mergeAlgoVersionFile.writeText(v.toString()) }
+    }
 
     private suspend fun persistRoots(next: List<MusicRoot>) {
         _roots.value = next
@@ -447,7 +484,7 @@ class MusicRootsStore(
         val rows = _trackRows.value.filterKeys { it in enabled }.values.flatten()
         val merges = fileTracksSorted(rows)
             .groupBy { fileAlbumKey(it.album) }
-            .map { (aid, rs) -> FileMerge(aid, buildMergeJson(rs.map { it.toSong() })) }
+            .map { (aid, rs) -> FileMerge(aid, buildMergeJson(rs.map { it.toSong() }, _mergeNoiseMax.value)) }
         filesDao.replaceMerges(merges)
         _fileMerges.value = merges.associate { it.albumId to parseMergeJson(it.rowsJson) }
     }
@@ -483,6 +520,15 @@ class MusicRootsStore(
 
     suspend fun setMergeTitles(id: Long, merge: Boolean) {
         persistRoots(_roots.value.map { if (it.id == id) it.copy(mergeTitles = merge) else it })
+    }
+
+    /** 调整“最大噪音标题长度”：大标题不超过它才走垃圾词判定，更长直接合并。 */
+    suspend fun setMergeNoiseMax(v: Int) {
+        val next = v.coerceIn(MERGE_NOISE_MAX_MIN, MERGE_NOISE_MAX_MAX)
+        if (next == _mergeNoiseMax.value) return
+        _mergeNoiseMax.value = next
+        persistMergeNoiseMax(next)
+        recomputeMerges()
     }
 
     suspend fun stampScan(id: Long) {

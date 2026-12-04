@@ -14,6 +14,7 @@ import com.aurora.music.model.Artist
 import com.aurora.music.model.Song
 import com.aurora.music.util.TrackMatch
 import com.aurora.music.util.accentFor
+import com.aurora.titlemerge.MERGE_NOISE_MAX_DEFAULT
 import com.aurora.titlemerge.MergedRow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -29,6 +30,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
+
+/** 合并算法版本：改规则时 +1，启动后强制重算一次 merges。 */
+private const val MEDIASTORE_MERGE_ALGO_VERSION = 2
 
 /**
  * 自然排序比较器：切成数字/非数字段，数字段按数值比（先比长度再逐字，
@@ -69,6 +73,8 @@ class LocalLibrary(
     private val dao: MediastoreDao,
     // scanned replaygain overlaid by path since mediastore tags rarely carry it
     private val gainProvider: (String) -> Pair<Float, Float>? = { null },
+    // 与 FILE 栈共用的“最大噪音标题长度”设置。
+    private val mergeNoiseMaxProvider: () -> Int = { MERGE_NOISE_MAX_DEFAULT },
 ) : SongPool {
 
     @Volatile private var loaded = false
@@ -76,6 +82,7 @@ class LocalLibrary(
 
     // 目录树快照：启动时只 stat 目录判断是否有文件增删，避免逐首 exists。
     private val treeSnapshot = FileTreeSnapshot(File(context.filesDir, "mediastore_tree.json"))
+    private val mergeAlgoVersionFile = File(context.filesDir, "mediastore_merge_algo_version")
 
     override var songs: List<Song> = emptyList(); private set
     @Volatile var albums: List<Album> = emptyList(); private set
@@ -309,6 +316,21 @@ class LocalLibrary(
         scheduleMergeRebuild(albums, availSongs)
     }
 
+    private fun readMergeAlgoVersion(): Int = runCatching {
+        if (!mergeAlgoVersionFile.exists()) 0 else mergeAlgoVersionFile.readText().trim().toInt()
+    }.getOrDefault(0)
+
+    private fun persistMergeAlgoVersion(v: Int) {
+        runCatching { mergeAlgoVersionFile.writeText(v.toString()) }
+    }
+
+    private fun computeMerges(albums: List<Album>, availSongs: List<Song>): List<MsMerge> =
+        albums.map { a ->
+            val ordered = availSongs.filter { it.albumId == a.id }
+                .sortedWith(albumTrackComparator(pathFirst = false))
+            MsMerge(a.id, buildMergeJson(ordered, mergeNoiseMaxProvider()))
+        }
+
     /** 后台补算专辑标题合并表；重建库时取消上一次未完成的补算。 */
     private fun scheduleMergeRebuild(
         albums: List<Album>,
@@ -319,20 +341,33 @@ class LocalLibrary(
             mergeMutex.withLock {
                 runCatching {
                     val storedMerges = dao.allMerges()
-                    _albumMerges.value = if (storedMerges.any { isLegacyUnknownAlbumKey(it.albumKey) }) {
-                        // 旧未知专辑 key 已失效：按新归一键重建合并表并落盘，避免每次重建都重算
-                        val merges = albums.map { a ->
-                            val ordered = availSongs.filter { it.albumId == a.id }
-                                .sortedWith(albumTrackComparator(pathFirst = false))
-                            MsMerge(a.id, buildMergeJson(ordered))
-                        }
+                    val stale = readMergeAlgoVersion() != MEDIASTORE_MERGE_ALGO_VERSION
+                    _albumMerges.value = if (stale || storedMerges.any { isLegacyUnknownAlbumKey(it.albumKey) }) {
+                        // 旧未知专辑 key 已失效或算法版本变了：按新规则重建合并表并落盘
+                        val merges = computeMerges(albums, availSongs)
                         dao.clearMerges()
                         dao.upsertMerges(merges)
+                        persistMergeAlgoVersion(MEDIASTORE_MERGE_ALGO_VERSION)
                         merges.associate { it.albumKey to parseMergeJson(it.rowsJson) }
                     } else {
                         storedMerges.associate { it.albumKey to parseMergeJson(it.rowsJson) }
                     }
                 }
+            }
+        }
+    }
+
+    /** 合并参数变化后，按当前内存库重算并落盘（不改 tracks/albums）。 */
+    suspend fun rebuildMerges() = withContext(Dispatchers.IO) {
+        if (!loaded) return@withContext
+        mergeMutex.withLock {
+            runCatching {
+                val availSongs = songs.filter { it.available }
+                val merges = computeMerges(albums, availSongs)
+                dao.clearMerges()
+                dao.upsertMerges(merges)
+                persistMergeAlgoVersion(MEDIASTORE_MERGE_ALGO_VERSION)
+                _albumMerges.value = merges.associate { it.albumKey to parseMergeJson(it.rowsJson) }
             }
         }
     }
@@ -636,7 +671,7 @@ class LocalLibrary(
         val merges = albums.map { a ->
             val ordered = memSongs.filter { it.albumId == a.albumKey }
                 .sortedWith(albumTrackComparator(pathFirst = false))
-            MsMerge(a.albumKey, buildMergeJson(ordered))
+            MsMerge(a.albumKey, buildMergeJson(ordered, mergeNoiseMaxProvider()))
         }
         dao.replaceAll(rows, albums, merges)
         rebuildFromRows(rows)
