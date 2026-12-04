@@ -19,6 +19,13 @@ const MAX_CACHED_RECORDS: usize = 64;
 static PAGEBREAK_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)<\s*(?:mbp:)?pagebreak[^>]*>").unwrap());
 
+/// Byte-oriented twin of [`PAGEBREAK_RE`]. Scanning raw text records must use
+/// byte offsets: building a `String` view with `b as char` re-encodes every
+/// non-ASCII byte as two UTF-8 bytes and shifts all later offsets.
+static PAGEBREAK_BYTES_RE: LazyLock<regex::bytes::Regex> = LazyLock::new(|| {
+    regex::bytes::Regex::new(r"(?i)<\s*(?:mbp:)?pagebreak[^>]*>").unwrap()
+});
+
 static ENTITY_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"&(#x?[0-9a-fA-F]+|[a-zA-Z]+);").unwrap());
 
@@ -888,6 +895,16 @@ fn kf8_sections(reader: &mut PdbReader, headers: &PartHeaders, start: usize) -> 
     Ok(out)
 }
 
+/// Returns the byte offsets of every pagebreak marker in `all`, always starting
+/// with 0 so consecutive entries delimit sections.
+fn pagebreak_starts(all: &[u8]) -> Vec<usize> {
+    let mut starts = vec![0usize];
+    for m in PAGEBREAK_BYTES_RE.find_iter(all) {
+        starts.push(m.start());
+    }
+    starts
+}
+
 fn mobi6_sections(reader: &mut PdbReader, headers: &PartHeaders, start: usize) -> Result<Vec<String>> {
     let mut ctx = TextContext::new(reader, headers, start)?;
     let mut all = Vec::new();
@@ -897,20 +914,16 @@ fn mobi6_sections(reader: &mut PdbReader, headers: &PartHeaders, start: usize) -
     if all.is_empty() {
         return Ok(Vec::new());
     }
-    // 1-byte view for ASCII tag matching (`<mbp:pagebreak>` always starts on '<')
-    let view: String = all.iter().map(|&b| b as char).collect();
-    let mut starts = vec![0usize];
-    for m in PAGEBREAK_RE.find_iter(&view) {
-        starts.push(m.start());
-    }
+    let starts = pagebreak_starts(&all);
     let mut out = Vec::with_capacity(starts.len());
     for k in 0..starts.len() {
-        let from = starts[k];
+        let from = starts[k].min(all.len());
         let to = if k + 1 < starts.len() {
             starts[k + 1]
         } else {
             all.len()
-        };
+        }
+        .min(all.len());
         if to <= from {
             continue;
         }
@@ -1239,5 +1252,33 @@ mod tests {
         assert!(parsed.cover.as_ref().unwrap().starts_with(&[0x89, b'P', b'N', b'G']));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pagebreak_offsets_are_byte_offsets_for_non_ascii_text() {
+        // Non-ASCII bytes used to inflate a `b as char` view, pushing offsets
+        // past the end of the raw buffer and panicking on `&all[from..to]`.
+        let mut data = "café — “引号” ".as_bytes().to_vec();
+        let first_tag = data.len();
+        data.extend_from_slice(b"<mbp:pagebreak/>");
+        data.extend_from_slice("尾巴".as_bytes());
+        let second_tag = data.len();
+        data.extend_from_slice(b"<mbp:pagebreak/>");
+        data.extend_from_slice("end".as_bytes());
+
+        let starts = pagebreak_starts(&data);
+        assert_eq!(starts, vec![0, first_tag, second_tag]);
+        assert!(starts.iter().all(|&s| s <= data.len()));
+
+        let sections: Vec<&[u8]> = starts
+            .iter()
+            .enumerate()
+            .map(|(k, &from)| {
+                let to = starts.get(k + 1).copied().unwrap_or(data.len());
+                &data[from..to]
+            })
+            .collect();
+        assert_eq!(sections.len(), 3);
+        assert!(sections[1].starts_with(b"<mbp:pagebreak/>"));
     }
 }

@@ -3,18 +3,21 @@ import { open } from "@tauri-apps/plugin-dialog";
 import {
   api,
   formatBytes,
+  type ArchiveBookError,
   type ArchiveBuildProgress,
   type ArchiveShardRecord,
   type BookPage,
   type RootInfo,
 } from "../api";
 import { Cover } from "./Cover";
+import { ArchiveErrorsDialog } from "./ArchiveErrorsDialog";
 import { SearchIcon } from "./Icons";
 
 interface BooksViewProps {
   bookRoots: RootInfo[];
   archives: ArchiveShardRecord[];
   archiveProgress: Record<number, ArchiveBuildProgress>;
+  archiveErrors: Record<number, ArchiveBookError[]>;
   buildingRoots: Record<number, boolean>;
   baseUrl: string;
   rootId: number | null;
@@ -48,6 +51,7 @@ export function BooksView({
   bookRoots,
   archives,
   archiveProgress,
+  archiveErrors,
   buildingRoots,
   baseUrl,
   rootId,
@@ -70,6 +74,10 @@ export function BooksView({
     localStorage.getItem(OUTPUT_DIR_KEY),
   );
   const [showShards, setShowShards] = useState(false);
+  const [errorsRootId, setErrorsRootId] = useState<number | null>(null);
+  const errorsDialogRoot =
+    errorsRootId === null ? null : bookRoots.find((root) => root.id === errorsRootId) ?? null;
+  const errorsDialogItems = errorsRootId === null ? [] : archiveErrors[errorsRootId] ?? [];
 
   const visibleRoots = useMemo(
     () => (rootId === null ? bookRoots : bookRoots.filter((r) => r.id === rootId)),
@@ -219,6 +227,7 @@ export function BooksView({
           )}
           {visibleRoots.map((root) => {
             const rootShards = archives.filter((a) => a.rootId === root.id);
+            const rootErrors = archiveErrors[root.id] ?? [];
             const totalSize = rootShards.reduce((sum, s) => sum + s.sizeBytes, 0);
             const totalBooks = rootShards.reduce((sum, s) => sum + s.bookCount, 0);
             const building = Boolean(buildingRoots[root.id]);
@@ -304,6 +313,15 @@ export function BooksView({
                             删除
                           </button>
                         </>
+                      )}
+                      {rootErrors.length > 0 && (
+                        <button
+                          className="btn ghost small"
+                          onClick={() => setErrorsRootId(root.id)}
+                          title="查看本次构建中解析失败的书籍"
+                        >
+                          查看报错 ({rootErrors.length})
+                        </button>
                       )}
                     </>
                   )}
@@ -422,6 +440,14 @@ export function BooksView({
             </button>
           </div>
         </div>
+      )}
+
+      {errorsDialogRoot && (
+        <ArchiveErrorsDialog
+          rootName={errorsDialogRoot.displayName}
+          errors={errorsDialogItems}
+          onClose={() => setErrorsRootId(null)}
+        />
       )}
     </div>
   );

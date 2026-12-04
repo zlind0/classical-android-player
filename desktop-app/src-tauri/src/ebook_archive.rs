@@ -99,6 +99,14 @@ pub struct ArchiveShardRecord {
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ArchiveBookError {
+    pub file_name: String,
+    pub file_path: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ArchiveBuildSummary {
     pub root_id: i64,
     pub root_name: String,
@@ -108,6 +116,9 @@ pub struct ArchiveBuildSummary {
     pub ok: usize,
     pub skipped: usize,
     pub failed: usize,
+    /// One entry per book that could not be parsed/packed, for the "view
+    /// errors" dialog. Kept in memory only.
+    pub errors: Vec<ArchiveBookError>,
     pub duration_ms: i64,
 }
 
@@ -780,6 +791,23 @@ fn extract_book(path: &Path) -> Result<ExtractedBook> {
     }
 }
 
+/// Runs [`extract_book`] behind a panic guard. A single malformed book should
+/// count as `failed` in the build summary instead of aborting the whole batch
+/// (and surfacing a raw `task ... panicked` error in the UI).
+fn extract_book_guarded(path: &Path) -> Result<ExtractedBook> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| extract_book(path))) {
+        Ok(result) => result,
+        Err(payload) => {
+            let msg = payload
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_string())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "unknown panic".to_string());
+            Err(anyhow!("parser panicked: {msg}"))
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Helpers: hashing, random-reading chapter flag, compression
 // ---------------------------------------------------------------------------
@@ -850,7 +878,7 @@ fn prepare_book(
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
 
-    let extracted = extract_book(file_path)?;
+    let extracted = extract_book_guarded(file_path)?;
     let rel = file_path
         .strip_prefix(root_path)
         .unwrap_or(file_path)
@@ -1295,7 +1323,7 @@ fn train_dictionary(files: &[PathBuf], cancel: &AtomicBool) -> Option<Vec<u8>> {
             if cancel.load(Ordering::Relaxed) {
                 return Vec::new();
             }
-            let Ok(book) = extract_book(p) else {
+            let Ok(book) = extract_book_guarded(p) else {
                 return Vec::new();
             };
             book.chapters
@@ -1401,6 +1429,7 @@ where
             ok: 0,
             skipped: 0,
             failed: 0,
+            errors: Vec::new(),
             duration_ms: started.elapsed().as_millis() as i64,
         });
     }
@@ -1429,6 +1458,7 @@ where
     let mut ok = 0usize;
     let mut skipped = 0usize;
     let mut failed = 0usize;
+    let mut errors: Vec<ArchiveBookError> = Vec::new();
     let mut last_emit = Instant::now();
 
     for chunk in files.chunks(BATCH_SIZE) {
@@ -1446,17 +1476,19 @@ where
                 ok,
                 skipped,
                 failed,
+                errors,
                 duration_ms: started.elapsed().as_millis() as i64,
             });
         }
 
-        let results: Vec<(String, Result<Option<PreparedBook>>)> = chunk
+        let results: Vec<(String, String, Result<Option<PreparedBook>>)> = chunk
             .par_iter()
             .map(|p| {
                 let name = p
                     .file_name()
                     .map(|s| s.to_string_lossy().to_string())
                     .unwrap_or_default();
+                let path = p.to_string_lossy().to_string();
                 let res = prepare_book(
                     &options.root_path,
                     p,
@@ -1465,13 +1497,13 @@ where
                     options.avif_quality,
                     &seen_hashes,
                 );
-                (name, res)
+                (name, path, res)
             })
             .collect();
 
         let mut batch_to_write = Vec::with_capacity(results.len());
         let mut last_name = String::new();
-        for (name, res) in results {
+        for (name, path, res) in results {
             processed += 1;
             last_name = name;
             match res {
@@ -1484,7 +1516,14 @@ where
                     }
                 }
                 Ok(None) => skipped += 1,
-                Err(_) => failed += 1,
+                Err(err) => {
+                    failed += 1;
+                    errors.push(ArchiveBookError {
+                        file_name: last_name.clone(),
+                        file_path: path,
+                        message: err.to_string(),
+                    });
+                }
             }
         }
 
@@ -1565,6 +1604,7 @@ where
         ok,
         skipped,
         failed,
+        errors,
         duration_ms: started.elapsed().as_millis() as i64,
     })
 }
@@ -1947,6 +1987,9 @@ mod tests {
             };
             write_test_epub(&target, &format!("测试书籍 {i}"), 4, i);
         }
+        // One corrupt book must be reported in `summary.errors` without
+        // aborting the rest of the build.
+        std::fs::write(src.join("broken.epub"), b"this is not a zip file").unwrap();
 
         let summary = build_root_archive(
             &ArchiveBuildOptions {
@@ -1967,6 +2010,11 @@ mod tests {
 
         assert!(!summary.cancelled);
         assert_eq!(summary.ok, 8);
+        assert_eq!(summary.failed, 1);
+        assert_eq!(summary.errors.len(), 1);
+        assert_eq!(summary.errors[0].file_name, "broken.epub");
+        assert!(summary.errors[0].file_path.ends_with("broken.epub"));
+        assert!(!summary.errors[0].message.is_empty());
         assert!(summary.shards.len() >= 2, "expected >=2 shards, got {}", summary.shards.len());
 
         let mut total_books = 0i64;

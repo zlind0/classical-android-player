@@ -9,6 +9,7 @@ import {
   onScanDone,
   onScanProgress,
   type ArchiveBuildProgress,
+  type ArchiveBookError,
   type ArchiveLibraryPreview,
   type ArchiveShardRecord,
   type AudiobookDto,
@@ -54,6 +55,7 @@ export default function App() {
   const [audiobooks, setAudiobooks] = useState<AudiobookDto[]>([]);
   const [archives, setArchives] = useState<ArchiveShardRecord[]>([]);
   const [archiveProgress, setArchiveProgress] = useState<Record<number, ArchiveBuildProgress>>({});
+  const [archiveErrors, setArchiveErrors] = useState<Record<number, ArchiveBookError[]>>({});
   const [buildingRoots, setBuildingRoots] = useState<Record<number, boolean>>({});
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -172,12 +174,19 @@ export default function App() {
         delete next[summary.rootId];
         return next;
       });
+      setArchiveErrors((current) => {
+        const next = { ...current };
+        if (summary.errors.length > 0) next[summary.rootId] = summary.errors;
+        else delete next[summary.rootId];
+        return next;
+      });
       if (summary.cancelled) {
         showToast(`${summary.rootName}：已取消压缩书库构建`);
       } else {
         const totalSize = summary.shards.reduce((s, x) => s + x.sizeBytes, 0);
+        const failedPart = summary.failed > 0 ? ` · 失败 ${summary.failed}` : "";
         showToast(
-          `${summary.rootName}：压缩书库构建完成（${summary.shards.length} 片 · ${summary.ok} 本 · ${formatBytes(totalSize)}）`,
+          `${summary.rootName}：压缩书库构建完成（${summary.shards.length} 片 · ${summary.ok} 本${failedPart} · ${formatBytes(totalSize)}）`,
         );
       }
       refresh();
@@ -289,6 +298,12 @@ export default function App() {
     try {
       await api.removeRoot(id);
       if (rootFilter === id) setRootFilter(null);
+      setArchiveErrors((current) => {
+        if (!(id in current)) return current;
+        const next = { ...current };
+        delete next[id];
+        return next;
+      });
       await refresh();
     } catch (err) {
       setError(String(err));
@@ -297,6 +312,12 @@ export default function App() {
 
   const buildArchive = async (rootId: number, shardSizeMb: number, outputDir: string | null) => {
     setBuildingRoots((current) => ({ ...current, [rootId]: true }));
+    setArchiveErrors((current) => {
+      if (!(rootId in current)) return current;
+      const next = { ...current };
+      delete next[rootId];
+      return next;
+    });
     setError(null);
     try {
       await api.startBuildEbookArchive(rootId, shardSizeMb, undefined, outputDir);
@@ -491,6 +512,7 @@ export default function App() {
               bookRoots={roots.filter((r) => r.kind === "book")}
               archives={archives}
               archiveProgress={archiveProgress}
+              archiveErrors={archiveErrors}
               buildingRoots={buildingRoots}
               baseUrl={info?.baseUrl ?? ""}
               rootId={rootFilter}

@@ -244,6 +244,12 @@ export interface ArchiveBuildProgress {
   currentFile: string;
 }
 
+export interface ArchiveBookError {
+  fileName: string;
+  filePath: string;
+  message: string;
+}
+
 export interface ArchiveBuildSummary {
   rootId: number;
   rootName: string;
@@ -253,6 +259,7 @@ export interface ArchiveBuildSummary {
   ok: number;
   skipped: number;
   failed: number;
+  errors: ArchiveBookError[];
   durationMs: number;
 }
 
