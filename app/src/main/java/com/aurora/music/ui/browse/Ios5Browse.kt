@@ -476,7 +476,9 @@ fun Ios5Detail(
                                             maxLines = 2,
                                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                         )
-                                        if (d.info.subtitle.isNotBlank()) {
+                                        // 艺人详情的 subtitle 只是「N songs」，下面已有「N 首」，
+                                        // 这一行没有信息量，也不该被送去翻译。
+                                        if (d.info.subtitle.isNotBlank() && kind != "artist") {
                                             androidx.compose.material3.Text(
                                                 translatedText(d.info.subtitle),
                                                 fontSize = 13.sp,

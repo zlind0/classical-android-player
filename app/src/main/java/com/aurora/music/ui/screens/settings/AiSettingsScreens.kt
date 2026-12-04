@@ -719,17 +719,6 @@ fun AiTaskSettingsScreen(
                             scope.launch { container.settingsStore.setSongTranslationEnabled(it) }
                         },
                     )
-                    Ios5CellDivider()
-                    val nowPlayingTranslationOn by container.settingsStore.songTranslationNowPlaying
-                        .collectAsStateWithLifecycle(initialValue = false)
-                    Ios5SwitchRow(
-                        title = "翻译正在播放界面",
-                        subtitle = "避免投屏内容触发翻译",
-                        checked = nowPlayingTranslationOn,
-                        onCheckedChange = {
-                            scope.launch { container.settingsStore.setSongTranslationNowPlaying(it) }
-                        },
-                    )
                 }
 
                 ios5Section("整库翻译") {

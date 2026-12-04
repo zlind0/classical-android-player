@@ -533,8 +533,6 @@ class SettingsStore(private val context: Context) {
         val SONG_INTRO_MAX_TOKENS_V2 = booleanPreferencesKey("song_intro_max_tokens_v2")
         /** 曲库翻译模式开关：跨页面、跨启动保持。 */
         val SONG_TRANSLATION_ENABLED = booleanPreferencesKey("song_translation_enabled")
-        /** 正在播放界面是否显示译文：默认关闭，避免投屏接收到的外部曲名被翻译。 */
-        val SONG_TRANSLATION_NOW_PLAYING = booleanPreferencesKey("song_translation_now_playing")
         /** 局域网翻译缓存同步：和同一局域网里的其他设备互相补齐译文。 */
         val SONG_TRANSLATION_LAN_SYNC = booleanPreferencesKey("song_translation_lan_sync")
         val AI_LOCAL_CONTEXT = stringPreferencesKey("ai_local_context_tokens")
@@ -872,17 +870,6 @@ class SettingsStore(private val context: Context) {
             .distinctUntilChanged()
     suspend fun setSongTranslationEnabled(v: Boolean) =
         context.dataStore.edit { it[Keys.SONG_TRANSLATION_ENABLED] = v }
-
-    /**
-     * 正在播放界面（播放页、Mini 条、横屏顶栏、队列、浮窗）是否显示译文。
-     * 默认关闭：投屏接收时屏幕上是被投内容的原始曲名，不应触发翻译。
-     */
-    val songTranslationNowPlaying: Flow<Boolean> =
-        context.dataStore.data.map { it[Keys.SONG_TRANSLATION_NOW_PLAYING] ?: false }
-            .distinctUntilChanged()
-
-    suspend fun setSongTranslationNowPlaying(v: Boolean) =
-        context.dataStore.edit { it[Keys.SONG_TRANSLATION_NOW_PLAYING] = v }
 
     val songTranslationLanSync: Flow<Boolean> =
         context.dataStore.data.map { it[Keys.SONG_TRANSLATION_LAN_SYNC] ?: true }
