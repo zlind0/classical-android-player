@@ -153,6 +153,28 @@ pub async fn list_books(state: State<'_, AppState>) -> CmdResult<Vec<BookDto>> {
 }
 
 #[tauri::command]
+pub async fn list_books_page(
+    state: State<'_, AppState>,
+    root_id: Option<i64>,
+    query: Option<String>,
+    offset: Option<i64>,
+    limit: Option<i64>,
+) -> CmdResult<crate::models::BookPage> {
+    let db = state.db.clone();
+    blocking(move || {
+        let conn = db.lock();
+        db::books_page(
+            &conn,
+            root_id,
+            query.as_deref().unwrap_or(""),
+            offset.unwrap_or(0),
+            limit.unwrap_or(100),
+        )
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn library_stats(state: State<'_, AppState>) -> CmdResult<LibraryStats> {
     let db = state.db.clone();
     blocking(move || {
@@ -308,6 +330,83 @@ pub fn reset_feed_rules(state: State<'_, AppState>) -> CmdResult<FeedRulesView> 
 }
 
 // ------------------------------------------------------------- ebook archives
+
+#[tauri::command]
+pub async fn preview_ebook_archive_dir(
+    path: String,
+) -> CmdResult<Vec<crate::ebook_archive::ArchiveLibraryPreview>> {
+    blocking(move || crate::ebook_archive::scan_archive_dir(std::path::Path::new(&path), 5)).await
+}
+
+#[tauri::command]
+pub async fn import_ebook_archive_dir(
+    state: State<'_, AppState>,
+    path: String,
+    compute_sha256: Option<bool>,
+) -> CmdResult<crate::ebook_archive::ArchiveImportSummary> {
+    let compute_sha256 = compute_sha256.unwrap_or(false);
+    let db = state.db.clone();
+    blocking(move || {
+        let previews = crate::ebook_archive::scan_archive_dir(std::path::Path::new(&path), 5)?;
+        let conn = db.lock();
+        let mut roots = Vec::new();
+        let mut imported_shards = 0usize;
+        for library in previews {
+            // Prefer the original source folder recorded inside the shard so
+            // the restored root can still be scanned/rebuilt later. Old
+            // archives have no such key, so fall back to the shard folder.
+            let root_path = library
+                .source_root_path
+                .as_deref()
+                .filter(|p| std::path::Path::new(p).is_dir())
+                .map(|p| p.to_string())
+                .unwrap_or_else(|| library.dir.clone());
+            let (root, created) =
+                db::ensure_book_root(&conn, &root_path, &library.library_name)?;
+
+            let mut records = Vec::with_capacity(library.shards.len());
+            for shard in &library.shards {
+                let sha256 = if compute_sha256 {
+                    crate::ebook_archive::sha256_file_hex(std::path::Path::new(
+                        &shard.file_path,
+                    ))?
+                } else {
+                    String::new()
+                };
+                records.push(crate::ebook_archive::ArchiveShardRecord {
+                    id: format!("{}:{}", library.group_id, shard.shard_index),
+                    root_id: root.id,
+                    group_id: library.group_id.clone(),
+                    shard_index: shard.shard_index,
+                    shard_total: library.shard_total,
+                    file_path: shard.file_path.clone(),
+                    file_name: shard.file_name.clone(),
+                    book_count: shard.book_count,
+                    readable_books: shard.readable_books,
+                    size_bytes: shard.size_bytes,
+                    sha256,
+                    built_at: shard.built_at,
+                });
+            }
+            imported_shards += records.len();
+            db::upsert_group_archives(&conn, root.id, &library.group_id, &records)?;
+            roots.push(crate::ebook_archive::ArchiveImportRoot {
+                root_id: root.id,
+                display_name: root.display_name,
+                path: root.path,
+                created,
+                shard_count: records.len(),
+                book_count: library.book_count,
+                missing_shards: library.missing_shards,
+            });
+        }
+        Ok(crate::ebook_archive::ArchiveImportSummary {
+            roots,
+            imported_shards,
+        })
+    })
+    .await
+}
 
 #[tauri::command]
 pub async fn list_ebook_archives(

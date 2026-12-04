@@ -1948,3 +1948,86 @@ input[type="range"]::-webkit-slider-thumb {
   font-size: 11.5px;
   color: var(--muted);
 }
+
+/* ------------------------------------------------------ archive restore UI */
+
+.restore-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.restore-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+}
+
+.restore-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.restore-card-path,
+.restore-card-meta {
+  font-size: 11.5px;
+  color: var(--muted-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.restore-card-warn {
+  font-size: 11.5px;
+  color: #b42342;
+}
+
+.restore-summary {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.notice.warn {
+  background: rgba(217, 45, 76, 0.06);
+  border-color: rgba(217, 45, 76, 0.2);
+  color: #b42342;
+}
+
+/* -------------------------------------------------------- books pagination */
+
+.book-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 4px 2px;
+  border-top: 1px solid var(--border);
+}
+
+.pager-info,
+.pager-page {
+  font-size: 11.5px;
+  color: var(--muted-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.pager-page {
+  min-width: 52px;
+  text-align: center;
+}
+
+.pager-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}

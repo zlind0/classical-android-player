@@ -20,7 +20,7 @@ use rusqlite::{params, Connection};
 use ego_tree::NodeRef;
 use scraper::{Html, Selector};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -1016,6 +1016,7 @@ impl ShardWriter {
         shard_index: i64,
         group_id: &str,
         root_id: i64,
+        root_path: &Path,
         library_name: &str,
         avif_max_px: u32,
         dict: Option<&[u8]>,
@@ -1053,6 +1054,10 @@ impl ShardWriter {
             }
             stmt.execute(params!["archive_group_id", group_id.as_bytes()])?;
             stmt.execute(params!["root_key", root_id.to_string().as_bytes()])?;
+            stmt.execute(params![
+                "source_root_path",
+                root_path.to_string_lossy().as_bytes()
+            ])?;
             stmt.execute(params!["library_name", library_name.as_bytes()])?;
             stmt.execute(params!["shard_index", shard_index.to_string().as_bytes()])?;
             stmt.execute(params!["shard_total", b"1".as_slice()])?;
@@ -1412,6 +1417,7 @@ where
         shard_index,
         &group_id,
         options.root_id,
+        &options.root_path,
         &options.library_name,
         options.avif_max_px,
         dict.as_deref(),
@@ -1495,6 +1501,7 @@ where
                         shard_index,
                         &group_id,
                         options.root_id,
+                        &options.root_path,
                         &options.library_name,
                         options.avif_max_px,
                         dict.as_deref(),
@@ -1560,6 +1567,292 @@ where
         failed,
         duration_ms: started.elapsed().as_millis() as i64,
     })
+}
+
+// ---------------------------------------------------------------------------
+// Restoring existing archives from disk
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveShardPreview {
+    pub file_path: String,
+    pub file_name: String,
+    pub shard_index: i64,
+    pub shard_total: i64,
+    pub book_count: i64,
+    pub readable_books: i64,
+    pub size_bytes: i64,
+    pub built_at: i64,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveLibraryPreview {
+    pub group_id: String,
+    pub library_name: String,
+    pub dir: String,
+    pub source_root_path: Option<String>,
+    pub shard_count: usize,
+    pub shard_total: i64,
+    pub missing_shards: Vec<i64>,
+    pub book_count: i64,
+    pub readable_books: i64,
+    pub size_bytes: i64,
+    pub built_at: i64,
+    pub shards: Vec<ArchiveShardPreview>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveImportRoot {
+    pub root_id: i64,
+    pub display_name: String,
+    pub path: String,
+    pub created: bool,
+    pub shard_count: usize,
+    pub book_count: i64,
+    pub missing_shards: Vec<i64>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveImportSummary {
+    pub roots: Vec<ArchiveImportRoot>,
+    pub imported_shards: usize,
+}
+
+struct ShardMeta {
+    group_id: String,
+    library_name: String,
+    source_root_path: Option<String>,
+    shard_index: i64,
+    shard_total: i64,
+    book_count: i64,
+    readable_books: i64,
+    built_at: i64,
+}
+
+fn read_archive_shard_meta(path: &Path) -> Result<ShardMeta> {
+    let conn = Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .with_context(|| format!("打开压缩分片失败: {}", path.display()))?;
+
+    let mut strings: HashMap<String, String> = HashMap::new();
+    {
+        let mut stmt = conn.prepare("SELECT key, value FROM meta")?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let key: String = row.get(0)?;
+            if key == "zstd_dict" {
+                continue;
+            }
+            let raw: Vec<u8> = row.get(1)?;
+            strings.insert(key, String::from_utf8_lossy(&raw).to_string());
+        }
+    }
+
+    if strings.get("magic").map(String::as_str) != Some("podbooks") {
+        return Err(anyhow!("不是 podbooks 压缩分片: {}", path.display()));
+    }
+
+    let count = |sql: &str| -> i64 { conn.query_row(sql, [], |row| row.get(0)).unwrap_or(0) };
+    let book_count = strings
+        .get("book_count")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or_else(|| count("SELECT COUNT(*) FROM books"));
+    let readable_books = strings
+        .get("readable_books")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or_else(|| count("SELECT COUNT(*) FROM books WHERE readable_chapters > 0"));
+    let built_at = strings
+        .get("built_at")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or_else(|| {
+            std::fs::metadata(path)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0)
+        });
+
+    let file_stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let parent_name = path
+        .parent()
+        .and_then(|p| p.file_name())
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+
+    Ok(ShardMeta {
+        group_id: strings
+            .get("archive_group_id")
+            .cloned()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(file_stem),
+        library_name: strings
+            .get("library_name")
+            .cloned()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(parent_name),
+        source_root_path: strings
+            .get("source_root_path")
+            .cloned()
+            .filter(|s| !s.trim().is_empty()),
+        shard_index: strings
+            .get("shard_index")
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(1),
+        shard_total: strings
+            .get("shard_total")
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(1),
+        book_count,
+        readable_books,
+        built_at,
+    })
+}
+
+struct LibraryAccumulator {
+    library_name: String,
+    dir: String,
+    source_root_path: Option<String>,
+    shards: Vec<ArchiveShardPreview>,
+}
+
+/// Scans a directory (recursively, up to `max_depth`) for `.podbooks.db`
+/// shards and reconstructs the library metadata stored inside each shard.
+/// Shards are grouped by `(parent directory, archive_group_id)` so one
+/// directory maps to one restorable library root.
+pub fn scan_archive_dir(dir: &Path, max_depth: usize) -> Result<Vec<ArchiveLibraryPreview>> {
+    if !dir.is_dir() {
+        return Err(anyhow!("目录不存在或不可访问: {}", dir.display()));
+    }
+
+    let mut grouped: BTreeMap<(String, String), LibraryAccumulator> = BTreeMap::new();
+    let mut skipped = 0usize;
+    let mut last_error: Option<anyhow::Error> = None;
+
+    for entry in WalkDir::new(dir)
+        .max_depth(max_depth.max(1))
+        .follow_links(false)
+        .into_iter()
+        .filter_map(|entry| entry.ok())
+    {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !name.ends_with(".podbooks.db") {
+            continue;
+        }
+        let parent = path.parent().unwrap_or(dir);
+        let size_bytes = entry.metadata().map(|m| m.len() as i64).unwrap_or(0);
+        let meta = match read_archive_shard_meta(path) {
+            Ok(meta) => meta,
+            Err(err) => {
+                skipped += 1;
+                last_error = Some(err);
+                continue;
+            }
+        };
+
+        let key = (
+            parent.to_string_lossy().to_string(),
+            meta.group_id.clone(),
+        );
+        let acc = grouped.entry(key).or_insert_with(|| LibraryAccumulator {
+            library_name: meta.library_name.clone(),
+            dir: parent.to_string_lossy().to_string(),
+            source_root_path: meta.source_root_path.clone(),
+            shards: Vec::new(),
+        });
+        if acc.library_name.is_empty() {
+            acc.library_name = meta.library_name.clone();
+        }
+        if acc.source_root_path.is_none() {
+            acc.source_root_path = meta.source_root_path.clone();
+        }
+        acc.shards.push(ArchiveShardPreview {
+            file_path: path.to_string_lossy().to_string(),
+            file_name: name.to_string(),
+            shard_index: meta.shard_index,
+            shard_total: meta.shard_total,
+            book_count: meta.book_count,
+            readable_books: meta.readable_books,
+            size_bytes,
+            built_at: meta.built_at,
+        });
+    }
+
+    if grouped.is_empty() {
+        if let Some(err) = last_error {
+            return Err(anyhow!("没有找到可还原的压缩书库：{err}"));
+        }
+        return Err(anyhow!("该目录下没有找到 .podbooks.db 压缩分片"));
+    }
+    if skipped > 0 {
+        eprintln!("[aurora] archive restore skipped {skipped} unreadable shard(s)");
+    }
+
+    let mut out = Vec::new();
+    for ((_, group_id), mut acc) in grouped {
+        acc.shards.sort_by_key(|s| s.shard_index);
+        acc.shards.dedup_by_key(|s| s.shard_index);
+        let shard_total = acc
+            .shards
+            .iter()
+            .map(|s| s.shard_total)
+            .max()
+            .unwrap_or(1)
+            .max(acc.shards.len() as i64);
+        let present: HashSet<i64> = acc.shards.iter().map(|s| s.shard_index).collect();
+        let missing_shards: Vec<i64> = (1..=shard_total)
+            .filter(|idx| !present.contains(idx))
+            .collect();
+        let book_count = acc.shards.iter().map(|s| s.book_count).sum();
+        let readable_books = acc.shards.iter().map(|s| s.readable_books).sum();
+        let size_bytes = acc.shards.iter().map(|s| s.size_bytes).sum();
+        let built_at = acc.shards.iter().map(|s| s.built_at).max().unwrap_or(0);
+        let library_name = if acc.library_name.trim().is_empty() {
+            Path::new(&acc.dir)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "压缩书库".to_string())
+        } else {
+            acc.library_name.trim().to_string()
+        };
+
+        out.push(ArchiveLibraryPreview {
+            group_id,
+            library_name,
+            dir: acc.dir,
+            source_root_path: acc.source_root_path,
+            shard_count: acc.shards.len(),
+            shard_total,
+            missing_shards,
+            book_count,
+            readable_books,
+            size_bytes,
+            built_at,
+            shards: acc.shards,
+        });
+    }
+
+    out.sort_by(|a, b| {
+        a.library_name
+            .cmp(&b.library_name)
+            .then_with(|| a.dir.cmp(&b.dir))
+    });
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -1760,5 +2053,110 @@ mod tests {
         }
         assert_eq!(total_books, 8);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restores_archives_from_a_directory_into_a_fresh_db() {
+        // Keep artifacts inside the project's gitignored tmp/ folder.
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tmp")
+            .join(format!("aurora_restore_test_{}", uuid::Uuid::new_v4()));
+        let src = dir.join("books");
+        let out = dir.join("out");
+        std::fs::create_dir_all(&src).unwrap();
+
+        for i in 0..4u8 {
+            write_test_epub(
+                &src.join(format!("book_{i}.epub")),
+                &format!("还原书籍 {i}"),
+                3,
+                i,
+            );
+        }
+
+        let summary = build_root_archive(
+            &ArchiveBuildOptions {
+                root_id: 42,
+                library_name: "还原书库".into(),
+                root_path: src.clone(),
+                output_dir: out.clone(),
+                shard_size_bytes: 120 * 1024,
+                avif_max_px: 400,
+                avif_quality: 60.0,
+                rebuild: true,
+            },
+            Arc::new(AtomicBool::new(false)),
+            |_| {},
+        )
+        .unwrap();
+        assert!(!summary.cancelled);
+        assert_eq!(summary.ok, 4);
+
+        let libraries = scan_archive_dir(&out, 5).unwrap();
+        assert_eq!(libraries.len(), 1);
+        let library = &libraries[0];
+        assert_eq!(library.group_id, summary.group_id);
+        assert_eq!(library.shard_count, summary.shards.len());
+        assert_eq!(library.shard_total, summary.shards.len() as i64);
+        assert!(library.missing_shards.is_empty());
+        assert_eq!(library.book_count, 4);
+        assert_eq!(
+            library.source_root_path.as_deref(),
+            Some(src.to_string_lossy().as_ref())
+        );
+
+        let db = crate::db::Db::open(&dir.join("library.db")).unwrap();
+        {
+            let conn = db.lock();
+            let (root, created) =
+                crate::db::ensure_book_root(&conn, &src.to_string_lossy(), "还原书库").unwrap();
+            assert!(created);
+
+            let records: Vec<ArchiveShardRecord> = library
+                .shards
+                .iter()
+                .map(|shard| ArchiveShardRecord {
+                    id: format!("{}:{}", library.group_id, shard.shard_index),
+                    root_id: root.id,
+                    group_id: library.group_id.clone(),
+                    shard_index: shard.shard_index,
+                    shard_total: library.shard_total,
+                    file_path: shard.file_path.clone(),
+                    file_name: shard.file_name.clone(),
+                    book_count: shard.book_count,
+                    readable_books: shard.readable_books,
+                    size_bytes: shard.size_bytes,
+                    sha256: String::new(),
+                    built_at: shard.built_at,
+                })
+                .collect();
+
+            crate::db::upsert_group_archives(&conn, root.id, &library.group_id, &records).unwrap();
+            assert_eq!(
+                crate::db::list_archives(&conn, Some(root.id)).unwrap().len(),
+                records.len()
+            );
+
+            // Restoring twice must not duplicate rows and must reuse the root.
+            crate::db::upsert_group_archives(&conn, root.id, &library.group_id, &records).unwrap();
+            let again = crate::db::list_archives(&conn, Some(root.id)).unwrap();
+            assert_eq!(again.len(), records.len());
+            assert!(again
+                .iter()
+                .all(|row| row.id == format!("{}:{}", library.group_id, row.shard_index)));
+
+            let (same_root, created_again) =
+                crate::db::ensure_book_root(&conn, &src.to_string_lossy(), "还原书库").unwrap();
+            assert!(!created_again);
+            assert_eq!(same_root.id, root.id);
+        }
+
+        // A missing shard is reported instead of silently ignored.
+        if summary.shards.len() > 1 {
+            std::fs::remove_file(&summary.shards[0].file_path).unwrap();
+            let partial = scan_archive_dir(&out, 5).unwrap();
+            assert_eq!(partial.len(), 1);
+            assert!(!partial[0].missing_shards.is_empty());
+        }
     }
 }

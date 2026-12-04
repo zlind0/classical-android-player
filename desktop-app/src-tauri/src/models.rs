@@ -184,6 +184,15 @@ pub struct BookDto {
     pub download_url: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookPage {
+    pub items: Vec<BookDto>,
+    pub total: i64,
+    pub offset: i64,
+    pub limit: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryStats {

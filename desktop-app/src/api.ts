@@ -256,6 +256,54 @@ export interface ArchiveBuildSummary {
   durationMs: number;
 }
 
+export interface ArchiveShardPreview {
+  filePath: string;
+  fileName: string;
+  shardIndex: number;
+  shardTotal: number;
+  bookCount: number;
+  readableBooks: number;
+  sizeBytes: number;
+  builtAt: number;
+}
+
+export interface ArchiveLibraryPreview {
+  groupId: string;
+  libraryName: string;
+  dir: string;
+  sourceRootPath: string | null;
+  shardCount: number;
+  shardTotal: number;
+  missingShards: number[];
+  bookCount: number;
+  readableBooks: number;
+  sizeBytes: number;
+  builtAt: number;
+  shards: ArchiveShardPreview[];
+}
+
+export interface ArchiveImportRoot {
+  rootId: number;
+  displayName: string;
+  path: string;
+  created: boolean;
+  shardCount: number;
+  bookCount: number;
+  missingShards: number[];
+}
+
+export interface ArchiveImportSummary {
+  roots: ArchiveImportRoot[];
+  importedShards: number;
+}
+
+export interface BookPage {
+  items: BookDto[];
+  total: number;
+  offset: number;
+  limit: number;
+}
+
 export const api = {
   getServerInfo: () => invoke<ServerInfo>("get_server_info"),
   listRoots: () => invoke<RootInfo[]>("list_roots"),
@@ -277,6 +325,8 @@ export const api = {
   musicLibrary: () => invoke<MusicLibrary>("music_library"),
   listAudiobooks: () => invoke<AudiobookDto[]>("list_audiobooks"),
   listBooks: () => invoke<BookDto[]>("list_books"),
+  listBooksPage: (rootId: number | null, query: string, offset: number, limit: number) =>
+    invoke<BookPage>("list_books_page", { rootId, query, offset, limit }),
   libraryStats: () => invoke<LibraryStats>("library_stats"),
   relayStatus: () => invoke<RelayStatus>("relay_status"),
   relayApplySettings: (settings: RelaySettings) =>
@@ -299,6 +349,10 @@ export const api = {
   resetFeedRules: () => invoke<FeedRules>("reset_feed_rules"),
   listEbookArchives: (rootId: number | null = null) =>
     invoke<ArchiveShardRecord[]>("list_ebook_archives", { rootId }),
+  previewEbookArchiveDir: (path: string) =>
+    invoke<ArchiveLibraryPreview[]>("preview_ebook_archive_dir", { path }),
+  importEbookArchiveDir: (path: string, computeSha256: boolean) =>
+    invoke<ArchiveImportSummary>("import_ebook_archive_dir", { path, computeSha256 }),
   startBuildEbookArchive: (
     rootId: number,
     shardSizeMb?: number,

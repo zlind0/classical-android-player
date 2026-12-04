@@ -111,6 +111,12 @@ CREATE TABLE IF NOT EXISTS books (
     scan_token INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_books_root ON books(root_id);
+-- Paginated desktop listing sorts by title; without these indexes SQLite has
+-- to sort the whole table on every page for 100k+ book roots.
+CREATE INDEX IF NOT EXISTS idx_books_title
+    ON books(title COLLATE NOCASE, rel_path COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_books_root_title
+    ON books(root_id, title COLLATE NOCASE, rel_path COLLATE NOCASE);
 
 CREATE TABLE IF NOT EXISTS art (
     key  TEXT PRIMARY KEY,
@@ -412,6 +418,17 @@ fn migrate(conn: &Connection) -> Result<()> {
     if version < 7 {
         conn.execute_batch(ARCHIVE_SCHEMA)?;
         conn.pragma_update(None, "user_version", 7)?;
+    }
+    let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version < 8 {
+        // Keep the paginated books tab fast on existing databases.
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_books_title
+                 ON books(title COLLATE NOCASE, rel_path COLLATE NOCASE);
+             CREATE INDEX IF NOT EXISTS idx_books_root_title
+                 ON books(root_id, title COLLATE NOCASE, rel_path COLLATE NOCASE);",
+        )?;
+        conn.pragma_update(None, "user_version", 8)?;
     }
     Ok(())
 }
@@ -1200,6 +1217,91 @@ fn books_with(conn: &Connection, filter: &str) -> Result<Vec<BookDto>> {
         out.push(row?);
     }
     Ok(out)
+}
+
+/// Server-side paginated book listing. Used by the desktop books tab, which
+/// must stay responsive for roots holding hundreds of thousands of books.
+pub fn books_page(
+    conn: &Connection,
+    root_id: Option<i64>,
+    query: &str,
+    offset: i64,
+    limit: i64,
+) -> Result<BookPage> {
+    let offset = offset.max(0);
+    let limit = limit.clamp(1, 500);
+
+    let mut filter = String::new();
+    let mut values: Vec<rusqlite::types::Value> = Vec::new();
+    if let Some(root_id) = root_id {
+        filter.push_str(" AND b.root_id = ?");
+        values.push(rusqlite::types::Value::Integer(root_id));
+    }
+    let search = query.trim();
+    if !search.is_empty() {
+        let escaped = search
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let like = format!("%{escaped}%");
+        filter.push_str(
+            " AND (b.title LIKE ? ESCAPE '\\' OR b.author LIKE ? ESCAPE '\\' \
+             OR b.rel_path LIKE ? ESCAPE '\\')",
+        );
+        for _ in 0..3 {
+            values.push(rusqlite::types::Value::Text(like.clone()));
+        }
+    }
+
+    let total: i64 = conn.query_row(
+        &format!("SELECT COUNT(*) FROM books b WHERE 1=1{filter}"),
+        rusqlite::params_from_iter(values.iter()),
+        |row| row.get(0),
+    )?;
+
+    let sql = format!(
+        "SELECT b.path, b.root_id, b.rel_path, b.title, b.author, b.size, b.format,
+                b.has_cover, b.meta_scanned
+         FROM books b WHERE 1=1{filter}
+         ORDER BY b.title COLLATE NOCASE, b.rel_path COLLATE NOCASE
+         LIMIT ? OFFSET ?"
+    );
+    let mut page_values = values;
+    page_values.push(rusqlite::types::Value::Integer(limit));
+    page_values.push(rusqlite::types::Value::Integer(offset));
+
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(rusqlite::params_from_iter(page_values.iter()), |row| {
+        let path: String = row.get(0)?;
+        let has_cover: i64 = row.get(7)?;
+        Ok(BookDto {
+            cover_url: if has_cover != 0 {
+                Some(format!("/media/cover?kind=ebook&key={}", encode(&path)))
+            } else {
+                None
+            },
+            download_url: format!("/media/ebook?path={}", encode(&path)),
+            path,
+            root_id: row.get(1)?,
+            rel_path: row.get(2)?,
+            title: row.get(3)?,
+            author: row.get(4)?,
+            size: row.get(5)?,
+            format: row.get(6)?,
+            has_cover: has_cover != 0,
+            meta_scanned: row.get::<_, i64>(8)? != 0,
+        })
+    })?;
+    let mut items = Vec::new();
+    for row in rows {
+        items.push(row?);
+    }
+    Ok(BookPage {
+        items,
+        total,
+        offset,
+        limit,
+    })
 }
 
 pub fn stats(conn: &Connection) -> Result<LibraryStats> {
@@ -2064,6 +2166,99 @@ pub fn delete_root_archives(conn: &Connection, root_id: i64) -> Result<Vec<Strin
     }
     bump_library_version(conn)?;
     Ok(paths)
+}
+
+/// Reuses an existing book root for `path`, or creates one. Used when
+/// restoring compressed archives from disk: restoring the same folder twice
+/// must attach to the same root instead of failing on the path uniqueness
+/// constraint.
+pub fn ensure_book_root(
+    conn: &Connection,
+    path: &str,
+    display_name: &str,
+) -> Result<(RootInfo, bool)> {
+    let raw = PathBuf::from(path);
+    if !raw.is_dir() {
+        return Err(anyhow!("目录不存在或不可访问: {path}"));
+    }
+    let canonical = raw
+        .canonicalize()
+        .with_context(|| format!("无法解析目录路径: {path}"))?
+        .to_string_lossy()
+        .to_string();
+
+    if let Some(id) = conn
+        .query_row(
+            "SELECT id FROM roots WHERE path = ?1 AND kind = ?2",
+            params![canonical, KIND_BOOK],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()?
+    {
+        return Ok((get_root(conn, id)?, false));
+    }
+
+    let name = display_name.trim();
+    let name = if name.is_empty() {
+        Path::new(&canonical)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| canonical.clone())
+    } else {
+        name.to_string()
+    };
+
+    conn.execute(
+        "INSERT INTO roots(path, kind, music_mode, fast_scan, display_name, created_at)
+         VALUES (?1, ?2, NULL, 0, ?3, ?4)",
+        params![canonical, KIND_BOOK, name, now_ms()],
+    )?;
+    let id = conn.last_insert_rowid();
+    bump_library_version(conn)?;
+    Ok((get_root(conn, id)?, true))
+}
+
+/// Replaces the archive rows of one archive group without touching shard
+/// files on disk. Restoring is idempotent: rows are keyed by
+/// `{group_id}:{shard_index}` and re-importing the same folder rewrites them.
+pub fn upsert_group_archives(
+    conn: &Connection,
+    root_id: i64,
+    group_id: &str,
+    shards: &[crate::ebook_archive::ArchiveShardRecord],
+) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "DELETE FROM ebook_archives WHERE root_id = ?1 AND group_id = ?2",
+        params![root_id, group_id],
+    )?;
+    {
+        let mut stmt = tx.prepare(
+            "INSERT OR REPLACE INTO ebook_archives(
+                id, root_id, group_id, shard_index, shard_total, file_path, file_name,
+                book_count, readable_books, size_bytes, sha256, built_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        )?;
+        for s in shards {
+            stmt.execute(params![
+                s.id,
+                root_id,
+                group_id,
+                s.shard_index,
+                s.shard_total,
+                s.file_path,
+                s.file_name,
+                s.book_count,
+                s.readable_books,
+                s.size_bytes,
+                s.sha256,
+                s.built_at,
+            ])?;
+        }
+    }
+    tx.commit()?;
+    bump_library_version(conn)?;
+    Ok(())
 }
 
 /// Debug helper used by the scan pipeline to keep album cover keys stable.

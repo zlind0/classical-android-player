@@ -9,9 +9,9 @@ import {
   onScanDone,
   onScanProgress,
   type ArchiveBuildProgress,
+  type ArchiveLibraryPreview,
   type ArchiveShardRecord,
   type AudiobookDto,
-  type BookDto,
   type LibraryStats,
   type MusicLibrary,
   type MusicMode,
@@ -25,6 +25,7 @@ import {
 import { AddRootDialog } from "./components/AddRootDialog";
 import { AudiobooksView } from "./components/AudiobooksView";
 import { BooksView } from "./components/BooksView";
+import { RestoreArchiveDialog } from "./components/RestoreArchiveDialog";
 import { HeadphonesIcon, MusicIcon, BookIcon, RefreshIcon, RulesIcon, ServerIcon } from "./components/Icons";
 import { FeedRulesPanel } from "./components/FeedRulesPanel";
 import { MusicView } from "./components/MusicView";
@@ -51,7 +52,6 @@ export default function App() {
   const [stats, setStats] = useState<LibraryStats | null>(null);
   const [library, setLibrary] = useState<MusicLibrary | null>(null);
   const [audiobooks, setAudiobooks] = useState<AudiobookDto[]>([]);
-  const [books, setBooks] = useState<BookDto[]>([]);
   const [archives, setArchives] = useState<ArchiveShardRecord[]>([]);
   const [archiveProgress, setArchiveProgress] = useState<Record<number, ArchiveBuildProgress>>({});
   const [buildingRoots, setBuildingRoots] = useState<Record<number, boolean>>({});
@@ -71,6 +71,16 @@ export default function App() {
   const [addBusy, setAddBusy] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
 
+  const [restorePreview, setRestorePreview] = useState<{
+    dir: string;
+    libraries: ArchiveLibraryPreview[];
+  } | null>(null);
+  const [restoreBusy, setRestoreBusy] = useState(false);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
+  const [restoreSha, setRestoreSha] = useState<boolean>(
+    () => localStorage.getItem("aurora.archiveComputeSha") === "1",
+  );
+
   const [player, setPlayer] = useState<PlayerState | null>(null);
   const [showRelay, setShowRelay] = useState(false);
   const [showFeedRules, setShowFeedRules] = useState(false);
@@ -80,20 +90,18 @@ export default function App() {
 
   const refresh = useCallback(async () => {
     try {
-      const [nextRoots, nextStats, nextLibrary, nextAudiobooks, nextBooks, nextArchives] =
+      const [nextRoots, nextStats, nextLibrary, nextAudiobooks, nextArchives] =
         await Promise.all([
           api.listRoots(),
           api.libraryStats(),
           api.musicLibrary(),
           api.listAudiobooks(),
-          api.listBooks(),
           api.listEbookArchives(),
         ]);
       setRoots(nextRoots);
       setStats(nextStats);
       setLibrary(nextLibrary);
       setAudiobooks(nextAudiobooks);
-      setBooks(nextBooks);
       setArchives(nextArchives);
       setError(null);
     } catch (err) {
@@ -114,6 +122,9 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem("aurora.rootFilter", rootFilter === null ? "" : String(rootFilter));
   }, [rootFilter]);
+  useEffect(() => {
+    localStorage.setItem("aurora.archiveComputeSha", restoreSha ? "1" : "0");
+  }, [restoreSha]);
 
   useEffect(() => {
     if (rootFilter !== null && loaded && !roots.some((root) => root.id === rootFilter)) {
@@ -325,6 +336,44 @@ export default function App() {
     }
   };
 
+  const pickRestoreArchive = async () => {
+    setRestoreError(null);
+    try {
+      const selected = await open({
+        directory: true,
+        multiple: false,
+        title: "选择存放 .podbooks.db 压缩分片的目录",
+        defaultPath: localStorage.getItem("aurora.archiveRestoreDir") ?? undefined,
+      });
+      if (typeof selected !== "string") return;
+      localStorage.setItem("aurora.archiveRestoreDir", selected);
+      const libraries = await api.previewEbookArchiveDir(selected);
+      setRestorePreview({ dir: selected, libraries });
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const confirmRestoreArchive = async () => {
+    if (!restorePreview) return;
+    setRestoreBusy(true);
+    setRestoreError(null);
+    try {
+      const summary = await api.importEbookArchiveDir(restorePreview.dir, restoreSha);
+      setRestorePreview(null);
+      await refresh();
+      const missing = summary.roots.reduce((sum, root) => sum + root.missingShards.length, 0);
+      showToast(
+        `已还原 ${summary.roots.length} 个压缩书库 · ${summary.importedShards} 个分片` +
+          (missing ? ` · ${missing} 个分片缺失` : ""),
+      );
+    } catch (err) {
+      setRestoreError(String(err));
+    } finally {
+      setRestoreBusy(false);
+    }
+  };
+
   const play = (queue: PlayItem[], index: number) => {
     setPlayer({ queue, index });
     setPlayToken((token) => token + 1);
@@ -439,17 +488,18 @@ export default function App() {
             />
           ) : (
             <BooksView
-              books={books}
               bookRoots={roots.filter((r) => r.kind === "book")}
               archives={archives}
               archiveProgress={archiveProgress}
               buildingRoots={buildingRoots}
               baseUrl={info?.baseUrl ?? ""}
               rootId={rootFilter}
+              refreshKey={stats?.libraryVersion ?? 0}
               onBuildArchive={buildArchive}
               onCancelArchive={cancelArchive}
               onDeleteArchive={deleteArchive}
               onRevealArchive={revealArchive}
+              onRestoreArchive={pickRestoreArchive}
             />
           )}
         </div>
@@ -489,6 +539,24 @@ export default function App() {
             }
           }}
           onSubmit={submitRoot}
+        />
+      )}
+
+      {restorePreview && (
+        <RestoreArchiveDialog
+          dir={restorePreview.dir}
+          libraries={restorePreview.libraries}
+          busy={restoreBusy}
+          error={restoreError}
+          computeSha256={restoreSha}
+          onToggleSha={setRestoreSha}
+          onCancel={() => {
+            if (!restoreBusy) {
+              setRestorePreview(null);
+              setRestoreError(null);
+            }
+          }}
+          onConfirm={confirmRestoreArchive}
         />
       )}
 
