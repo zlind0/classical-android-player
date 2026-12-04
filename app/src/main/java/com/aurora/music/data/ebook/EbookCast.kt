@@ -12,6 +12,7 @@ import com.aurora.music.data.cast.CastHttp
 import com.aurora.music.data.cast.CastIdentity
 import com.aurora.music.data.cast.CastOffer
 import com.aurora.music.data.cast.CastSenderState
+import com.aurora.music.data.llm.SongTranslationController
 import com.aurora.music.model.Song
 import com.google.gson.Gson
 import java.io.BufferedOutputStream
@@ -40,6 +41,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 // 电子书投屏：手机当遥控器，网页 / HDMI 显示整本书的“大屏排版”。
@@ -284,6 +286,11 @@ class EbookCastController(
     /** App 默认封面（PNG 编码）缓存。 */
     @Volatile private var defaultArtBytes: ByteArray? = null
     @Volatile private var displayPrefs = EbookCastDisplayPrefs()
+    /**
+     * 网页投屏的标题/艺人/专辑译文查询：只读曲名翻译缓存，未命中返回 null（保持原文）。
+     * 投屏页面不能因为出现新曲目就发起 LLM 请求。
+     */
+    @Volatile private var translateText: ((String) -> String?)? = null
     @Volatile private var templateBytes: ByteArray? = null
     @Volatile private var fontBytes: ByteArray? = null
     @Volatile private var fontCacheKey: String = ""
@@ -800,6 +807,28 @@ class EbookCastController(
     }
 
     /**
+     * 注入曲名翻译缓存：网页投屏显示标题、艺人、专辑和当前清单时只查缓存，
+     * 命中就显示译文，没命中保持原文，绝不入队或请求模型。
+     *
+     * 翻译总开关或缓存变化时只推进 queueGen，让网页下一轮 /state 发现后重拉一次
+     * /queue；正在播放的标题则在下一次 /state 轮询时自然刷新。
+     */
+    fun attachSongTranslation(controller: SongTranslationController) {
+        translateText = { text ->
+            if (controller.enabled.value) controller.peek(text) else null
+        }
+        scope.launch {
+            combine(controller.enabled, controller.translations) { _, _ -> }.collect {
+                if (queue.isNotEmpty()) queueGen += 1
+            }
+        }
+    }
+
+    /** 缓存命中返回译文，否则原文；不触发任何翻译请求。 */
+    private fun translated(text: String): String =
+        translateText?.invoke(text) ?: text
+
+    /**
      * 当前播放清单（播放页 / 阅读页的音乐气泡同源）。id 列表没变就不再重发，
      * 只更新序号：网页端靠 /state 的 queueIndex 高亮当前曲。
      */
@@ -933,9 +962,9 @@ class EbookCastController(
             preamp = if (webAudioActive) displayPrefs.webPreamp.coerceIn(0f, 1f) else 1f,
             music = WireMusic(
                 id = m.id,
-                title = m.title,
-                artist = m.artist,
-                album = m.album,
+                title = translated(m.title),
+                artist = translated(m.artist),
+                album = translated(m.album),
                 durationMs = m.durationMs,
                 positionMs = extrapolatedPositionMs(m),
                 playing = m.playing,
@@ -975,7 +1004,13 @@ class EbookCastController(
         val wire = WireQueue(
             gen = queueGen,
             tracks = queue.map {
-                WireQueueTrack(it.id, it.title, it.artist, it.album, it.durationMs)
+                WireQueueTrack(
+                    it.id,
+                    translated(it.title),
+                    translated(it.artist),
+                    translated(it.album),
+                    it.durationMs,
+                )
             },
         )
         return gson.toJson(wire).toByteArray(Charsets.UTF_8)

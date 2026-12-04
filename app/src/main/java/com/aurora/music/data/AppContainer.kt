@@ -384,6 +384,12 @@ class AppContainer(context: Context) {
         songTranslationDb,
         songTranslationLog,
     )
+
+    init {
+        // 网页投屏只查翻译缓存，不因网页出现新曲目而触发 LLM 请求。
+        ebookCast.attachSongTranslation(songTranslation)
+    }
+
     // 局域网翻译缓存同步：发现同网段其他 nostalgiaPod 后，条目数不一致就整库拉取并合并。
     // 放在 songTranslation 之后，才能拿到当前目标语言和写库后的内存刷新入口。
     val translationLanSync = com.aurora.music.data.llm.TranslationLanSync(
