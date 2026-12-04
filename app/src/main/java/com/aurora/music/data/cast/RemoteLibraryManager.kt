@@ -880,6 +880,8 @@ class RemoteLibraryManager(
                     albumId = d.albumId.ifBlank { s.albumId },
                     artworkUrl = d.artworkUrl.ifBlank { s.artworkUrl },
                     durationSec = d.durationSec.takeIf { it > 0 } ?: s.durationSec,
+                    clipStartMs = if (d.clipStartMs == 0L && d.clipEndMs == 0L) s.clipStartMs else d.clipStartMs,
+                    clipEndMs = if (d.clipStartMs == 0L && d.clipEndMs == 0L) s.clipEndMs else d.clipEndMs,
                 )
             } ?: s
         } + downloaded.filter { it.id !in baseIds }
@@ -1931,11 +1933,14 @@ class RemoteLibraryManager(
             .filter { it in queueIds.indices }
             .mapNotNull { songsById[queueIds[it]] }
             .filter { RemoteUrls.isRemoteStream(it.streamUrl) }
-        val urls = window.map { it.streamUrl }
+        val urls = window.map { it.streamUrl }.distinct()
         scope.launch {
             window.forEachIndexed { i, song ->
-                // 当前与下一首抢先；上一首已经缓存则跳过
-                if (i >= 1) RemoteMediaCache.prefetch(song.streamUrl)
+                // 章节曲目可能指向百 MB 大文件：跳过整文件后台预取，由播放器按需缓存区间；
+                // 普通单曲保持当前与下一首抢先预取。
+                if (i >= 1 && song.clipStartMs == 0L && song.clipEndMs == 0L) {
+                    RemoteMediaCache.prefetch(song.streamUrl)
+                }
             }
             RemoteMediaCache.retainMusic(urls)
         }
@@ -2289,7 +2294,7 @@ class RemoteLibraryManager(
             // 共享一个封面缓存键，切网后整张专辑都不用重新下载，预取也只需取一次。
             val artIdByGroup = HashMap<String, String>()
             payload.music.filter { it.hasArt && it.id.isNotBlank() }.forEach { t ->
-                artIdByGroup.getOrPut(artGroupKey(t)) { t.id }
+                artIdByGroup.getOrPut(artGroupKey(t)) { t.mediaKey }
             }
             // path 只参与本地同款排序，构造完播放用 Song 后会清空，避免被当成真实文件路径。
             val rawSongs = payload.music.filter { it.id.isNotBlank() }.map { t ->
@@ -2315,14 +2320,16 @@ class RemoteLibraryManager(
                         RemoteArtCache.cachedOrRemote(context, sid, "songart|$artId", remoteArt)
                     },
                     durationSec = t.durationSec,
-                    // 虚拟 URL：局域网/中继切换时地址不变，播放缓存不会失效。
-                    streamUrl = RemoteUrls.music(sid, t.id),
+                    // 虚拟 URL：使用共享 mediaKey，同文件多章与局域网/中继切换共用一份缓存。
+                    streamUrl = RemoteUrls.music(sid, t.mediaKey),
                     albumId = t.albumId,
                     artistId = t.artistId,
                     trackNumber = t.trackNumber,
                     discNumber = t.discNumber,
                     path = t.path,
                     accent = accentFor(id),
+                    clipStartMs = t.startMs,
+                    clipEndMs = t.endMs,
                 )
             }
             val comparator = albumTrackComparator(payload.musicPathOrder)
@@ -2381,7 +2388,7 @@ internal fun filterWireForCache(wire: RemoteLibraryWire, ids: Set<String>): Remo
     fun has(kind: String, key: String): Boolean =
         key.isNotBlank() && ids.contains(RelayFileId.hex(RelayFileId.of(kind, key)))
 
-    val music = wire.music.filter { has("music", it.id) }
+    val music = wire.music.filter { has("music", it.mediaKey) }
     val ebooks = wire.ebooks.filter { has("ebook", it.path) }
     // 有声书：只要还有任一章节完整缓存就保留整本（章节索引不能变），
     // 未缓存章节由 songsForAudiobook 的 available 标灰。

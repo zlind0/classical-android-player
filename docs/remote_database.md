@@ -276,6 +276,9 @@ X-Aurora-Device: 1
 | `hasArt` | boolean | 否 | 是否有封面可请求 |
 | `mergeTitles` | boolean | 否 | 该曲目所在库是否允许“曲名合成” |
 | `path` | string | 否 | 仅用于排序；客户端不得把它当成本地可读路径 |
+| `startMs` | long | 否 | 章节起始毫秒偏移（`0` 或缺省表示从文件头播放） |
+| `endMs` | long | 否 | 章节结束毫秒偏移（`0` 或缺省表示播到文件尾） |
+| `mediaId` | string | 否 | 共享物理介质键；整轨/多章拆分文件各曲目共用的媒体流与封面请求键（缺省回退 `id`） |
 
 客户端聚合规则：
 
@@ -288,13 +291,16 @@ X-Aurora-Device: 1
 
 ```text
 musicPathOrder == true（FILE 栈）:
-    按 path 小写升序
+    1. path 小写升序
+    2. startMs 升序（同一多章文件内按起始偏移排列）
+    3. trackNumber（0 视为 Int.MAX）
 
 musicPathOrder == false（MEDIA 栈）:
     1. discNumber（0 视为 Int.MAX）
     2. trackNumber（0 视为 Int.MAX）
-    3. title 小写升序
-    4. path 文件名小写升序
+    3. startMs 升序
+    4. title 小写升序
+    5. path 文件名小写升序
 ```
 
 这是共享函数 `albumTrackComparator(pathFirst)` 的行为，本地库、远程资料库和扫描预计算都使用同一份。
@@ -421,13 +427,15 @@ GET /library/ebook/search?rootKey=12&q=三体&limit=100
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `path` | string | 章节文件路径，同时作为 `/media/audiobook?path=` 的 key |
+| `path` | string | 章节文件路径，同时作为 `/media/audiobook?path=` 的 key（同一多章文件多章共用） |
 | `title` | string | 章节标题 |
 | `trackNumber` | int | 章节序号；`0` 表示未知 |
 | `durationSec` | int | 时长，秒 |
 | `size` | long | 字节数 |
+| `startMs` | long | 章节起始毫秒偏移（`0` 或缺省表示从文件头播放） |
+| `endMs` | long | 章节结束毫秒偏移（`0` 或缺省表示播到文件尾） |
 
-服务端已经按“trackNumber 优先、缺失沉底，其次 path 自然序”排好；客户端按返回顺序播放即可。
+服务端已经按“trackNumber 优先、缺失沉底，其次 path 自然序，同文件按 startMs 升序”排好；客户端按返回顺序播放即可。
 
 ---
 
@@ -435,11 +443,11 @@ GET /library/ebook/search?rootKey=12&q=三体&limit=100
 
 所有媒体接口都是只读 GET。参数值必须 URL 编码（UTF-8）。
 
-### 5.1 `GET /media/music?id=<track id>`
+### 5.1 `GET /media/music?id=<track id or mediaId>`
 
 返回音乐文件字节流。
 
-- `id`：`music[].id` 原样 URL 编码。
+- `id`：优先使用 `music[].mediaId`（缺省时使用 `music[].id`），原样 URL 编码。`/media/songart?id=` 同样接受 `mediaId` 或 `id`。
 - 支持 `Range: bytes=...`。
 - 支持 `200` 和 `206`。
 - Range 非法返回 `416`，并带 `Content-Range: bytes */<total>`。

@@ -97,6 +97,8 @@ data class EbookCastMusic(
     val playing: Boolean = false,
     val hasAudio: Boolean = false,
     val hasArt: Boolean = false,
+    val clipStartMs: Long = 0L,
+    val clipEndMs: Long = 0L,
 )
 
 /** 当前播放清单里的一首歌（网页端“当前清单”只读展示）。 */
@@ -129,6 +131,8 @@ private data class WireMusic(
     val positionMs: Long,
     val playing: Boolean,
     val hasArt: Boolean,
+    val clipStartMs: Long = 0L,
+    val clipEndMs: Long = 0L,
 )
 
 private data class WireState(
@@ -882,6 +886,8 @@ class EbookCastController(
             // 本地文件或局域网远程直链都算“有音频”，否则投屏时不会静音本机。
             hasAudio = path != null || remoteUrl != null,
             hasArt = artUri != null,
+            clipStartMs = song.clipStartMs,
+            clipEndMs = song.clipEndMs,
         )
         syncAudioRoute()
     }
@@ -934,6 +940,8 @@ class EbookCastController(
                 positionMs = extrapolatedPositionMs(m),
                 playing = m.playing,
                 hasArt = m.hasArt,
+                clipStartMs = m.clipStartMs,
+                clipEndMs = m.clipEndMs,
             ),
             hasBook = hasBook,
             queueGen = queueGen,

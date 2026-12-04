@@ -25,11 +25,20 @@ class RootScanner(
     private val checkpoints: ScanCheckpoints = ScanCheckpoints(context),
 ) {
     // Cancellation is cooperative via the caller's coroutine scope.
-    suspend fun scan(root: MusicRoot, onProgress: (ScanProgress) -> Unit = {}) =
-        withContext(Dispatchers.IO) { runScan(root, onProgress) }
+    suspend fun scan(
+        root: MusicRoot,
+        forceFull: Boolean = false,
+        onProgress: (ScanProgress) -> Unit = {},
+    ) = withContext(Dispatchers.IO) { runScan(root, forceFull, onProgress) }
 
-    private suspend fun kotlinx.coroutines.CoroutineScope.runScan(root: MusicRoot, onProgress: (ScanProgress) -> Unit) {
-        val previous = store.readIndex(root.id).associateBy { it.path }
+    private suspend fun kotlinx.coroutines.CoroutineScope.runScan(
+        root: MusicRoot,
+        forceFull: Boolean,
+        onProgress: (ScanProgress) -> Unit,
+    ) {
+        if (forceFull) checkpoints.clear(root.id)
+        val previous: Map<String, List<ScannedTrack>> =
+            if (forceFull) emptyMap() else store.readIndex(root.id).groupBy { it.path }
         val out = Collections.synchronizedList(ArrayList<ScannedTrack>(previous.size))
         val added = AtomicInteger(0)
         val updated = AtomicInteger(0)
@@ -50,10 +59,10 @@ class RootScanner(
             if (System.currentTimeMillis() - lastEmitMs >= 200) emit(current)
         }
 
-        // 断点续扫：上次每 200 个落盘的已扫结果。path+size+mtime 三元一致才复用，
+        // 断点续扫：上次每 200 个落盘的已扫结果。path+size+mtime+cue 一致才复用，
         // 文件变化/删除的条目在循环里自然落选，最终写库时不会残留。
         var checkpointBase: List<ScannedTrack> = emptyList()
-        var checkByPath: Map<String, ScannedTrack> = emptyMap()
+        var checkByPath: Map<String, List<ScannedTrack>> = emptyMap()
         // 本次新扫出的结果（参与落盘累积）；checkpointBase 只读不写
         val fresh = Collections.synchronizedList(ArrayList<ScannedTrack>())
         val checkpointMutex = kotlinx.coroutines.sync.Mutex()
@@ -99,14 +108,20 @@ class RootScanner(
             // 确定性顺序：断点续扫的进度含义才稳定，多次扫描的 done/total 可比
             files.sortBy { runCatching { it.canonicalPath }.getOrDefault(it.absolutePath).lowercase() }
             total = files.size
+            // 按目录索引同目录 `.cue`（每目录最多列一次），供 Stage B 快速匹配。
+            val cueByAudioPath = HashMap<String, ChapterSet>()
+            files.groupBy { it.parentFile }.forEach { (dir, group) ->
+                if (dir != null) cueByAudioPath.putAll(CueParser.indexDirectory(dir, group))
+            }
             // 读断点：root 路径变了（换盘/换目录复用 id 极少见）则丢弃，避免张冠李戴
-            val loaded = checkpoints.load(root.id)?.takeIf { it.rootPath == root.rootPath }
+            val loaded = if (forceFull) null else checkpoints.load(root.id)?.takeIf { it.rootPath == root.rootPath }
             checkpointBase = loaded?.completed.orEmpty()
-            checkByPath = checkpointBase.associateBy { it.path }
-            // 断点里短时长（规则后加的）这次起不再收录，直接过滤
-            if (checkByPath.isNotEmpty()) {
-                checkpointBase = checkpointBase.filter { it.durationSec >= MIN_TRACK_DURATION_SEC }
-                checkByPath = checkpointBase.associateBy { it.path }
+            if (checkpointBase.isNotEmpty()) {
+                // 单文件行保留 >= MIN_TRACK_DURATION_SEC，多章行整组保留。
+                checkpointBase = checkpointBase.groupBy { it.path }.values
+                    .filter { g -> g.size >= 2 || (g.firstOrNull()?.durationSec ?: 0) >= MIN_TRACK_DURATION_SEC }
+                    .flatten()
+                checkByPath = checkpointBase.groupBy { it.path }
             }
             emit("")
 
@@ -124,41 +139,91 @@ class RootScanner(
                             val path = runCatching { f.canonicalPath }.getOrDefault(f.absolutePath)
                             val size = runCatching { f.length() }.getOrDefault(-1L)
                             val mtime = runCatching { f.lastModified() }.getOrDefault(0L)
-                            val old = previous[path]
-                            // hasEmbedded 未知（老数据迁移而来）也强制重读一次，补上内嵌图标记
-                            if (old != null && old.hasEmbedded != null && old.size == size && old.lastModified == mtime && old.available) {
-                                // 未变更文件直接复用，但短时长（<10s，含老数据里的 0）这次起不再收录
-                                if (old.durationSec >= MIN_TRACK_DURATION_SEC) {
-                                    out.add(old)
-                                }
+                            val cueSet = cueByAudioPath[path]
+                            val expectedCuePath = cueSet?.cuePath.orEmpty()
+                            val expectedCueMtime = cueSet?.cueMtime ?: 0L
+                            val oldList = previous[path]
+                            // hasEmbedded 未知（老数据迁移而来）或 cue 变更时强制重读
+                            val oldReusable = oldList != null && oldList.isNotEmpty() && oldList.all {
+                                it.hasEmbedded != null && it.size == size && it.lastModified == mtime &&
+                                    it.available && it.cuePath == expectedCuePath && it.cueMtime == expectedCueMtime
+                            } && (oldList.size >= 2 || oldList[0].durationSec >= MIN_TRACK_DURATION_SEC)
+                            if (oldReusable) {
+                                out.addAll(oldList!!)
                             } else {
                                 // 断点命中：上次已扫且未变更，直接复用，不再读标签
-                                val ck = checkByPath[path]
-                                if (ck != null && ck.size == size && ck.lastModified == mtime && ck.available &&
-                                    ck.durationSec >= MIN_TRACK_DURATION_SEC
-                                ) {
-                                    out.add(ck)
+                                val ckList = checkByPath[path]
+                                val ckReusable = ckList != null && ckList.isNotEmpty() && ckList.all {
+                                    it.size == size && it.lastModified == mtime && it.available &&
+                                        it.cuePath == expectedCuePath && it.cueMtime == expectedCueMtime
+                                } && (ckList.size >= 2 || ckList[0].durationSec >= MIN_TRACK_DURATION_SEC)
+                                if (ckReusable) {
+                                    out.addAll(ckList!!)
                                 } else {
                                     // 单文件超时即放弃（走文件名兜底），坏文件不阻塞整库。
                                     // 同一次 MMR 会话里顺手把内嵌图存进 track_art 缓存，供单曲/专辑封面用。
                                     val meta = withTimeoutOrNull(META_TIMEOUT_MS) { readMetadata(f) } ?: fallback(f)
-                                    // 短时长（<10s，含读不到时长的 0）直接忽略，不入库
-                                    if (meta.durationSec >= MIN_TRACK_DURATION_SEC) {
+                                    val fileDurSec = (meta.durationMs / 1000L).toInt().coerceAtLeast(0)
+                                    // 短时长（<10s，含读不到时长的 0）直接忽略；按整文件过滤，绝不按单章过滤
+                                    if (fileDurSec >= MIN_TRACK_DURATION_SEC) {
                                         val codec = withTimeoutOrNull(CODEC_TIMEOUT_MS) { sniffCodec(f) }.orEmpty()
                                         val songId = "file:$path"
                                         val artMd5 = meta.art?.takeIf { it.isNotEmpty() }?.let { bytes ->
                                             runCatching { TrackArtworkCache.saveEmbedded(context, songId, bytes) }.getOrDefault("")
                                         }.orEmpty()
-                                        val row = ScannedTrack(
-                                            path = path, size = size, lastModified = mtime,
-                                            title = meta.title, artist = meta.artist, album = meta.album,
-                                            durationSec = meta.durationSec, artworkUrl = folderCover(f),
-                                            codec = codec, hasEmbedded = artMd5.isNotBlank(),
-                                            artMd5 = artMd5,
-                                        )
-                                        out.add(row)
-                                        fresh.add(row)
-                                        if (old == null) added.incrementAndGet() else updated.incrementAndGet()
+                                        val folderArt = folderCover(f)
+                                        val chapters = resolveChapters(f, cueSet, meta)
+                                        val rows = if (chapters != null && chapters.tracks.size >= 2) {
+                                            val cm = chapters.albumMeta
+                                            val albumName = cm.title.ifBlank { meta.album }
+                                            val albumArtist = cm.artist.ifBlank { meta.artist }
+                                            val albumComposer = cm.composer.ifBlank { meta.composer }
+                                            val albumGenre = cm.genre.ifBlank { meta.genre }
+                                            val albumDisc = if (cm.discNumber > 0) cm.discNumber else meta.discNumber
+                                            chapters.tracks.map { ch ->
+                                                val dur = if (ch.endMs > ch.startMs) {
+                                                    ((ch.endMs - ch.startMs + 500L) / 1000L).toInt().coerceAtLeast(1)
+                                                } else 0
+                                                ScannedTrack(
+                                                    path = path,
+                                                    size = size,
+                                                    lastModified = mtime,
+                                                    title = ch.title,
+                                                    artist = ch.artist.ifBlank { albumArtist },
+                                                    album = albumName,
+                                                    durationSec = dur,
+                                                    artworkUrl = folderArt,
+                                                    codec = codec,
+                                                    hasEmbedded = artMd5.isNotBlank(),
+                                                    artMd5 = artMd5,
+                                                    clipStartMs = ch.startMs,
+                                                    clipEndMs = ch.endMs,
+                                                    trackNumber = ch.trackNumber,
+                                                    discNumber = albumDisc,
+                                                    composer = albumComposer,
+                                                    genre = albumGenre,
+                                                    cuePath = chapters.cuePath,
+                                                    cueMtime = chapters.cueMtime,
+                                                )
+                                            }
+                                        } else {
+                                            listOf(
+                                                ScannedTrack(
+                                                    path = path, size = size, lastModified = mtime,
+                                                    title = meta.title, artist = meta.artist, album = meta.album,
+                                                    durationSec = fileDurSec, artworkUrl = folderArt,
+                                                    codec = codec, hasEmbedded = artMd5.isNotBlank(),
+                                                    artMd5 = artMd5,
+                                                    trackNumber = meta.trackNumber,
+                                                    discNumber = meta.discNumber,
+                                                    composer = meta.composer,
+                                                    genre = meta.genre,
+                                                ),
+                                            )
+                                        }
+                                        out.addAll(rows)
+                                        fresh.addAll(rows)
+                                        if (oldList == null) added.addAndGet(rows.size) else updated.addAndGet(rows.size)
                                     }
                                 }
                             }
@@ -189,13 +254,13 @@ class RootScanner(
         // entries no longer on disk stay in the DB but flagged unavailable
         val seen = out.map { it.path }.toSet()
         var missing = 0
-        for ((path, old) in previous) {
+        for ((path, oldList) in previous) {
             if (path !in seen) {
-                out.add(old.copy(available = false))
-                missing++
+                oldList.forEach { out.add(it.copy(available = false)) }
+                missing += oldList.size
             }
         }
-        val sorted = out.sortedBy { it.path.lowercase() }
+        val sorted = out.sortedWith(compareBy<ScannedTrack> { it.path.lowercase() }.thenBy { it.clipStartMs })
         // 深扫落盘进 library_files.db（三表原子替换）；启动时只读 + 存在性检查，不走这里
         store.writeScanResult(root.id, sorted)
         store.stampScan(root.id)
@@ -203,6 +268,22 @@ class RootScanner(
         checkpoints.clear(root.id)
         onProgress(ScanProgress(rootId = root.id, running = false, found = done.get(),
             total = sorted.size, added = added.get(), updated = updated.get(), missing = missing))
+    }
+
+    private fun resolveChapters(f: File, cueSet: ChapterSet?, meta: Meta): ChapterSet? {
+        if (cueSet != null) {
+            val durMs = meta.durationMs
+            if (durMs > 0L && cueSet.tracks.lastOrNull()?.endMs == 0L) {
+                val fixed = cueSet.tracks.mapIndexed { idx, t ->
+                    if (idx == cueSet.tracks.lastIndex && t.endMs == 0L && durMs > t.startMs) {
+                        t.copy(endMs = durMs)
+                    } else t
+                }
+                return cueSet.copy(tracks = fixed)
+            }
+            return cueSet
+        }
+        return AudioChapterReader.readEmbedded(f, meta.durationMs, meta.title.ifBlank { f.nameWithoutExtension })
     }
 
     private companion object {
@@ -216,8 +297,15 @@ class RootScanner(
     }
 
     private data class Meta(
-        val title: String, val artist: String, val album: String, val durationSec: Int,
+        val title: String,
+        val artist: String,
+        val album: String,
+        val durationMs: Long,
         val art: ByteArray? = null,
+        val trackNumber: Int = 0,
+        val discNumber: Int = 0,
+        val composer: String = "",
+        val genre: String = "",
     )
 
     private fun readMetadata(f: File): Meta {
@@ -227,16 +315,24 @@ class RootScanner(
             fun s(key: Int) = runCatching { mmr.extractMetadata(key) }.getOrNull().orEmpty()
             val durMs = runCatching {
                 mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-            }.getOrDefault(0L)
+            }.getOrDefault(0L).coerceAtLeast(0L)
             // 内嵌图同一会话里一起取（大图几 MB，超时保护在外层）；存缓存由调用方做
             val art = runCatching { mmr.embeddedPicture }.getOrNull()?.takeIf { it.isNotEmpty() }
+            val trackNo = s(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)
+                .trim().substringBefore('/').toIntOrNull() ?: 0
+            val discNo = s(MediaMetadataRetriever.METADATA_KEY_DISC_NUMBER)
+                .trim().substringBefore('/').toIntOrNull() ?: 0
             Meta(
                 title = s(MediaMetadataRetriever.METADATA_KEY_TITLE),
                 artist = s(MediaMetadataRetriever.METADATA_KEY_ARTIST)
                     .ifBlank { s(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST) },
                 album = s(MediaMetadataRetriever.METADATA_KEY_ALBUM),
-                durationSec = (durMs / 1000).toInt().coerceAtLeast(0),
+                durationMs = durMs,
                 art = art,
+                trackNumber = trackNo,
+                discNumber = discNo,
+                composer = s(MediaMetadataRetriever.METADATA_KEY_COMPOSER),
+                genre = s(MediaMetadataRetriever.METADATA_KEY_GENRE),
             )
         } catch (e: Exception) {
             fallback(f)
@@ -249,8 +345,8 @@ class RootScanner(
         val base = f.nameWithoutExtension
         // "Artist - Title" filename convention as a last resort
         val parts = base.split(" - ", limit = 2)
-        return if (parts.size == 2) Meta(parts[1].trim(), parts[0].trim(), "", 0)
-        else Meta(base, "", "", 0)
+        return if (parts.size == 2) Meta(parts[1].trim(), parts[0].trim(), "", 0L)
+        else Meta(base, "", "", 0L)
     }
 
     // definitive codec id (KEY_MIME of the first audio track): tells ALAC-in-m4a

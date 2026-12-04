@@ -25,7 +25,14 @@ data class RemoteTrackWire(
     val mergeTitles: Boolean = true,
     /** 仅用于与本地完全一致的专辑内排序（FILE 栈按路径）。 */
     val path: String = "",
-)
+    /** 合并文件/CUE 章节的区间毫秒（endMs = 0 表示播到文件末尾）。 */
+    val startMs: Long = 0L,
+    val endMs: Long = 0L,
+    /** 同文件多章共享的物理媒体 id；为空时回退使用 [id]。 */
+    val mediaId: String = "",
+) {
+    val mediaKey: String get() = mediaId.ifBlank { id }
+}
 
 /** 电子书顶层目录：默认书架 + 各扫描根；远程端按它还原本地“书库→目录→书”的层级。 */
 data class RemoteEbookRootWire(

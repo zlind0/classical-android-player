@@ -44,6 +44,10 @@ data class MsTrack(
     // 内嵌图去重 key（track_art/c/<md5>.jpg），"" = 无；与 FILE 栈同含义。
     // 系统库同步不抽内嵌图，默认空，按需解析时只进内存+内容文件。
     val artMd5: String = "",
+    val clipStartMs: Long = 0L,
+    val clipEndMs: Long = 0L,
+    val sourceMediaId: String = "",
+    val cuePath: String = "",
 )
 
 @Entity(tableName = "albums")
@@ -116,9 +120,16 @@ interface MediastoreDao {
         upsertAlbums(albums)
         upsertMerges(merges)
     }
+
+    @Transaction
+    suspend fun clearAll() {
+        clearTracks()
+        clearAlbums()
+        clearMerges()
+    }
 }
 
-@Database(entities = [MsTrack::class, MsAlbum::class, MsMerge::class], version = 3, exportSchema = false)
+@Database(entities = [MsTrack::class, MsAlbum::class, MsMerge::class], version = 4, exportSchema = false)
 abstract class MediastoreDb : RoomDatabase() {
     abstract fun mediastoreDao(): MediastoreDao
 }

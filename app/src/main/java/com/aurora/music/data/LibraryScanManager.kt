@@ -34,10 +34,10 @@ class LibraryScanManager(
     val scanningIds: StateFlow<Set<Long>> = _scanningIds.asStateFlow()
 
     /**  fire-and-forget：调用方（UI）直接调，不用管协程作用域。 */
-    fun startScan(root: MusicRoot) {
+    fun startScan(root: MusicRoot, forceFull: Boolean = false) {
         appScope.launch {
             val already = mutex.withLock {
-                if (activeRootId == root.id && job?.isActive == true) {
+                if (!forceFull && activeRootId == root.id && job?.isActive == true) {
                     true
                 } else {
                     job?.cancel()
@@ -51,7 +51,7 @@ class LibraryScanManager(
             LibraryScanService.start(context)
             val j = appScope.launch {
                 try {
-                    scanner.scan(root) { store.progress.value = it }
+                    scanner.scan(root, forceFull = forceFull) { store.progress.value = it }
                 } finally {
                     var stopService = false
                     mutex.withLock {
@@ -65,6 +65,50 @@ class LibraryScanManager(
                     }
                     if (stopService) LibraryScanService.stop(context)
                     store.refreshCounts()
+                }
+            }
+            mutex.withLock { job = j }
+        }
+    }
+
+    /** 深度重扫：清空 FILE 栈 DB、断点与目录快照，然后逐一全量重扫。 */
+    fun startDeepRescanAll(roots: List<MusicRoot>, onFinished: () -> Unit = {}) {
+        appScope.launch {
+            val oldJob = mutex.withLock {
+                val j = job
+                job = null
+                activeRootId = -1L
+                _scanningIds.value = roots.map { it.id }.toSet()
+                j
+            }
+            oldJob?.cancel()
+            runCatching { oldJob?.join() }
+            roots.forEach { checkpoints.clear(it.id) }
+            store.clearAllForDeepRescan()
+            if (roots.isEmpty()) {
+                mutex.withLock { _scanningIds.value = emptySet() }
+                onFinished()
+                return@launch
+            }
+            LibraryScanService.start(context)
+            val j = appScope.launch {
+                try {
+                    for (root in roots) {
+                        mutex.withLock { activeRootId = root.id }
+                        runCatching {
+                            scanner.scan(root, forceFull = true) { store.progress.value = it }
+                        }
+                        mutex.withLock { _scanningIds.value = _scanningIds.value - root.id }
+                    }
+                } finally {
+                    mutex.withLock {
+                        activeRootId = -1L
+                        job = null
+                        _scanningIds.value = emptySet()
+                    }
+                    LibraryScanService.stop(context)
+                    store.refreshCounts()
+                    onFinished()
                 }
             }
             mutex.withLock { job = j }

@@ -1358,7 +1358,7 @@ class PlaybackService : MediaLibraryService() {
     private fun beginXfadeBitPerfect() {
         val outgoing = player.currentMediaItem ?: return
         val uri = outgoing.localConfiguration?.uri ?: return
-        val posUs = player.currentPosition * 1000L
+        val posUs = (currentClipStartMs + player.currentPosition.coerceAtLeast(0L)) * 1000L
         // capture the incoming uri up front (before advancing) so the sink can verify the tail still
         // belongs to the right track, and so the pending tail is set before the incoming engine is built
         val nextIdx = player.nextMediaItemIndex
@@ -1374,7 +1374,12 @@ class PlaybackService : MediaLibraryService() {
         val pos = player.currentPosition
         val tail = ensureFadePlayer()
         runCatching {
-            tail.setMediaItem(androidx.media3.common.MediaItem.fromUri(uri))
+            tail.setMediaItem(
+                androidx.media3.common.MediaItem.Builder()
+                    .setUri(uri)
+                    .setClippingConfiguration(outgoing.clippingConfiguration)
+                    .build(),
+            )
             tail.prepare()
             tail.seekTo(pos)
             tail.volume = player.volume.coerceIn(0f, 1f)
@@ -1854,7 +1859,18 @@ class PlaybackService : MediaLibraryService() {
         // 与前台一致：优先已缓存的本文件内嵌图，避免通知栏长期挂着专辑里别的图
         val art = runCatching { com.aurora.music.data.TrackArtworkCache.cachedSync(this, song) }
             .getOrNull().orEmpty().ifBlank { song.artworkUrl }
-        val item = MediaItem.Builder().setMediaId(id).setUri(song.streamUrl).setMediaMetadata(
+        val item = MediaItem.Builder().setMediaId(id).setUri(song.streamUrl)
+            .apply {
+                if (song.clipStartMs > 0L || song.clipEndMs > 0L) {
+                    val clip = MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(song.clipStartMs.coerceAtLeast(0L))
+                    if (song.clipEndMs > song.clipStartMs) {
+                        clip.setEndPositionMs(song.clipEndMs)
+                    }
+                    setClippingConfiguration(clip.build())
+                }
+            }
+            .setMediaMetadata(
             MediaMetadata.Builder().setTitle(song.title).setArtist(song.artist).setAlbumTitle(song.album)
                 .setIsBrowsable(false).setIsPlayable(true).setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
                 .apply {
@@ -1862,10 +1878,14 @@ class PlaybackService : MediaLibraryService() {
                     if (art.isNotBlank()) setArtworkUri(android.net.Uri.parse(art))
                 }
                 .setExtras(Bundle().apply {
+                    putFloat("rgTrack", song.replayGainTrack)
+                    putFloat("rgAlbum", song.replayGainAlbum)
                     if (song.albumId.isNotBlank()) putString("albumId", song.albumId)
                     if (song.artistId.isNotBlank()) putString("artistId", song.artistId)
                     if (song.path.isNotBlank()) putString("localPath", song.path)
                     if (song.durationSec > 0) putInt("durationSec", song.durationSec)
+                    if (song.clipStartMs > 0L) putLong("clipStartMs", song.clipStartMs)
+                    if (song.clipEndMs > 0L) putLong("clipEndMs", song.clipEndMs)
                 })
                 .build()
         ).build()

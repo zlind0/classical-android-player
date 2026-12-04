@@ -14,13 +14,18 @@ interface MusicViewProps {
 
 type ViewMode = "tree" | "tracks";
 
-const toItem = (track: TrackDto): PlayItem => ({
-  key: `track-${track.id}`,
-  title: track.title,
-  subtitle: [track.artist || "未知艺人", track.album].filter(Boolean).join(" · "),
-  url: `/media/music?id=${encodeURIComponent(track.id)}`,
-  artwork: track.hasArt ? `/media/songart?id=${encodeURIComponent(track.id)}` : null,
-});
+const toItem = (track: TrackDto): PlayItem => {
+  const mediaKey = track.mediaId || track.id;
+  return {
+    key: `track-${track.id}`,
+    title: track.title,
+    subtitle: [track.artist || "未知艺人", track.album].filter(Boolean).join(" · "),
+    url: `/media/music?id=${encodeURIComponent(mediaKey)}`,
+    artwork: track.hasArt ? `/media/songart?id=${encodeURIComponent(mediaKey)}` : null,
+    startMs: track.startMs ?? 0,
+    endMs: track.endMs ?? 0,
+  };
+};
 
 export function MusicView({ library, baseUrl, rootId, onPlay }: MusicViewProps) {
   const [mode, setMode] = useState<ViewMode>(() => (localStorage.getItem("aurora.musicView") as ViewMode) || "tree");

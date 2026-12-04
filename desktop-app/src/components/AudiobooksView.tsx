@@ -20,6 +20,8 @@ const toItem = (book: AudiobookDto, chapterIndex: number): PlayItem => {
     subtitle: book.title,
     url: chapter.audioUrl,
     artwork: book.coverUrl,
+    startMs: chapter.startMs ?? 0,
+    endMs: chapter.endMs ?? 0,
   };
 };
 
@@ -78,7 +80,11 @@ export function AudiobooksView({ books, baseUrl, rootId, onPlay }: AudiobooksVie
 
         <div className="chapter-list">
           {active.chapters.map((chapter, index) => (
-            <div className="chapter-row" key={chapter.path} onDoubleClick={() => onPlay(queue, index)}>
+            <div
+              className="chapter-row"
+              key={`${chapter.path}#${chapter.startMs ?? 0}`}
+              onDoubleClick={() => onPlay(queue, index)}
+            >
               <button className="track-play" onClick={() => onPlay(queue, index)} title="播放这一章">
                 <PlayIcon width={13} height={13} />
               </button>

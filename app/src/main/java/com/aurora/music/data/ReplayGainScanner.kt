@@ -39,7 +39,7 @@ class ReplayGainScanner(
         if (job?.isActive == true) return
         job = scope.launch {
             pool.ensureLoaded()
-            val tracks = pool.songs.filter { it.path.isNotBlank() }
+            val tracks = pool.songs.filter { it.path.isNotBlank() }.distinctBy { it.path }
             _progress.value = Progress(running = true, done = 0, total = tracks.size)
 
             val albumBlocks = HashMap<String, MutableList<Double>>()

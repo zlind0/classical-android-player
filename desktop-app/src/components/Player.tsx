@@ -15,6 +15,7 @@ interface PlayerBarProps {
 
 export function PlayerBar({ item, baseUrl, hasPrev, hasNext, onPrev, onNext }: PlayerBarProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const endedHandledRef = useRef(false);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -24,12 +25,16 @@ export function PlayerBar({ item, baseUrl, hasPrev, hasNext, onPrev, onNext }: P
   });
   const [error, setError] = useState<string | null>(null);
 
+  const startSec = (item.startMs ?? 0) / 1000;
+  const endSec = item.endMs && item.endMs > (item.startMs ?? 0) ? item.endMs / 1000 : 0;
+
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
+    endedHandledRef.current = false;
     setError(null);
     setTime(0);
-    setDuration(0);
+    setDuration(endSec > startSec ? endSec - startSec : 0);
     audio.load();
     const promise = audio.play();
     if (promise) {
@@ -38,7 +43,7 @@ export function PlayerBar({ item, baseUrl, hasPrev, hasNext, onPrev, onNext }: P
         setPlaying(false);
       });
     }
-  }, [item.key]);
+  }, [item.key, startSec, endSec]);
 
   useEffect(() => {
     if (audioRef.current) audioRef.current.volume = volume;
@@ -59,7 +64,7 @@ export function PlayerBar({ item, baseUrl, hasPrev, hasNext, onPrev, onNext }: P
   const seek = (value: number) => {
     const audio = audioRef.current;
     if (!audio) return;
-    audio.currentTime = value;
+    audio.currentTime = startSec + value;
     setTime(value);
   };
 
@@ -71,11 +76,30 @@ export function PlayerBar({ item, baseUrl, hasPrev, hasNext, onPrev, onNext }: P
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
         onEnded={() => {
+          if (endedHandledRef.current) return;
+          endedHandledRef.current = true;
           if (hasNext) onNext();
           else setPlaying(false);
         }}
-        onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
-        onLoadedMetadata={(event) => setDuration(event.currentTarget.duration || 0)}
+        onTimeUpdate={(event) => {
+          const abs = event.currentTarget.currentTime;
+          const rel = Math.max(0, abs - startSec);
+          setTime(endSec > startSec ? Math.min(rel, endSec - startSec) : rel);
+          if (endSec > startSec && abs >= endSec - 0.15 && !endedHandledRef.current) {
+            endedHandledRef.current = true;
+            event.currentTarget.pause();
+            if (hasNext) onNext();
+            else setPlaying(false);
+          }
+        }}
+        onLoadedMetadata={(event) => {
+          const audio = event.currentTarget;
+          if (startSec > 0) {
+            audio.currentTime = startSec;
+          }
+          const fullDur = Number.isFinite(audio.duration) ? audio.duration : 0;
+          setDuration(endSec > startSec ? endSec - startSec : Math.max(0, fullDur - startSec));
+        }}
         onError={() => setError("无法播放这个文件，请确认 ffmpeg 已安装（视频音轨需要）或文件仍可访问。")}
       />
 

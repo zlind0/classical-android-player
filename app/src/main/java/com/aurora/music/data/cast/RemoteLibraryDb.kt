@@ -35,7 +35,7 @@ internal data class RemoteLibrarySnapshot(
  */
 internal object RemoteLibraryDb {
 
-    private const val SCHEMA_VERSION = 7
+    private const val SCHEMA_VERSION = 8
     private const val DB_EXT = ".db"
 
     fun file(dir: File, deviceId: String): File = File(dir, safeId(deviceId) + DB_EXT)
@@ -59,7 +59,7 @@ internal object RemoteLibraryDb {
             val music = ArrayList<RemoteTrackWire>()
             it.rawQuery(
                 "SELECT id, title, artist, album, albumId, artistId, durationSec, trackNumber, " +
-                    "discNumber, hasArt, mergeTitles, path FROM tracks ORDER BY ord",
+                    "discNumber, hasArt, mergeTitles, path, startMs, endMs, mediaId FROM tracks ORDER BY ord",
                 null,
             ).use { c ->
                 while (c.moveToNext()) {
@@ -76,6 +76,9 @@ internal object RemoteLibraryDb {
                         hasArt = c.getInt(9) != 0,
                         mergeTitles = c.getInt(10) != 0,
                         path = c.getString(11),
+                        startMs = c.getLong(12),
+                        endMs = c.getLong(13),
+                        mediaId = c.getString(14),
                     )
                 }
             }
@@ -238,6 +241,9 @@ internal object RemoteLibraryDb {
                     track.put("hasArt", if (t.hasArt) 1 else 0)
                     track.put("mergeTitles", if (t.mergeTitles) 1 else 0)
                     track.put("path", t.path)
+                    track.put("startMs", t.startMs)
+                    track.put("endMs", t.endMs)
+                    track.put("mediaId", t.mediaId)
                     it.insert("tracks", null, track)
                 }
 
@@ -372,7 +378,8 @@ internal object RemoteLibraryDb {
                         "artist TEXT NOT NULL, album TEXT NOT NULL, albumId TEXT NOT NULL, " +
                         "artistId TEXT NOT NULL, durationSec INTEGER NOT NULL, trackNumber INTEGER NOT NULL, " +
                         "discNumber INTEGER NOT NULL, hasArt INTEGER NOT NULL, mergeTitles INTEGER NOT NULL, " +
-                        "path TEXT NOT NULL)",
+                        "path TEXT NOT NULL, startMs INTEGER NOT NULL, endMs INTEGER NOT NULL, " +
+                        "mediaId TEXT NOT NULL)",
                 )
                 db.execSQL(
                     "CREATE TABLE ebook_roots (" +

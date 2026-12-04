@@ -353,10 +353,10 @@ file_id = SHA-256( UTF8(kind) ‖ 0x00 ‖ UTF8(key) )[0..16]
 
 | kind | key | 客户端映射来源 |
 |---|---|---|
-| `music` | `music[].id` | `/media/music?id=` |
+| `music` | `music[].mediaId`（缺省回退 `music[].id`） | `/media/music?id=` |
 | `audiobook` | `chapters[].path` | `/media/audiobook?path=` |
 | `ebook` | `ebooks[].path` | `/media/ebook?path=` |
-| `songart` | `music[].id` | `/media/songart?id=` |
+| `songart` | `music[].mediaId`（缺省回退 `music[].id`） | `/media/songart?id=` |
 | `cover` | `kind ‖ 0x1f ‖ key`（如 `ebook\x1f/books/a.epub`） | `/media/cover?kind=&key=` |
 | `defaultart` | 固定字符串 `"default"` | 后端返回内置占位图的场景 |
 

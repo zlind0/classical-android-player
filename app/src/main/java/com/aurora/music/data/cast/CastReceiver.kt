@@ -306,6 +306,8 @@ class CastReceiverController(
             album = m.album,
             artworkUrl = if (m.hasArt) "$baseUrl/art?t=${m.id}" else "",
             durationSec = (m.durationMs / 1000L).toInt(),
+            clipStartMs = m.clipStartMs,
+            clipEndMs = m.clipEndMs,
         )
         val list = queue.toMutableList()
         val idx = rs.queueIndex.coerceIn(0, (list.size - 1).coerceAtLeast(0))
@@ -317,7 +319,20 @@ class CastReceiverController(
 
         if (m.id != lastTrackId) {
             lastTrackId = m.id
-            p.setMediaItem(MediaItem.fromUri("$baseUrl/audio?t=${m.id}"))
+            val item = MediaItem.Builder()
+                .setUri("$baseUrl/audio?t=${m.id}")
+                .apply {
+                    if (m.clipStartMs > 0L || m.clipEndMs > 0L) {
+                        val clip = MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(m.clipStartMs.coerceAtLeast(0L))
+                        if (m.clipEndMs > m.clipStartMs) {
+                            clip.setEndPositionMs(m.clipEndMs)
+                        }
+                        setClippingConfiguration(clip.build())
+                    }
+                }
+                .build()
+            p.setMediaItem(item)
             p.prepare()
             p.seekTo(m.positionMs.coerceAtLeast(0L))
             p.playWhenReady = m.playing
@@ -432,6 +447,8 @@ class CastReceiverController(
         val positionMs: Long = 0L,
         val playing: Boolean = false,
         val hasArt: Boolean = false,
+        val clipStartMs: Long = 0L,
+        val clipEndMs: Long = 0L,
     )
 
     private data class RemoteState(

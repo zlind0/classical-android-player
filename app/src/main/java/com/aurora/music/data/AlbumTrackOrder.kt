@@ -12,9 +12,12 @@ import com.aurora.music.model.Song
 fun albumTrackComparator(pathFirst: Boolean): Comparator<Song> =
     if (pathFirst) {
         compareBy<Song> { it.path.lowercase() }
+            .thenBy { it.clipStartMs }
+            .thenBy { if (it.trackNumber == 0) Int.MAX_VALUE else it.trackNumber }
     } else {
         compareBy<Song> { if (it.discNumber == 0) Int.MAX_VALUE else it.discNumber }
             .thenBy { if (it.trackNumber == 0) Int.MAX_VALUE else it.trackNumber }
+            .thenBy { it.clipStartMs }
             .thenBy { it.title.lowercase() }
             .thenBy { it.path.substringAfterLast('/').lowercase() }
     }

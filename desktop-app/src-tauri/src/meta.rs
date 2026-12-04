@@ -15,6 +15,7 @@ pub struct AudioMeta {
     pub track_no: i64,
     pub disc_no: i64,
     pub duration_sec: i64,
+    pub duration_ms: i64,
     pub picture: Option<(String, Vec<u8>)>,
 }
 
@@ -40,10 +41,13 @@ fn sniff_image_mime(data: &[u8]) -> &'static str {
 /// as audio by lofty (e.g. most video containers).
 pub fn read_audio(path: &Path) -> Option<AudioMeta> {
     let tagged = lofty::read_from_path(path).ok()?;
-    let duration_sec = tagged.properties().duration().as_secs() as i64;
+    let dur = tagged.properties().duration();
+    let duration_sec = dur.as_secs() as i64;
+    let duration_ms = dur.as_millis() as i64;
 
     let mut meta = AudioMeta {
         duration_sec,
+        duration_ms,
         ..Default::default()
     };
     let tag = tagged.primary_tag().or_else(|| tagged.first_tag());

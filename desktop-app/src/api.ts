@@ -42,6 +42,9 @@ export interface TrackDto {
   fromVideo: boolean;
   rootId: number;
   artUrl: string | null;
+  startMs?: number;
+  endMs?: number;
+  mediaId?: string;
 }
 
 export interface AlbumGroup {
@@ -74,6 +77,8 @@ export interface ChapterDto {
   size: number;
   fromVideo: boolean;
   audioUrl: string;
+  startMs?: number;
+  endMs?: number;
 }
 
 export interface AudiobookDto {
@@ -227,7 +232,7 @@ export const api = {
     fastScan: boolean | null,
   ) => invoke<RootInfo>("update_root", { id, displayName, musicMode, fastScan }),
   removeRoot: (id: number) => invoke<void>("remove_root", { id }),
-  scanRoots: (ids: number[]) => invoke<ScanSummary[]>("scan_roots", { ids }),
+  scanRoots: (ids: number[], force = false) => invoke<ScanSummary[]>("scan_roots", { ids, force }),
   musicLibrary: () => invoke<MusicLibrary>("music_library"),
   listAudiobooks: () => invoke<AudiobookDto[]>("list_audiobooks"),
   listBooks: () => invoke<BookDto[]>("list_books"),

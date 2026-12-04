@@ -4,6 +4,8 @@ export interface PlayItem {
   subtitle: string;
   url: string;
   artwork: string | null;
+  startMs?: number;
+  endMs?: number;
 }
 
 export interface PlayerState {

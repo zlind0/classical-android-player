@@ -8,6 +8,10 @@ pub const KIND_VIDEO: &str = "video";
 pub const MODE_TAG: &str = "tag";
 pub const MODE_FOLDER: &str = "folder";
 
+fn is_zero(v: &i64) -> bool {
+    *v == 0
+}
+
 pub fn now_ms() -> i64 {
     use std::time::{SystemTime, UNIX_EPOCH};
     SystemTime::now()
@@ -96,6 +100,12 @@ pub struct TrackDto {
     pub from_video: bool,
     pub root_id: i64,
     pub art_url: Option<String>,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub start_ms: i64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub end_ms: i64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub media_id: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -138,6 +148,10 @@ pub struct ChapterDto {
     pub size: i64,
     pub from_video: bool,
     pub audio_url: String,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub start_ms: i64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub end_ms: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -201,6 +215,12 @@ pub struct WireTrack {
     pub path: String,
     /// Library root that owns this track. Used by relay folder ACLs.
     pub root_key: String,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub start_ms: i64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub end_ms: i64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub media_id: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -235,6 +255,10 @@ pub struct WireChapter {
     pub track_number: i64,
     pub duration_sec: i64,
     pub size: i64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub start_ms: i64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub end_ms: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]

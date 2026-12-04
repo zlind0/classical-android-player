@@ -162,6 +162,12 @@
     <string name="sources_source_current_file">Current: local file scan</string>
     <string name="sources_resync">Resync system library</string>
     <string name="sources_resync_sub">Read the system media library into the local database once. Startup only checks files still exist.</string>
+    <string name="sources_deep_rescan">Deep rescan</string>
+    <string name="sources_deep_rescan_sub">Clear the library index and rebuild everything from scratch (chapters, CUE sheets and tags).</string>
+    <string name="sources_deep_rescan_confirm_title">Deep rescan?</string>
+    <string name="sources_deep_rescan_confirm_msg">This will clear the scanned music index and rescan every file from scratch.</string>
+    <string name="msg_deep_rescan_started">Deep rescan started</string>
+    <string name="msg_deep_rescan_finished">Deep rescan finished</string>
     <string name="sources_footnote_mediastore">Library content comes from the system media library. Switch to local file scan for hand-picked folders.</string>
     <string name="msg_resync_finished">Library resynced</string>
     <string name="msg_source_exists">That folder is already a music source</string>
@@ -961,6 +967,7 @@
     <string name="lib_filter_downloaded">Downloaded</string>
     <string name="tag_footnote_file">Writing tags edits the file on your device. Android may ask you to allow the change.</string>
     <string name="tag_footnote_server">Updates this track\'s metadata on the server (requires an account with edit permission). Cover art isn\'t changed.</string>
+    <string name="tags_clipped_readonly">This track is a chapter inside a merged album or CUE file and cannot be edited individually.</string>
     <string name="viz_src_accent">Accent</string>
     <string name="viz_src_custom">Custom</string>
     <string name="viz_src_gradient">Gradient</string>

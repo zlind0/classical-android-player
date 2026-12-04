@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aurora.music.AuroraApplication
@@ -46,6 +47,7 @@ import com.aurora.music.data.MusicRoot
 import com.aurora.music.data.ScanProgress
 import com.aurora.music.ui.ios5.Ios5CellDivider
 import com.aurora.music.ui.ios5.Ios5Colors
+import com.aurora.music.ui.ios5.Ios5ConfirmDialog
 import com.aurora.music.ui.ios5.Ios5GlossButton
 import com.aurora.music.ui.ios5.Ios5MiniButton
 import com.aurora.music.ui.ios5.Ios5NavRow
@@ -77,6 +79,8 @@ fun MusicSourcesScreen(
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     var picking by remember { mutableStateOf(false) }
+    var confirmDeepRescan by remember { mutableStateOf(false) }
+    var deepRescanningMs by remember { mutableStateOf(false) }
     // 扫描跑在 App 作用域的 LibraryScanManager 里（后台保活 + 断点续扫），
     // 界面只负责发指令和看进度，切出去不会取消。
     val scanManager = remember { container.scanManager }
@@ -134,6 +138,12 @@ fun MusicSourcesScreen(
     )
     val strResync = stringResource(R.string.sources_resync)
     val strResyncSub = stringResource(R.string.sources_resync_sub)
+    val strDeepRescan = stringResource(R.string.sources_deep_rescan)
+    val strDeepRescanSub = stringResource(R.string.sources_deep_rescan_sub)
+    val strDeepRescanTitle = stringResource(R.string.sources_deep_rescan_confirm_title)
+    val strDeepRescanMsg = stringResource(R.string.sources_deep_rescan_confirm_msg)
+    val strDeepRescanStarted = stringResource(R.string.msg_deep_rescan_started)
+    val strDeepRescanDone = stringResource(R.string.msg_deep_rescan_finished)
     val strFootnoteMs = stringResource(R.string.sources_footnote_mediastore)
     val strResyncDone = stringResource(R.string.msg_resync_finished)
     val strNeedReadTitle = stringResource(R.string.sources_need_read_title)
@@ -229,23 +239,69 @@ fun MusicSourcesScreen(
         if (isFile) {
             ios5Section(strAdd) {
                 Ios5NavRow(title = strAdd, subtitle = strAddSub, onClick = { picking = true })
+                if (roots.isNotEmpty()) {
+                    Ios5CellDivider()
+                    Ios5NavRow(
+                        title = strDeepRescan,
+                        subtitle = strDeepRescanSub,
+                        onClick = { confirmDeepRescan = true },
+                    )
+                }
             }
             ios5FootNote(strFootnote)
         } else {
-            // MEDIastore 栈：文件目录/扫描/清理与它无关，只保留一次全量同步入口
+            // MEDIastore 栈：文件目录/扫描/清理与它无关，只保留同步与深度重扫入口
             ios5Section(strResync) {
                 Ios5StaticText(strResyncSub)
                 Ios5CellDivider()
                 Ios5NavRow(title = strResync, subtitle = "", onClick = {
                     scope.launch {
                         container.localLibrary.refresh()
+                        container.notifyLibraryChanged()
                         confirm(strResyncDone)
                     }
                 })
+                Ios5CellDivider()
+                Ios5NavRow(
+                    title = strDeepRescan,
+                    subtitle = strDeepRescanSub,
+                    onClick = { if (!deepRescanningMs) confirmDeepRescan = true },
+                )
             }
             ios5FootNote(strFootnoteMs)
         }
         item { Spacer(Modifier.height(bottomPad)) }
+    }
+
+    if (confirmDeepRescan) {
+        Dialog(onDismissRequest = { confirmDeepRescan = false }) {
+            Ios5ConfirmDialog(
+                title = strDeepRescanTitle,
+                message = strDeepRescanMsg,
+                confirmText = strDeepRescan,
+                onConfirm = {
+                    confirmDeepRescan = false
+                    if (isFile) {
+                        confirm(strDeepRescanStarted)
+                        scanManager.startDeepRescanAll(roots) {
+                            container.notifyLibraryChanged()
+                        }
+                    } else {
+                        deepRescanningMs = true
+                        scope.launch {
+                            try {
+                                container.localLibrary.deepRescan()
+                                container.notifyLibraryChanged()
+                                confirm(strDeepRescanDone)
+                            } finally {
+                                deepRescanningMs = false
+                            }
+                        }
+                    }
+                },
+                onCancel = { confirmDeepRescan = false },
+            )
+        }
     }
 }
 

@@ -36,8 +36,9 @@ class SonicEngine(
 
     private suspend fun decodable(): List<Song> {
         pool.ensureLoaded()
-        val local = pool.songs.filter { it.path.isNotBlank() }
+        val local = pool.songs.filter { it.path.isNotBlank() && it.clipStartMs == 0L && it.clipEndMs == 0L }
         val dl = downloads.downloads.value.values.map { it.toSong() }
+            .filter { it.clipStartMs == 0L && it.clipEndMs == 0L }
         return (local + dl).distinctBy { it.id }
     }
 

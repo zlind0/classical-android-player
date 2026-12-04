@@ -95,7 +95,7 @@ class FileBackend(
         return when (kind) {
             "album" -> {
                 val album = albums().firstOrNull { it.id == id } ?: return null
-                val tracks = songs().filter { it.albumId == id }.sortedBy { it.path.lowercase() }
+                val tracks = songs().filter { it.albumId == id }.sortedWith(albumTrackComparator(pathFirst = true))
                 DetailData(
                     info = DetailInfo(album.title, album.artist, album.artworkUrl, accentFor(id), false, tracks.size, album.typeLabel),
                     tracks = tracks,

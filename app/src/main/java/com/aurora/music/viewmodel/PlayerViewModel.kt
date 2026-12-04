@@ -760,14 +760,14 @@ class PlayerViewModel(private val app: Application) : AndroidViewModel(app) {
         .setMediaId(song.id)
         .setUri(song.streamUrl)
         .apply {
-            // 有声书 m4b 内嵌章节：只播本区间，播完自动进下一章。
-            if (song.clipEndMs > song.clipStartMs) {
-                setClippingConfiguration(
-                    MediaItem.ClippingConfiguration.Builder()
-                        .setStartPositionMs(song.clipStartMs.coerceAtLeast(0L))
-                        .setEndPositionMs(song.clipEndMs)
-                        .build(),
-                )
+            // 多章/CUE 或有声书 m4b 内嵌章节：只播本区间，播完自动进下一章。
+            if (song.clipStartMs > 0L || song.clipEndMs > 0L) {
+                val clip = MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(song.clipStartMs.coerceAtLeast(0L))
+                if (song.clipEndMs > song.clipStartMs) {
+                    clip.setEndPositionMs(song.clipEndMs)
+                }
+                setClippingConfiguration(clip.build())
             }
         }
         .setMediaMetadata(
@@ -791,6 +791,7 @@ class PlayerViewModel(private val app: Application) : AndroidViewModel(app) {
                     if (song.path.isNotBlank()) putString("localPath", song.path)
                     if (song.durationSec > 0) putInt("durationSec", song.durationSec)
                     if (song.clipStartMs > 0L) putLong("clipStartMs", song.clipStartMs)
+                    if (song.clipEndMs > 0L) putLong("clipEndMs", song.clipEndMs)
                 })
                 .build()
         )

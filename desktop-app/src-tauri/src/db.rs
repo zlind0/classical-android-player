@@ -48,12 +48,18 @@ CREATE TABLE IF NOT EXISTS tracks (
     art_key      TEXT,
     sort_path    TEXT NOT NULL DEFAULT '',
     scan_token   INTEGER NOT NULL DEFAULT 0,
-    UNIQUE (root_id, path)
+    start_ms     INTEGER NOT NULL DEFAULT 0,
+    end_ms       INTEGER NOT NULL DEFAULT 0,
+    media_id     TEXT NOT NULL DEFAULT '',
+    cue_path     TEXT NOT NULL DEFAULT '',
+    cue_mtime    INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (root_id, path, start_ms)
 );
 CREATE INDEX IF NOT EXISTS idx_tracks_root ON tracks(root_id);
 CREATE INDEX IF NOT EXISTS idx_tracks_artist ON tracks(artist COLLATE NOCASE, album COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_tracks_album ON tracks(album COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_tracks_scan ON tracks(root_id, scan_token);
+CREATE INDEX IF NOT EXISTS idx_tracks_media_id ON tracks(media_id);
 
 CREATE TABLE IF NOT EXISTS audiobooks (
     id            TEXT PRIMARY KEY,
@@ -71,7 +77,7 @@ CREATE INDEX IF NOT EXISTS idx_audiobooks_root ON audiobooks(root_id);
 CREATE TABLE IF NOT EXISTS audiobook_chapters (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     book_id      TEXT NOT NULL REFERENCES audiobooks(id) ON DELETE CASCADE,
-    path         TEXT NOT NULL UNIQUE,
+    path         TEXT NOT NULL,
     rel_path     TEXT NOT NULL,
     file_name    TEXT NOT NULL,
     title        TEXT NOT NULL,
@@ -80,9 +86,15 @@ CREATE TABLE IF NOT EXISTS audiobook_chapters (
     size         INTEGER NOT NULL DEFAULT 0,
     mtime        INTEGER NOT NULL DEFAULT 0,
     from_video   INTEGER NOT NULL DEFAULT 0,
-    scan_token   INTEGER NOT NULL DEFAULT 0
+    scan_token   INTEGER NOT NULL DEFAULT 0,
+    start_ms     INTEGER NOT NULL DEFAULT 0,
+    end_ms       INTEGER NOT NULL DEFAULT 0,
+    cue_path     TEXT NOT NULL DEFAULT '',
+    cue_mtime    INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (path, start_ms)
 );
 CREATE INDEX IF NOT EXISTS idx_chapters_book ON audiobook_chapters(book_id);
+CREATE INDEX IF NOT EXISTS idx_chapters_path ON audiobook_chapters(path);
 
 CREATE TABLE IF NOT EXISTS books (
     path      TEXT PRIMARY KEY,
@@ -265,6 +277,119 @@ fn migrate(conn: &Connection) -> Result<()> {
         conn.execute_batch(VIDEO_SCHEMA)?;
         conn.pragma_update(None, "user_version", 5)?;
     }
+    let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version < 6 {
+        let tracks_has_start: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('tracks') WHERE name = 'start_ms')",
+            [],
+            |row| row.get(0),
+        )?;
+        let chapters_has_start: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('audiobook_chapters') WHERE name = 'start_ms')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !tracks_has_start || !chapters_has_start {
+            conn.pragma_update(None, "foreign_keys", false)?;
+            let res: Result<()> = (|| {
+                if !tracks_has_start {
+                    conn.execute_batch(
+                        "CREATE TABLE tracks_migrated (
+                             id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                             root_id      INTEGER NOT NULL REFERENCES roots(id) ON DELETE CASCADE,
+                             path         TEXT NOT NULL,
+                             rel_path     TEXT NOT NULL,
+                             file_name    TEXT NOT NULL,
+                             title        TEXT NOT NULL,
+                             artist       TEXT NOT NULL DEFAULT '',
+                             album        TEXT NOT NULL DEFAULT '',
+                             album_artist TEXT NOT NULL DEFAULT '',
+                             genre        TEXT NOT NULL DEFAULT '',
+                             year         INTEGER NOT NULL DEFAULT 0,
+                             duration_sec INTEGER NOT NULL DEFAULT 0,
+                             track_no     INTEGER NOT NULL DEFAULT 0,
+                             disc_no      INTEGER NOT NULL DEFAULT 0,
+                             size         INTEGER NOT NULL DEFAULT 0,
+                             mtime        INTEGER NOT NULL DEFAULT 0,
+                             from_video   INTEGER NOT NULL DEFAULT 0,
+                             has_art      INTEGER NOT NULL DEFAULT 0,
+                             art_key      TEXT,
+                             sort_path    TEXT NOT NULL DEFAULT '',
+                             scan_token   INTEGER NOT NULL DEFAULT 0,
+                             start_ms     INTEGER NOT NULL DEFAULT 0,
+                             end_ms       INTEGER NOT NULL DEFAULT 0,
+                             media_id     TEXT NOT NULL DEFAULT '',
+                             cue_path     TEXT NOT NULL DEFAULT '',
+                             cue_mtime    INTEGER NOT NULL DEFAULT 0,
+                             UNIQUE (root_id, path, start_ms)
+                         );
+                         INSERT INTO tracks_migrated (
+                             id, root_id, path, rel_path, file_name, title, artist, album,
+                             album_artist, genre, year, duration_sec, track_no, disc_no,
+                             size, mtime, from_video, has_art, art_key, sort_path, scan_token
+                         )
+                         SELECT id, root_id, path, rel_path, file_name, title, artist, album,
+                                album_artist, genre, year, duration_sec, track_no, disc_no,
+                                size, mtime, from_video, has_art, art_key, sort_path, scan_token
+                         FROM tracks;
+                         DROP TABLE tracks;
+                         ALTER TABLE tracks_migrated RENAME TO tracks;
+                         CREATE INDEX IF NOT EXISTS idx_tracks_root ON tracks(root_id);
+                         CREATE INDEX IF NOT EXISTS idx_tracks_artist ON tracks(artist COLLATE NOCASE, album COLLATE NOCASE);
+                         CREATE INDEX IF NOT EXISTS idx_tracks_album ON tracks(album COLLATE NOCASE);
+                         CREATE INDEX IF NOT EXISTS idx_tracks_scan ON tracks(root_id, scan_token);
+                         CREATE INDEX IF NOT EXISTS idx_tracks_media_id ON tracks(media_id);
+                         UPDATE tracks SET mtime = 0
+                         WHERE lower(path) LIKE '%.m4a'
+                            OR lower(path) LIKE '%.m4b'
+                            OR lower(path) LIKE '%.mp4'
+                            OR lower(path) LIKE '%.flac'
+                            OR lower(path) LIKE '%.ogg'
+                            OR lower(path) LIKE '%.oga'
+                            OR lower(path) LIKE '%.opus';",
+                    )?;
+                }
+                if !chapters_has_start {
+                    conn.execute_batch(
+                        "CREATE TABLE audiobook_chapters_migrated (
+                             id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                             book_id      TEXT NOT NULL REFERENCES audiobooks(id) ON DELETE CASCADE,
+                             path         TEXT NOT NULL,
+                             rel_path     TEXT NOT NULL,
+                             file_name    TEXT NOT NULL,
+                             title        TEXT NOT NULL,
+                             track_no     INTEGER NOT NULL DEFAULT 0,
+                             duration_sec INTEGER NOT NULL DEFAULT 0,
+                             size         INTEGER NOT NULL DEFAULT 0,
+                             mtime        INTEGER NOT NULL DEFAULT 0,
+                             from_video   INTEGER NOT NULL DEFAULT 0,
+                             scan_token   INTEGER NOT NULL DEFAULT 0,
+                             start_ms     INTEGER NOT NULL DEFAULT 0,
+                             end_ms       INTEGER NOT NULL DEFAULT 0,
+                             cue_path     TEXT NOT NULL DEFAULT '',
+                             cue_mtime    INTEGER NOT NULL DEFAULT 0,
+                             UNIQUE (path, start_ms)
+                         );
+                         INSERT INTO audiobook_chapters_migrated (
+                             id, book_id, path, rel_path, file_name, title, track_no,
+                             duration_sec, size, mtime, from_video, scan_token
+                         )
+                         SELECT id, book_id, path, rel_path, file_name, title, track_no,
+                                duration_sec, size, mtime, from_video, scan_token
+                         FROM audiobook_chapters;
+                         DROP TABLE audiobook_chapters;
+                         ALTER TABLE audiobook_chapters_migrated RENAME TO audiobook_chapters;
+                         CREATE INDEX IF NOT EXISTS idx_chapters_book ON audiobook_chapters(book_id);
+                         CREATE INDEX IF NOT EXISTS idx_chapters_path ON audiobook_chapters(path);",
+                    )?;
+                }
+                Ok(())
+            })();
+            conn.pragma_update(None, "foreign_keys", true)?;
+            res?;
+        }
+        conn.pragma_update(None, "user_version", 6)?;
+    }
     Ok(())
 }
 
@@ -364,7 +489,7 @@ fn content_signature(conn: &Connection) -> Result<String> {
 
     let mut stmt = conn.prepare(
         "SELECT id, title, artist, album, path, duration_sec, track_no, disc_no,
-                from_video, has_art, size, mtime
+                from_video, has_art, size, mtime, start_ms, end_ms, media_id
          FROM tracks ORDER BY id",
     )?;
     let mut rows = stmt.query([])?;
@@ -381,6 +506,9 @@ fn content_signature(conn: &Connection) -> Result<String> {
         feed_i64(&mut hasher, row.get(9)?);
         feed_i64(&mut hasher, row.get(10)?);
         feed_i64(&mut hasher, row.get(11)?);
+        feed_i64(&mut hasher, row.get(12)?);
+        feed_i64(&mut hasher, row.get(13)?);
+        feed_str(&mut hasher, &row.get::<_, String>(14)?);
     }
     drop(rows);
     drop(stmt);
@@ -403,9 +531,10 @@ fn content_signature(conn: &Connection) -> Result<String> {
     drop(stmt);
 
     let mut stmt = conn.prepare(
-        "SELECT b.id, b.title, c.path, c.title, c.track_no, c.duration_sec, c.size
+        "SELECT b.id, b.title, c.path, c.title, c.track_no, c.duration_sec, c.size,
+                c.start_ms, c.end_ms
          FROM audiobooks b LEFT JOIN audiobook_chapters c ON c.book_id = b.id
-         ORDER BY b.id, c.path",
+         ORDER BY b.id, c.path, c.start_ms",
     )?;
     let mut rows = stmt.query([])?;
     while let Some(row) = rows.next()? {
@@ -422,6 +551,8 @@ fn content_signature(conn: &Connection) -> Result<String> {
         feed_i64(&mut hasher, row.get::<_, Option<i64>>(4)?.unwrap_or(0));
         feed_i64(&mut hasher, row.get::<_, Option<i64>>(5)?.unwrap_or(0));
         feed_i64(&mut hasher, row.get::<_, Option<i64>>(6)?.unwrap_or(0));
+        feed_i64(&mut hasher, row.get::<_, Option<i64>>(7)?.unwrap_or(0));
+        feed_i64(&mut hasher, row.get::<_, Option<i64>>(8)?.unwrap_or(0));
     }
     drop(rows);
     drop(stmt);
@@ -693,6 +824,54 @@ pub fn remove_root(conn: &Connection, id: i64) -> Result<()> {
     Ok(())
 }
 
+/// Drops all indexed rows and covers owned by `root_id` before a deep rescan.
+pub fn clear_root_items(conn: &Connection, root_id: i64) -> Result<()> {
+    let root = get_root(conn, root_id)?;
+    let tx = conn.unchecked_transaction()?;
+    match root.kind.as_str() {
+        KIND_MUSIC => {
+            tx.execute(
+                "DELETE FROM art WHERE key IN (SELECT art_key FROM tracks WHERE root_id = ?1 AND art_key IS NOT NULL)",
+                params![root_id],
+            )?;
+            tx.execute(
+                "DELETE FROM art WHERE key LIKE ?1",
+                params![format!("album:{}:%", root_id)],
+            )?;
+            tx.execute("DELETE FROM tracks WHERE root_id = ?1", params![root_id])?;
+        }
+        KIND_AUDIOBOOK => {
+            tx.execute(
+                "DELETE FROM art WHERE key LIKE ?1",
+                params![format!("audiobook:ab:{}:%", root_id)],
+            )?;
+            tx.execute(
+                "DELETE FROM audiobooks WHERE root_id = ?1",
+                params![root_id],
+            )?;
+        }
+        KIND_BOOK => {
+            tx.execute(
+                "DELETE FROM art WHERE key IN (SELECT 'book:' || path FROM books WHERE root_id = ?1)",
+                params![root_id],
+            )?;
+            tx.execute("DELETE FROM books WHERE root_id = ?1", params![root_id])?;
+        }
+        KIND_VIDEO => {
+            tx.execute("DELETE FROM videos WHERE root_id = ?1", params![root_id])?;
+            tx.execute("DELETE FROM video_dirs WHERE root_id = ?1", params![root_id])?;
+        }
+        _ => {}
+    }
+    tx.execute(
+        "UPDATE roots SET item_count = 0 WHERE id = ?1",
+        params![root_id],
+    )?;
+    tx.commit()?;
+    bump_library_version(conn)?;
+    Ok(())
+}
+
 pub fn set_scan_state(conn: &Connection, id: i64, state: &str) -> Result<()> {
     conn.execute(
         "UPDATE roots SET scan_state = ?1 WHERE id = ?2",
@@ -719,17 +898,18 @@ pub fn load_tracks(conn: &Connection) -> Result<(bool, Vec<TrackDto>)> {
     )?;
 
     let order = if path_order {
-        "t.artist COLLATE NOCASE, t.album COLLATE NOCASE, t.path COLLATE NOCASE"
+        "t.artist COLLATE NOCASE, t.album COLLATE NOCASE, t.path COLLATE NOCASE, t.start_ms"
     } else {
         "t.artist COLLATE NOCASE, t.album COLLATE NOCASE,
          CASE WHEN t.disc_no = 0 THEN 2147483647 ELSE t.disc_no END,
          CASE WHEN t.track_no = 0 THEN 2147483647 ELSE t.track_no END,
-         t.title COLLATE NOCASE, t.file_name COLLATE NOCASE"
+         t.start_ms, t.title COLLATE NOCASE, t.file_name COLLATE NOCASE"
     };
 
     let sql = format!(
         "SELECT t.id, t.title, t.artist, t.album, t.duration_sec, t.track_no, t.disc_no,
-                t.has_art, t.path, t.file_name, t.size, t.from_video, t.root_id
+                t.has_art, t.path, t.file_name, t.size, t.from_video, t.root_id,
+                t.start_ms, t.end_ms, t.media_id
          FROM tracks t JOIN roots r ON r.id = t.root_id
          ORDER BY {order}"
     );
@@ -745,6 +925,12 @@ pub fn load_tracks(conn: &Connection) -> Result<(bool, Vec<TrackDto>)> {
         let album = album.trim().to_string();
         let artist_key = artist.to_lowercase();
         let album_key = album.to_lowercase();
+        let media_id: String = row.get(15)?;
+        let art_id = if media_id.is_empty() {
+            id.to_string()
+        } else {
+            encode(&media_id)
+        };
         out.push(TrackDto {
             id: id.to_string(),
             title: row.get(1)?,
@@ -762,7 +948,10 @@ pub fn load_tracks(conn: &Connection) -> Result<(bool, Vec<TrackDto>)> {
             size: row.get(10)?,
             from_video: row.get::<_, i64>(11)? != 0,
             root_id: row.get(12)?,
-            art_url: Some(format!("/media/songart?id={id}")),
+            art_url: Some(format!("/media/songart?id={art_id}")),
+            start_ms: row.get(13)?,
+            end_ms: row.get(14)?,
+            media_id,
         });
     }
     Ok((path_order, out))
@@ -819,7 +1008,11 @@ pub fn music_library(conn: &Connection) -> Result<MusicLibrary> {
         let album = &mut artist.albums[album_index];
         album.duration_sec += track.duration_sec;
         if album.cover_track_id.is_none() && track.has_art {
-            album.cover_track_id = Some(track.id.clone());
+            album.cover_track_id = Some(if track.media_id.is_empty() {
+                track.id.clone()
+            } else {
+                track.media_id.clone()
+            });
         }
         album.tracks.push(track);
     }
@@ -874,7 +1067,7 @@ pub fn audiobooks(conn: &Connection) -> Result<Vec<AudiobookDto>> {
     drop(stmt);
 
     let mut ch_stmt = conn.prepare(
-        "SELECT path, title, track_no, duration_sec, size, from_video, rel_path
+        "SELECT path, title, track_no, duration_sec, size, from_video, rel_path, start_ms, end_ms
          FROM audiobook_chapters WHERE book_id = ?1",
     )?;
     for book in &mut out {
@@ -892,6 +1085,8 @@ pub fn audiobooks(conn: &Connection) -> Result<Vec<AudiobookDto>> {
                     duration_sec: row.get(3)?,
                     size: row.get(4)?,
                     from_video: row.get::<_, i64>(5)? != 0,
+                    start_ms: row.get(7)?,
+                    end_ms: row.get(8)?,
                 },
             ));
         }
@@ -900,7 +1095,9 @@ pub fn audiobooks(conn: &Connection) -> Result<Vec<AudiobookDto>> {
             let (rb, cb) = b;
             let ka = (ca.track_number == 0, ca.track_number);
             let kb = (cb.track_number == 0, cb.track_number);
-            ka.cmp(&kb).then_with(|| util::natural_cmp(ra, rb))
+            ka.cmp(&kb)
+                .then_with(|| util::natural_cmp(ra, rb))
+                .then_with(|| ca.start_ms.cmp(&cb.start_ms))
         });
         book.chapters = list.into_iter().map(|(_, c)| c).collect();
         book.chapter_count = book.chapters.len() as i64;
@@ -996,6 +1193,9 @@ pub fn wire_snapshot(
             merge_titles: t.merge_titles,
             path: t.path,
             root_key: t.root_id.to_string(),
+            start_ms: t.start_ms,
+            end_ms: t.end_ms,
+            media_id: t.media_id,
         })
         .collect();
 
@@ -1048,6 +1248,8 @@ pub fn wire_snapshot(
                     track_number: c.track_number,
                     duration_sec: c.duration_sec,
                     size: c.size,
+                    start_ms: c.start_ms,
+                    end_ms: c.end_ms,
                 })
                 .collect(),
             root_key: b.root_id.to_string(),
@@ -1093,11 +1295,15 @@ pub fn book_meta(conn: &Connection, path: &str) -> Result<Option<(String, String
 }
 
 pub fn wire_index(conn: &Connection) -> Result<serde_json::Value> {
-    let mut music_stmt = conn.prepare("SELECT id, root_id FROM tracks")?;
+    let mut music_stmt = conn.prepare(
+        "SELECT DISTINCT COALESCE(NULLIF(media_id, ''), CAST(id AS TEXT)), root_id FROM tracks",
+    )?;
     let music: Vec<serde_json::Value> = music_stmt
         .query_map([], |row| {
+            let media_key: String = row.get(0)?;
             Ok(serde_json::json!({
-                "id": row.get::<_, i64>(0)?.to_string(),
+                "id": media_key,
+                "mediaId": media_key,
                 "rootKey": row.get::<_, i64>(1)?.to_string(),
             }))
         })?
@@ -1114,10 +1320,10 @@ pub fn wire_index(conn: &Connection) -> Result<serde_json::Value> {
         .collect::<rusqlite::Result<Vec<_>>>()?;
 
     let mut audiobook_stmt = conn.prepare(
-        "SELECT a.id, a.root_id, c.path
+        "SELECT DISTINCT a.id, a.root_id, c.path
          FROM audiobooks a
          LEFT JOIN audiobook_chapters c ON c.book_id = a.id
-         ORDER BY a.id, c.track_no, c.path",
+         ORDER BY a.id, c.path",
     )?;
     let mut audiobooks: Vec<serde_json::Value> = Vec::new();
     let mut current_id = String::new();
@@ -1322,16 +1528,24 @@ pub struct MediaSource {
 }
 
 pub fn track_source(conn: &Connection, id: &str) -> Result<Option<MediaSource>> {
-    let Ok(numeric) = id.parse::<i64>() else {
-        return Ok(None);
-    };
-    let row: Option<(String, i64)> = conn
-        .query_row(
+    let row: Option<(String, i64)> = if id.starts_with("f:") {
+        conn.query_row(
+            "SELECT path, from_video FROM tracks WHERE media_id = ?1 LIMIT 1",
+            params![id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?
+    } else {
+        let Ok(numeric) = id.parse::<i64>() else {
+            return Ok(None);
+        };
+        conn.query_row(
             "SELECT path, from_video FROM tracks WHERE id = ?1",
             params![numeric],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
-        .optional()?;
+        .optional()?
+    };
     Ok(row.map(|(path, from_video)| MediaSource {
         path: PathBuf::from(path),
         from_video: from_video != 0,
@@ -1341,7 +1555,7 @@ pub fn track_source(conn: &Connection, id: &str) -> Result<Option<MediaSource>> 
 pub fn chapter_source(conn: &Connection, path: &str) -> Result<Option<MediaSource>> {
     let row: Option<(String, i64)> = conn
         .query_row(
-            "SELECT path, from_video FROM audiobook_chapters WHERE path = ?1",
+            "SELECT path, from_video FROM audiobook_chapters WHERE path = ?1 LIMIT 1",
             params![path],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -1593,16 +1807,24 @@ pub fn art_by_key(conn: &Connection, key: &str) -> Result<Option<(String, Vec<u8
 }
 
 pub fn track_art(conn: &Connection, id: &str) -> Result<Option<(String, Vec<u8>)>> {
-    let Ok(numeric) = id.parse::<i64>() else {
-        return Ok(None);
-    };
-    let key: Option<Option<String>> = conn
-        .query_row(
+    let key: Option<Option<String>> = if id.starts_with("f:") {
+        conn.query_row(
+            "SELECT art_key FROM tracks WHERE media_id = ?1 LIMIT 1",
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()?
+    } else {
+        let Ok(numeric) = id.parse::<i64>() else {
+            return Ok(None);
+        };
+        conn.query_row(
             "SELECT art_key FROM tracks WHERE id = ?1",
             params![numeric],
             |row| row.get(0),
         )
-        .optional()?;
+        .optional()?
+    };
     match key.flatten() {
         Some(key) => art_by_key(conn, &key),
         None => Ok(None),

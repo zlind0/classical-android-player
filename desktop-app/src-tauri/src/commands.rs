@@ -92,9 +92,11 @@ pub async fn scan_roots(
     app: AppHandle,
     state: State<'_, AppState>,
     ids: Vec<i64>,
+    force: Option<bool>,
 ) -> CmdResult<Vec<ScanSummary>> {
     let db = state.db.clone();
     let scan_lock = state.scan_lock.clone();
+    let force = force.unwrap_or(false);
     let result =
         tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<Vec<ScanSummary>> {
             let _guard = scan_lock
@@ -103,7 +105,7 @@ pub async fn scan_roots(
             let mut summaries = Vec::new();
             for id in ids {
                 let handle = app.clone();
-                let summary = scanner::scan_root(&db, id, move |progress: ScanProgress| {
+                let summary = scanner::scan_root(&db, id, force, move |progress: ScanProgress| {
                     let _ = handle.emit("scan:progress", &progress);
                 })?;
                 let _ = app.emit("scan:done", &summary);

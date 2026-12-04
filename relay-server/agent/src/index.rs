@@ -93,14 +93,19 @@ impl Index {
                 let Some(root_id) = root_key(track) else {
                     continue;
                 };
-                let encoded = encode_query(id);
+                let media_key = track
+                    .get("mediaId")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(id);
+                let encoded = encode_query(media_key);
                 index.insert(
-                    file_id(KIND_MUSIC, id),
+                    file_id(KIND_MUSIC, media_key),
                     format!("/media/music?id={encoded}"),
                     root_id,
                 );
                 index.insert(
-                    file_id(KIND_SONGART, id),
+                    file_id(KIND_SONGART, media_key),
                     format!("/media/songart?id={encoded}"),
                     root_id,
                 );
@@ -245,5 +250,28 @@ mod tests {
         );
         assert_eq!(index.root_id(&file_id(KIND_VIDEO, "/videos/a b.mp4")), Some(9));
         assert_eq!(index.root_entries().len(), 7);
+    }
+
+    #[test]
+    fn deduplicates_chapter_tracks_by_media_id() {
+        let json = br#"{
+            "music":[
+                {"id":"10#0","mediaId":"f:2:abc","rootKey":"2","startMs":0,"endMs":5000},
+                {"id":"10#5000","mediaId":"f:2:abc","rootKey":"2","startMs":5000,"endMs":10000}
+            ]
+        }"#;
+        let index = Index::build(json).unwrap();
+        let fid_music = file_id(KIND_MUSIC, "f:2:abc");
+        let fid_art = file_id(KIND_SONGART, "f:2:abc");
+        assert_eq!(
+            index.route(&fid_music),
+            Some("/media/music?id=f%3A2%3Aabc")
+        );
+        assert_eq!(
+            index.route(&fid_art),
+            Some("/media/songart?id=f%3A2%3Aabc")
+        );
+        assert!(index.route(&file_id(KIND_MUSIC, "10#0")).is_none());
+        assert_eq!(index.root_entries().len(), 2);
     }
 }

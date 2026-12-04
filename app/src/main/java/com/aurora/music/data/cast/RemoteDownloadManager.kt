@@ -66,6 +66,8 @@ data class RemoteTrackSnapshot(
     val suffix: String = "",
     val albumGroupId: String = "",
     val albumGroupTitle: String = "",
+    val clipStartMs: Long = 0L,
+    val clipEndMs: Long = 0L,
 )
 
 /** 一条完整下载记录（歌曲/专辑/歌手/电子书/电子书目录/有声书）。 */
@@ -296,19 +298,7 @@ class RemoteDownloadManager(context: Context) {
                     )
                 })
             }
-            targets.forEachIndexed { i, song ->
-                add(
-                    DownloadUnit(song.streamUrl, File(dir, "group_$i.${audioExt(song)}"), 0L) { rec, path ->
-                        rec.copy(
-                            tracks = rec.tracks.mapIndexed { idx, t ->
-                                if (idx == i) {
-                                    t.copy(localPath = path, artworkUrl = rec.cover.ifBlank { t.artworkUrl })
-                                } else t
-                            },
-                        )
-                    },
-                )
-            }
+            addAll(buildDeduplicatedTrackUnits(dir, "group", targets))
         }
         enqueue(record, units, targets.map { stateKey(RemoteDownloadKind.TRACK, deviceId, it.id) })
     }
@@ -337,19 +327,7 @@ class RemoteDownloadManager(context: Context) {
                     )
                 })
             }
-            songs.forEachIndexed { i, song ->
-                add(
-                    DownloadUnit(song.streamUrl, File(dir, "track_$i.${audioExt(song)}"), 0L) { rec, path ->
-                        rec.copy(
-                            tracks = rec.tracks.mapIndexed { idx, t ->
-                                if (idx == i) {
-                                    t.copy(localPath = path, artworkUrl = rec.cover.ifBlank { t.artworkUrl })
-                                } else t
-                            },
-                        )
-                    },
-                )
-            }
+            addAll(buildDeduplicatedTrackUnits(dir, "track", songs))
         }
         enqueue(record, units, songs.map { stateKey(RemoteDownloadKind.TRACK, deviceId, it.id) })
     }
@@ -378,21 +356,27 @@ class RemoteDownloadManager(context: Context) {
                     )
                 })
             }
-            songs.forEachIndexed { i, song ->
-                add(
-                    DownloadUnit(song.streamUrl, File(dir, "track_$i.${audioExt(song)}"), 0L) { rec, path ->
-                        rec.copy(
-                            tracks = rec.tracks.mapIndexed { idx, t ->
-                                if (idx == i) {
-                                    t.copy(localPath = path, artworkUrl = rec.cover.ifBlank { t.artworkUrl })
-                                } else t
-                            },
-                        )
-                    },
-                )
-            }
+            addAll(buildDeduplicatedTrackUnits(dir, "track", songs))
         }
         enqueue(record, units, songs.map { stateKey(RemoteDownloadKind.TRACK, deviceId, it.id) })
+    }
+
+    /** 同文件多章共用同一个 streamUrl：只下载一次物理文件，完成后回填所有关联章节的 localPath。 */
+    private fun buildDeduplicatedTrackUnits(
+        dir: File,
+        prefix: String,
+        songs: List<Song>,
+    ): List<DownloadUnit> = songs.distinctBy { it.streamUrl }.mapIndexed { i, song ->
+        val url = song.streamUrl
+        DownloadUnit(url, File(dir, "${prefix}_$i.${audioExt(song)}"), 0L) { rec, path ->
+            rec.copy(
+                tracks = rec.tracks.map { t ->
+                    if (t.remoteUrl == url) {
+                        t.copy(localPath = path, artworkUrl = rec.cover.ifBlank { t.artworkUrl })
+                    } else t
+                },
+            )
+        }
     }
 
     fun downloadEbook(
@@ -552,7 +536,7 @@ class RemoteDownloadManager(context: Context) {
                     ) { rec, path -> rec.copy(cover = fileUri(path)) },
                 )
             }
-            book.chapters.forEachIndexed { i, ch ->
+            book.chapters.distinctBy { it.path }.forEachIndexed { i, ch ->
                 add(
                     DownloadUnit(
                         RemoteUrls.audiobook(deviceId, ch.path),
@@ -601,9 +585,14 @@ class RemoteDownloadManager(context: Context) {
                 deleteRecordFiles(rec)
                 return@forEach
             }
-            val removed = rec.tracks.filter { it.songId == songId }
-            removed.forEach { t -> if (t.localPath.isNotBlank()) runCatching { File(t.localPath).delete() } }
             val kept = rec.tracks.filterNot { it.songId == songId }
+            val stillReferenced = kept.mapNotNull { it.localPath.takeIf { p -> p.isNotBlank() } }.toSet()
+            val removed = rec.tracks.filter { it.songId == songId }
+            removed.forEach { t ->
+                if (t.localPath.isNotBlank() && t.localPath !in stillReferenced) {
+                    runCatching { File(t.localPath).delete() }
+                }
+            }
             if (kept.isEmpty()) {
                 deleteRecordFiles(rec)
                 return@forEach
@@ -999,6 +988,8 @@ class RemoteDownloadManager(context: Context) {
         suffix = song.suffix.ifBlank { song.path.substringAfterLast('.', "") },
         albumGroupId = albumGroupId,
         albumGroupTitle = albumGroupTitle,
+        clipStartMs = song.clipStartMs,
+        clipEndMs = song.clipEndMs,
     )
 
     private fun RemoteTrackSnapshot.toSong(): Song {
@@ -1020,6 +1011,8 @@ class RemoteDownloadManager(context: Context) {
             discNumber = discNumber,
             trackNumber = trackNumber,
             available = localUri.isNotBlank(),
+            clipStartMs = clipStartMs,
+            clipEndMs = clipEndMs,
         )
     }
 
@@ -1041,7 +1034,7 @@ class RemoteDownloadManager(context: Context) {
 
     private fun extensionOf(path: String, url: String, fallback: String): String {
         val known = setOf(
-            "mp3", "m4a", "mp4", "alac", "aac", "flac", "ogg", "oga", "opus",
+            "mp3", "m4a", "m4b", "mp4", "alac", "aac", "flac", "ogg", "oga", "opus",
             "wav", "aif", "aiff", "wma", "epub", "mobi", "azw", "azw3",
         )
         val fromPath = path.substringAfterLast('.', "").lowercase()

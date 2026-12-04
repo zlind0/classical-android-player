@@ -26,6 +26,7 @@ data class TagEditState(
     val identifying: Boolean = false,
     val durationSec: Int = 0,
     val localFile: Boolean = false,
+    val isClipped: Boolean = false,
 )
 
 class TagEditViewModel(app: Application) : AndroidViewModel(app) {
@@ -45,8 +46,11 @@ class TagEditViewModel(app: Application) : AndroidViewModel(app) {
             // 读不到标签（文件已消失）会回落到曲目基础字段，保存时 FILE 栈直写失败会提示
             val localFile = song != null &&
                 (song.streamUrl.startsWith("content://") || song.streamUrl.startsWith("file://") || path.isNotBlank())
+            val isClipped = song != null && (song.clipStartMs > 0L || song.clipEndMs > 0L)
             // server item reads full current metadata so unsurfaced fields aren't wiped on save
-            val sourceTags = if (localFile) {
+            val sourceTags = if (isClipped) {
+                null
+            } else if (localFile) {
                 if (path.isNotBlank()) container.tagEditor.read(path) else null
             } else {
                 container.repository.readMetadata(songId)
@@ -55,9 +59,12 @@ class TagEditViewModel(app: Application) : AndroidViewModel(app) {
                 title = song?.title.orEmpty(),
                 artist = song?.artist.orEmpty(),
                 album = song?.album.orEmpty(),
+                albumArtist = song?.artist.orEmpty(),
+                genre = song?.genre.orEmpty(),
+                trackNumber = song?.trackNumber?.takeIf { it > 0 }?.toString().orEmpty(),
             )
             _state.update {
-                it.copy(loading = false, songId = songId, path = path, artUrl = song?.artworkUrl.orEmpty(), tags = tags, durationSec = song?.durationSec ?: 0, localFile = localFile)
+                it.copy(loading = false, songId = songId, path = path, artUrl = song?.artworkUrl.orEmpty(), tags = tags, durationSec = song?.durationSec ?: 0, localFile = localFile, isClipped = isClipped)
             }
         }
     }

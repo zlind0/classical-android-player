@@ -61,6 +61,8 @@ class UsbAudioSink(
      *  from the MediaItem URI. When non-null and pointing to a FLAC file, the native
      *  audio engine is used. For HTTP URIs, this is null (ExoPlayer pipeline fallback). */
     private var currentTrackPath: String? = null
+    @Volatile
+    private var currentItemClipped: Boolean = false
 
     /** Clean up a finished native engine and apply deferred USB config.
      *  @return true if an engine was cleaned up (caller should restart playback). */
@@ -256,7 +258,7 @@ class UsbAudioSink(
         // don't touch it. This happens when ExoPlayer pre-buffers the next track ~10s
         // before EOF. But if the track or rate changed, destroy and reconfigure.
         if (nativeEngine?.isRunning == true) {
-            val trackChanged = currentTrackPath != activeEnginePath
+            val trackChanged = currentTrackPath != activeEnginePath || currentItemClipped
             if (!trackChanged) {
                 // Same track, ExoPlayer pre-buffering — defer reconfiguration
                 if (inputFormat.sampleRate != currentSampleRate || inputFormat.channelCount != currentChannelCount) {
@@ -721,7 +723,7 @@ class UsbAudioSink(
         usbStreamingThread = null
 
         val path = currentTrackPath
-        if (path != null && path.lowercase().endsWith(".flac")) {
+        if (!currentItemClipped && path != null && path.lowercase().endsWith(".flac")) {
             val engine = NativeAudioEngine()
             try {
                 val fd = android.os.ParcelFileDescriptor.open(
@@ -894,17 +896,20 @@ class UsbAudioSink(
             // 1. Clean up finished engine from previous track
             val engineFinished = cleanupFinishedEngine()
 
-            // 2. Resolve file path from URI
+            // 2. Resolve file path from URI & check clipping
+            val clip = mediaItem.clippingConfiguration
+            currentItemClipped = clip != MediaItem.ClippingConfiguration.UNSET &&
+                (clip.startPositionMs > 0L || clip.endPositionMs != C.TIME_END_OF_SOURCE)
             val resolvedPath = resolveTrackPath(uri)
             currentTrackPath = resolvedPath
-            Log.i(TAG, "onMediaItemTransition: uri=$uri path=$resolvedPath")
+            Log.i(TAG, "onMediaItemTransition: uri=$uri path=$resolvedPath clipped=$currentItemClipped")
 
-            // A non-FLAC incoming track will never create a native engine to consume a pending crossfade
+            // A non-FLAC or clipped incoming track will never create a native engine to consume a pending crossfade
             // tail, so drop it now rather than letting it linger and attach to some later FLAC track.
-            if (resolvedPath == null || !resolvedPath.lowercase().endsWith(".flac")) clearPendingTail()
+            if (currentItemClipped || resolvedPath == null || !resolvedPath.lowercase().endsWith(".flac")) clearPendingTail()
 
-            // 3. Create engine if local FLAC
-            if (resolvedPath != null) {
+            // 3. Create engine if unclipped local FLAC
+            if (!currentItemClipped && resolvedPath != null) {
                 createEngineIfNeeded()
             }
 

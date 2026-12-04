@@ -76,4 +76,36 @@ class RemoteLibraryCacheFilterTest {
         assertTrue(out.ebookRoots.isEmpty())
         assertTrue(out.videoRoots.isEmpty())
     }
+
+    @Test
+    fun matchesChapterTracksBySharedMediaId() {
+        val chapterWire = RemoteLibraryWire(
+            music = listOf(
+                RemoteTrackWire(
+                    id = "10#0",
+                    title = "Movement I",
+                    albumId = "sym",
+                    startMs = 0L,
+                    endMs = 5000L,
+                    mediaId = "f:2:shared",
+                ),
+                RemoteTrackWire(
+                    id = "10#5000",
+                    title = "Movement II",
+                    albumId = "sym",
+                    startMs = 5000L,
+                    endMs = 10000L,
+                    mediaId = "f:2:shared",
+                ),
+                RemoteTrackWire(
+                    id = "11#0",
+                    title = "Uncached",
+                    albumId = "sym",
+                    mediaId = "f:2:missing",
+                ),
+            ),
+        )
+        val out = filterWireForCache(chapterWire, setOf(id("music", "f:2:shared")))
+        assertEquals(listOf("10#0", "10#5000"), out.music.map { it.id })
+    }
 }

@@ -32,7 +32,23 @@ data class ScannedTrack(
     // artMd5 = 去重内容文件 track_art/c/<md5>.jpg 的 key（"" = 无内嵌图），随行入库。
     val hasEmbedded: Boolean? = null,
     val artMd5: String = "",
-)
+    val clipStartMs: Long = 0L,
+    val clipEndMs: Long = 0L,
+    val trackNumber: Int = 0,
+    val discNumber: Int = 0,
+    val composer: String = "",
+    val genre: String = "",
+    val cuePath: String = "",
+    val cueMtime: Long = 0L,
+) {
+    val key: String get() = fileTrackKey(path, clipStartMs, clipEndMs)
+}
+
+fun fileTrackKey(path: String, clipStartMs: Long, clipEndMs: Long): String =
+    if (clipStartMs == 0L && clipEndMs == 0L) path else "$path#${clipStartMs.coerceAtLeast(0L)}"
+
+fun fileSongId(path: String, clipStartMs: Long, clipEndMs: Long): String =
+    "file:${fileTrackKey(path, clipStartMs, clipEndMs)}"
 
 data class ScanProgress(
     val rootId: Long = -1L,

@@ -28,6 +28,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
 
 /**
  * 自然排序比较器：切成数字/非数字段，数字段按数值比（先比长度再逐字，
@@ -95,6 +96,7 @@ class LocalLibrary(
     @Volatile private var mergeJob: Job? = null
 
     @Volatile private var dirOf: Map<String, String> = emptyMap()
+    @Volatile private var cuePathById: Map<String, String> = emptyMap()
 
     @Volatile var folderRoot: String = ""; private set
 
@@ -128,6 +130,16 @@ class LocalLibrary(
         mutex.withLock { syncLocked(); loaded = true }
     }
 
+    /** 深度重扫：清空系统曲库索引并从 MediaStore 全量重建（含章节与 .cue）。 */
+    suspend fun deepRescan() = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            dao.clearAll()
+            runCatching { File(context.filesDir, "mediastore_tree.json").delete() }
+            syncLocked()
+            loaded = true
+        }
+    }
+
     /**
      * 后台存在性检查：DATA 路径还在的保持可用，消失的标 unavailable。
      * 无 DATA 的行（新系统受限）无法判断，保持原样。返回变更数。
@@ -139,9 +151,14 @@ class LocalLibrary(
             val changed: Set<String>? = if (snapshot.isEmpty()) null else FileTreeSnapshot.changedDirs(snapshot)
             if (changed != null && changed.isEmpty()) return@withLock 0
             val gone = songs.filter { s ->
-                s.path.isNotBlank() &&
-                    (changed == null || FileTreeSnapshot.dirOf(s.path) in changed) &&
-                    !File(s.path).exists()
+                val cue = cuePathById[s.id].orEmpty()
+                val dirChanged = changed == null ||
+                    (s.path.isNotBlank() && FileTreeSnapshot.dirOf(s.path) in changed) ||
+                    (cue.isNotBlank() && FileTreeSnapshot.dirOf(cue) in changed)
+                dirChanged && (
+                    (s.path.isNotBlank() && !File(s.path).exists()) ||
+                        (cue.isNotBlank() && !File(cue).exists())
+                    )
             }
             if (gone.isNotEmpty()) {
                 val ids = gone.map { it.id }
@@ -258,6 +275,7 @@ class LocalLibrary(
         val unSongs = un.map { it.toSong(overlayGain = true) }
         songs = availSongs + unSongs
         byId = songs.associateBy { it.id }
+        cuePathById = normalized.filter { it.cuePath.isNotBlank() }.associate { it.mediaId to it.cuePath }
         matchIndex = availSongs.groupBy { TrackMatch.key(it.artist, it.title) }
         dirOf = availSongs.mapNotNull { s ->
             val p = s.path
@@ -355,12 +373,60 @@ class LocalLibrary(
             trackNumber = trackNumber,
             dateAddedSec = dateAddedSec,
             available = available,
+            clipStartMs = clipStartMs,
+            clipEndMs = clipEndMs,
         )
+    }
+
+    /** 懒加载同目录下的外置 .cue 分轨映射（每个目录只扫一次）。 */
+    private fun dirCueChapters(
+        dataPath: String,
+        cache: HashMap<String, Map<String, ChapterSet>>,
+    ): ChapterSet? {
+        if (dataPath.isBlank()) return null
+        val file = File(dataPath)
+        val dir = file.parentFile ?: return null
+        val dirKey = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
+        val map = cache.getOrPut(dirKey) {
+            val audioFiles = runCatching {
+                dir.listFiles { f ->
+                    runCatching { f.isFile && !f.isHidden && f.canRead() }.getOrDefault(false) &&
+                        isAudioFile(f.name)
+                }?.toList().orEmpty()
+            }.getOrDefault(emptyList())
+            CueParser.indexDirectory(dir, audioFiles)
+        }
+        val canon = runCatching { file.canonicalPath }.getOrDefault(file.absolutePath)
+        return map[canon] ?: map[file.absolutePath]
+    }
+
+    private fun readEmbeddedChapters(
+        dataPath: String,
+        uri: String,
+        suffix: String,
+        durMs: Long,
+        fallbackTitle: String,
+    ): ChapterSet? {
+        if (suffix !in AudioChapterReader.EMBEDDED_CHAPTER_EXTENSIONS) return null
+        if (dataPath.isNotBlank()) {
+            val f = File(dataPath)
+            if (runCatching { f.isFile && f.canRead() }.getOrDefault(false)) {
+                return AudioChapterReader.readEmbedded(f, durMs, fallbackTitle)
+            }
+        }
+        return runCatching {
+            context.contentResolver.openFileDescriptor(Uri.parse(uri), "r")?.use { pfd ->
+                FileInputStream(pfd.fileDescriptor).use { fis ->
+                    AudioChapterReader.readEmbedded(fis.channel, suffix, durMs, fallbackTitle)
+                }
+            }
+        }.getOrNull()
     }
 
     /** 全量同步：查 MediaStore → 验封面 → 算合并 → 原子落盘 → 重建内存。 */
     private suspend fun syncLocked() = withContext(Dispatchers.IO) {
         val prevAvail = dao.allTracks().associate { it.mediaId to it.available }
+        val dirCueCache = HashMap<String, Map<String, ChapterSet>>()
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         val cols = arrayListOf(
             MediaStore.Audio.Media._ID,
@@ -421,8 +487,9 @@ class LocalLibrary(
                     val rawAlbum = c.getString(albumCol)
                     val albumUnknown = isUnknownAlbumTag(rawAlbum)
                     val albumName = if (albumUnknown) UNKNOWN_ALBUM_LABEL else rawAlbum!!.trim()
-                    val durSec = (c.getLong(durCol) / 1000L).toInt()
-                    // 短时长（<10s，含未知时长 0）直接忽略
+                    val durMs = c.getLong(durCol).coerceAtLeast(0L)
+                    val durSec = (durMs / 1000L).toInt()
+                    // 短时长（<10s，含未知时长 0）直接忽略（仅按整文件过滤，不按单章过滤）
                     if (durSec < MIN_TRACK_DURATION_SEC) continue
                     val year = runCatching { c.getInt(yearCol) }.getOrDefault(0)
                     val added = runCatching { c.getLong(addedCol) }.getOrDefault(0L)
@@ -437,10 +504,6 @@ class LocalLibrary(
                     val data = if (dataCol >= 0) c.getString(dataCol).orEmpty() else ""
                     // DATA 路径里任一段以 `.` 开头即隐藏文件/目录，忽略
                     if (data.isNotBlank() && data.split('/').any { isHiddenName(it) }) continue
-                    // 专辑键只看归一化标题：MediaStore 的 album_id 按艺人维度拆分，
-                    // 同名专辑跨文件夹/跨艺人会被拆成多个 id，这里直接无视它；
-                    // 无标签或未知占位统一归到同一个 UNKNOWN_ALBUM_ID，不再每首独立成专
-                    val sidAlbum = if (albumUnknown) UNKNOWN_ALBUM_ID else albumKey(albumName)
                     val rawTrack = if (trackCol >= 0) runCatching { c.getInt(trackCol) }.getOrDefault(0) else 0
                     var discNo = if (discCol >= 0) runCatching { c.getInt(discCol) }.getOrDefault(0) else 0
                     var trackNo = rawTrack
@@ -449,32 +512,102 @@ class LocalLibrary(
                         discNo = trackNo / 1000
                         trackNo %= 1000
                     }
-                    if (added > (albumDateAdded[sidAlbum] ?: 0L)) albumDateAdded[sidAlbum] = added
-                    if (year > 0 && albumYear[sidAlbum] == null) albumYear[sidAlbum] = year
-                    rows += MsTrack(
-                        mediaId = id.toString(),
-                        title = title,
-                        artist = artistName,
-                        artistId = if (artistUnknown) UNKNOWN_ARTIST_ID else artistId.toString(),
-                        album = albumName,
-                        albumKey = sidAlbum,
-                        durationSec = durSec,
-                        year = year,
-                        dateAddedSec = added,
-                        displayName = display.orEmpty(),
-                        mime = mime.orEmpty(),
-                        suffix = suffix,
-                        bitrateKbps = bitrateKbps,
-                        genre = if (genreCol >= 0) c.getString(genreCol).orEmpty() else "",
-                        composer = if (composerCol >= 0) c.getString(composerCol).orEmpty() else "",
-                        discNumber = discNo,
-                        trackNumber = trackNo,
-                        dataPath = data,
-                        streamUrl = uri,
-                        artworkUrl = art,
-                        // 跨同步保留已标 unavailable（后台检查的结果不被重同步洗掉）
-                        available = prevAvail[id.toString()] ?: true,
-                    )
+                    val genreVal = if (genreCol >= 0) c.getString(genreCol).orEmpty() else ""
+                    val composerVal = if (composerCol >= 0) c.getString(composerCol).orEmpty() else ""
+
+                    val rawCue = dirCueChapters(data, dirCueCache)?.let { cs ->
+                        if (durMs > 0L && cs.tracks.lastOrNull()?.endMs == 0L) {
+                            val fixed = cs.tracks.mapIndexed { idx, t ->
+                                if (idx == cs.tracks.lastIndex && t.endMs == 0L && durMs > t.startMs) {
+                                    t.copy(endMs = durMs)
+                                } else t
+                            }
+                            cs.copy(tracks = fixed)
+                        } else cs
+                    }
+                    val chapters = rawCue ?: readEmbeddedChapters(data, uri, suffix, durMs, title)
+
+                    if (chapters != null && chapters.tracks.size >= 2) {
+                        val cm = chapters.albumMeta
+                        val chAlbum = cm.title.ifBlank { albumName }
+                        val chAlbumUnknown = isUnknownAlbumTag(chAlbum)
+                        val chAlbumLabel = if (chAlbumUnknown) UNKNOWN_ALBUM_LABEL else chAlbum.trim()
+                        val chSidAlbum = if (chAlbumUnknown) UNKNOWN_ALBUM_ID else albumKey(chAlbumLabel)
+                        val chDisc = if (cm.discNumber > 0) cm.discNumber else discNo
+                        val chGenre = cm.genre.ifBlank { genreVal }
+                        val chComposer = cm.composer.ifBlank { composerVal }
+                        val chYear = if (cm.year > 0) cm.year else year
+                        if (added > (albumDateAdded[chSidAlbum] ?: 0L)) albumDateAdded[chSidAlbum] = added
+                        if (chYear > 0 && albumYear[chSidAlbum] == null) albumYear[chSidAlbum] = chYear
+                        for (ch in chapters.tracks) {
+                            val chId = "$id#${ch.startMs}"
+                            val chArtist = ch.artist.ifBlank { cm.artist }.ifBlank { artistName }
+                            val chArtistUnknown = isUnknownArtistTag(chArtist)
+                            val chArtistLabel = if (chArtistUnknown) UNKNOWN_ARTIST_LABEL else chArtist.trim()
+                            val chArtistId = if (chArtistUnknown) UNKNOWN_ARTIST_ID else artistId.toString()
+                            val chDurSec = if (ch.endMs > ch.startMs) {
+                                ((ch.endMs - ch.startMs + 500L) / 1000L).toInt().coerceAtLeast(1)
+                            } else 0
+                            rows += MsTrack(
+                                mediaId = chId,
+                                title = ch.title,
+                                artist = chArtistLabel,
+                                artistId = chArtistId,
+                                album = chAlbumLabel,
+                                albumKey = chSidAlbum,
+                                durationSec = chDurSec,
+                                year = chYear,
+                                dateAddedSec = added,
+                                displayName = display.orEmpty(),
+                                mime = mime.orEmpty(),
+                                suffix = suffix,
+                                bitrateKbps = bitrateKbps,
+                                genre = chGenre,
+                                composer = chComposer,
+                                discNumber = chDisc,
+                                trackNumber = ch.trackNumber,
+                                dataPath = data,
+                                streamUrl = uri,
+                                artworkUrl = art,
+                                available = prevAvail[chId] ?: true,
+                                clipStartMs = ch.startMs,
+                                clipEndMs = ch.endMs,
+                                sourceMediaId = id.toString(),
+                                cuePath = chapters.cuePath,
+                            )
+                        }
+                    } else {
+                        // 专辑键只看归一化标题：MediaStore 的 album_id 按艺人维度拆分，
+                        // 同名专辑跨文件夹/跨艺人会被拆成多个 id，这里直接无视它；
+                        // 无标签或未知占位统一归到同一个 UNKNOWN_ALBUM_ID，不再每首独立成专
+                        val sidAlbum = if (albumUnknown) UNKNOWN_ALBUM_ID else albumKey(albumName)
+                        if (added > (albumDateAdded[sidAlbum] ?: 0L)) albumDateAdded[sidAlbum] = added
+                        if (year > 0 && albumYear[sidAlbum] == null) albumYear[sidAlbum] = year
+                        rows += MsTrack(
+                            mediaId = id.toString(),
+                            title = title,
+                            artist = artistName,
+                            artistId = if (artistUnknown) UNKNOWN_ARTIST_ID else artistId.toString(),
+                            album = albumName,
+                            albumKey = sidAlbum,
+                            durationSec = durSec,
+                            year = year,
+                            dateAddedSec = added,
+                            displayName = display.orEmpty(),
+                            mime = mime.orEmpty(),
+                            suffix = suffix,
+                            bitrateKbps = bitrateKbps,
+                            genre = genreVal,
+                            composer = composerVal,
+                            discNumber = discNo,
+                            trackNumber = trackNo,
+                            dataPath = data,
+                            streamUrl = uri,
+                            artworkUrl = art,
+                            // 跨同步保留已标 unavailable（后台检查的结果不被重同步洗掉）
+                            available = prevAvail[id.toString()] ?: true,
+                        )
+                    }
                 }
             }
         }

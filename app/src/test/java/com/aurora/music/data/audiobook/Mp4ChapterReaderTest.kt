@@ -2,6 +2,7 @@ package com.aurora.music.data.audiobook
 
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import org.junit.Assert.assertEquals
@@ -124,6 +125,60 @@ class Mp4ChapterReaderTest {
             assertTrue(Mp4ChapterReader.read(file).isEmpty())
         } finally {
             file.delete()
+        }
+    }
+
+    @Test
+    fun readsViaFileChannel() {
+        val file = File.createTempFile("mp4channel", ".m4a")
+        try {
+            file.writeBytes(buildMp4(listOf("First", "Second")))
+            val chapters = RandomAccessFile(file, "r").use { raf ->
+                Mp4ChapterReader.read(raf.channel)
+            }
+            assertEquals(listOf(0L, 1000L), chapters.map { it.startMs })
+            assertEquals(listOf("First", "Second"), chapters.map { it.title })
+        } finally {
+            file.delete()
+        }
+    }
+
+    private fun be64(v: Long): ByteArray = ByteBuffer.allocate(8).putLong(v).array()
+
+    private fun buildNeroChpl(version: Int, entries: List<Pair<Long, String>>): ByteArray {
+        val out = ByteArrayOutputStream()
+        if (version == 1) {
+            out.write(ByteArray(4)) // reserved
+            out.write(entries.size)
+        } else {
+            out.write(be32(entries.size))
+        }
+        for ((startMs, title) in entries) {
+            val bytes = title.toByteArray(Charsets.UTF_8)
+            out.write(be64(startMs * 10_000L))
+            out.write(bytes.size)
+            out.write(bytes)
+        }
+        val chpl = fullBox("chpl", version, out.toByteArray())
+        return box("moov", box("udta", chpl))
+    }
+
+    @Test
+    fun readsNeroChplV0AndV1() {
+        val fileV0 = File.createTempFile("nero_v0", ".m4a")
+        val fileV1 = File.createTempFile("nero_v1", ".m4a")
+        try {
+            val entries = listOf(0L to "K.1a", 5000L to "K.1b", 12500L to "K.2")
+            fileV0.writeBytes(buildNeroChpl(0, entries))
+            fileV1.writeBytes(buildNeroChpl(1, entries))
+            for (f in listOf(fileV0, fileV1)) {
+                val chapters = Mp4ChapterReader.read(f)
+                assertEquals(listOf(0L, 5000L, 12500L), chapters.map { it.startMs })
+                assertEquals(listOf("K.1a", "K.1b", "K.2"), chapters.map { it.title })
+            }
+        } finally {
+            fileV0.delete()
+            fileV1.delete()
         }
     }
 }

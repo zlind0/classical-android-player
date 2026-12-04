@@ -70,6 +70,9 @@ class LocalLibraryHttpProvider(
                 hasArt = true,
                 mergeTitles = runCatching { mergeEnabledProvider(it) }.getOrDefault(true),
                 path = it.path,
+                startMs = it.clipStartMs,
+                endMs = it.clipEndMs,
+                mediaId = mediaIdOf(it),
             )
         }
         val ebookList = ebooks.distinctBy { it.path }.filter { it.path.isNotBlank() }.map {
@@ -154,6 +157,9 @@ class LocalLibraryHttpProvider(
                 trackNumber = it.trackNumber, discNumber = it.discNumber, hasArt = true,
                 mergeTitles = runCatching { mergeEnabledProvider(it) }.getOrDefault(true),
                 path = it.path,
+                startMs = it.clipStartMs,
+                endMs = it.clipEndMs,
+                mediaId = mediaIdOf(it),
             )
         }
         val ebookList = ebooks.distinctBy { it.path }.filter { it.path.isNotBlank() }.map {
@@ -183,7 +189,13 @@ class LocalLibraryHttpProvider(
             RemoteAudiobookWire(
                 id = b.id, title = b.displayTitle,
                 chapters = b.chapters.map { c ->
-                    RemoteChapterWire(path = c.path, title = c.displayTitle, size = c.size)
+                    RemoteChapterWire(
+                        path = c.path,
+                        title = c.displayTitle,
+                        size = c.size,
+                        startMs = c.startMs,
+                        endMs = c.endMs,
+                    )
                 },
             )
         }
@@ -221,6 +233,7 @@ class LocalLibraryHttpProvider(
         music.forEach {
             mix(it.id); mix(it.title); mix(it.artist); mix(it.album); mix(it.path)
             mix(it.durationSec.toLong()); mix(it.trackNumber.toLong())
+            mix(it.startMs); mix(it.endMs); mix(it.mediaId)
             mix(if (it.mergeTitles) "1" else "0")
         }
         mix(roots.size.toLong())
@@ -230,7 +243,9 @@ class LocalLibraryHttpProvider(
         mix(audiobooks.size.toLong())
         audiobooks.forEach { b ->
             mix(b.id); mix(b.title); mix(b.chapters.size.toLong())
-            b.chapters.forEach { c -> mix(c.path); mix(c.title); mix(c.size) }
+            b.chapters.forEach { c ->
+                mix(c.path); mix(c.title); mix(c.size); mix(c.startMs); mix(c.endMs)
+            }
         }
         val sig = h.toString()
         synchronized(revisionLock) {
@@ -278,7 +293,9 @@ class LocalLibraryHttpProvider(
             }
             "/media/music" -> {
                 val id = query["id"].orEmpty()
-                val song = runCatching { musicProvider().firstOrNull { it.id == id } }.getOrNull()
+                val song = runCatching {
+                    musicProvider().firstOrNull { it.id == id || mediaIdOf(it) == id }
+                }.getOrNull()
                 if (song == null) sendNotFound(out) else sendAudioResource(out, headers, audioResourceOf(song))
                 true
             }
@@ -303,7 +320,9 @@ class LocalLibraryHttpProvider(
             }
             "/media/songart" -> {
                 val id = query["id"].orEmpty()
-                val song = runCatching { musicProvider().firstOrNull { it.id == id } }.getOrNull()
+                val song = runCatching {
+                    musicProvider().firstOrNull { it.id == id || mediaIdOf(it) == id }
+                }.getOrNull()
                 if (song == null) sendDefaultArt(out) else sendArtForSong(out, song)
                 true
             }
@@ -527,6 +546,12 @@ class LocalLibraryHttpProvider(
                 at(8) == 0x57 && at(9) == 0x45 && at(10) == 0x42 && at(11) == 0x50 -> "image/webp"
             else -> "image/jpeg"
         }
+    }
+
+    private fun mediaIdOf(song: Song): String {
+        if (song.clipStartMs == 0L && song.clipEndMs == 0L) return ""
+        if (song.id.startsWith("file:") && song.path.isNotBlank()) return "file:${song.path}"
+        return song.id.substringBefore('#')
     }
 
     private fun ebookMime(name: String): String = when (ebookFormatOf(name)) {

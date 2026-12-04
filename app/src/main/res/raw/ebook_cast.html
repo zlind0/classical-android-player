@@ -1084,9 +1084,12 @@
   function updateMusic(s) {
     var m = s.music || {};
     var dur = (m.durationMs || 0) / 1000;
+    var clipStart = (m.clipStartMs || 0) / 1000;
+    var clipEnd = (m.clipEndMs || 0) / 1000;
     applyPreamp(s);
-    // 手机端进度：拖动进度条时这里会跳
+    // 手机端进度：拖动进度条时这里会跳（m.positionMs 是章节内相对位置）
     var phonePos = (m.positionMs || 0) / 1000;
+    var targetAudioPos = clipStart + phonePos;
     // 手机时间轴冻住了（锁屏后状态源不动）：这一轮不要纠偏，否则网页音频会被
     // 反复拽回同一个死位置，听起来就是“几秒一循环”
     var phoneMs = m.positionMs || 0;
@@ -1099,13 +1102,15 @@
     if (gen !== lastSeekGen) {
       lastSeekGen = gen;
       if (audio.readyState >= 1) {
-        try { audio.currentTime = phonePos; } catch (e) { /* ignore */ }
+        try { audio.currentTime = targetAudioPos; } catch (e) { /* ignore */ }
       } else if (m.id) {
-        pendingSeek = phonePos;
+        pendingSeek = targetAudioPos;
       }
     }
     var shownPos = phonePos;
-    if (s.audio && !audio.paused && audio.currentTime > 0) shownPos = audio.currentTime;
+    if (s.audio && !audio.paused && audio.currentTime > 0) {
+      shownPos = Math.max(0, audio.currentTime - clipStart);
+    }
     var pct = dur > 0 ? Math.min(100, shownPos / dur * 100) + '%' : '0%';
     var timeText = mmss(shownPos) + ' / ' + mmss(dur);
 
@@ -1148,7 +1153,7 @@
     }
     if (m.id && m.id !== lastTrack) {
       lastTrack = m.id;
-      pendingSeek = phonePos;
+      pendingSeek = targetAudioPos;
       audio.src = '/audio?v=' + encodeURIComponent(m.id);
       audio.load();
     }
@@ -1167,16 +1172,17 @@
       //   · 网页领先手机 >5s（手机倒退或时钟严重滞后）→ 拉回来；
       // 剩下的几十毫秒到几秒的领先属于正常缓冲，硬拽会造成回跳。
       // 手机的进度条拖动（seekGen 变化）和换曲已经在上面的分支里直接跳了。
-      var target = pendingSeek != null ? pendingSeek : phonePos;
+      var target = pendingSeek != null ? pendingSeek : targetAudioPos;
       var seeked = pendingSeek != null;
       pendingSeek = null;
-      var drift = audio.currentTime - phonePos;
+      var relAudioTime = Math.max(0, audio.currentTime - clipStart);
+      var drift = relAudioTime - phonePos;
       if (seeked || (!phoneStale && (drift < -1.6 || drift > 5))) {
         try { audio.currentTime = target; } catch (e) { /* ignore */ }
       }
-    } else if (pendingSeek == null && Math.abs((m.positionMs || 0) / 1000) > 0) {
+    } else if (pendingSeek == null && targetAudioPos > 0) {
       // 还没元数据：记住目标位置，loadedmetadata 后跳
-      pendingSeek = phonePos;
+      pendingSeek = targetAudioPos;
     }
   }
 
@@ -1405,9 +1411,15 @@
   });
   audio.addEventListener('timeupdate', function () {
     if (!S || !S.audio || !S.music) return;
+    var clipStart = (S.music.clipStartMs || 0) / 1000;
+    var clipEnd = (S.music.clipEndMs || 0) / 1000;
+    if (clipEnd > clipStart && audio.currentTime >= clipEnd) {
+      if (!audio.paused) audio.pause();
+    }
+    var relPos = Math.max(0, audio.currentTime - clipStart);
     var dur = (S.music.durationMs || 0) / 1000;
-    var pct = dur > 0 ? Math.min(100, audio.currentTime / dur * 100) + '%' : '0%';
-    var text = mmss(audio.currentTime) + ' / ' + mmss(dur);
+    var pct = dur > 0 ? Math.min(100, relPos / dur * 100) + '%' : '0%';
+    var text = mmss(relPos) + ' / ' + mmss(dur);
     $('bar').style.width = pct;
     $('time').textContent = text;
     $('np-bar').style.width = pct;

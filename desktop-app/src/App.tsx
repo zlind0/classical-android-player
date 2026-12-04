@@ -55,7 +55,7 @@ export default function App() {
 
   const [scanning, setScanning] = useState(false);
   const [progress, setProgress] = useState<Record<number, ScanProgress>>({});
-  const scanQueue = useRef<number[]>([]);
+  const scanQueue = useRef<Array<{ id: number; force: boolean }>>([]);
   const scanRunning = useRef(false);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -144,22 +144,31 @@ export default function App() {
   }, [toast]);
 
   const startScan = useCallback(
-    async (ids: number[]) => {
+    async (ids: number[], force = false) => {
       if (ids.length === 0) return;
       // A scan request that arrives while another scan is running is queued
       // instead of dropped: adding a folder while a big scan is in flight must
       // still index the new folder once the running one finishes.
       for (const id of ids) {
-        if (!scanQueue.current.includes(id)) scanQueue.current.push(id);
+        const existing = scanQueue.current.find((entry) => entry.id === id);
+        if (existing) {
+          existing.force = existing.force || force;
+        } else {
+          scanQueue.current.push({ id, force });
+        }
       }
       if (scanRunning.current) return;
       scanRunning.current = true;
       setScanning(true);
       try {
         while (scanQueue.current.length > 0) {
-          const batch = scanQueue.current.splice(0);
+          const batchForce = scanQueue.current[0].force;
+          const batchIds: number[] = [];
+          while (scanQueue.current.length > 0 && scanQueue.current[0].force === batchForce) {
+            batchIds.push(scanQueue.current.shift()!.id);
+          }
           setError(null);
-          const summaries: ScanSummary[] = await api.scanRoots(batch);
+          const summaries: ScanSummary[] = await api.scanRoots(batchIds, batchForce);
           const totalErrors = summaries.reduce((sum, summary) => sum + summary.errors.length, 0);
           if (totalErrors > 0) {
             setError(summaries.flatMap((summary) => summary.errors).slice(0, 5).join("\n"));
@@ -308,6 +317,17 @@ export default function App() {
               onClick={() => startScan(roots.map((root) => root.id))}
             >
               <RefreshIcon width={15} height={15} /> 扫描全部
+            </button>
+            <button
+              className="btn ghost small"
+              disabled={scanning || roots.length === 0}
+              onClick={() => {
+                if (window.confirm("深度重扫会清空当前媒体库索引并从头重新扫描所有目录，确定继续吗？")) {
+                  startScan(roots.map((root) => root.id), true);
+                }
+              }}
+            >
+              <RefreshIcon width={15} height={15} /> 深度重扫
             </button>
           </div>
         </header>

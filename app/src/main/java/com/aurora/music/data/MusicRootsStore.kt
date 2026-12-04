@@ -240,14 +240,29 @@ class MusicRootsStore(
 
     /** 单文件标签改写后：刷新该行元信息（size/mtime/标签），不触发重扫。 */
     suspend fun updateTrackMeta(track: ScannedTrack) {
-        val rootId = _trackRows.value.entries.firstOrNull { (_, rows) -> rows.any { it.path == track.path } }?.key
+        val rootId = _trackRows.value.entries.firstOrNull { (_, rows) -> rows.any { it.key == track.key } }?.key
             ?: return
         filesDao.upsertTracks(listOf(track.toRow(rootId)))
         _trackRows.value = _trackRows.value.mapValues { (_, rows) ->
-            rows.map { if (it.path == track.path) track else it }
+            rows.map { if (it.key == track.key) track else it }
         }
         rebuildCache()
         recomputeMerges()
+    }
+
+    /** 深度重扫前清库：清空 library_files.db 与目录树快照。 */
+    suspend fun clearAllForDeepRescan() = withContext(Dispatchers.IO) {
+        mergeJob?.cancel()
+        filesDao.clearAll()
+        _roots.value.forEach { r ->
+            runCatching { File(context.filesDir, "scan_tree_${r.id}.json").delete() }
+        }
+        _trackRows.value = emptyMap()
+        _fileMerges.value = emptyMap()
+        cachedSongs = emptyList()
+        cachedAlbums = emptyList()
+        cachedArtists = emptyList()
+        refreshCounts()
     }
 
     fun refreshCounts() {
@@ -292,8 +307,8 @@ class MusicRootsStore(
             val gone = rows.filter { r ->
                 r.available && r.path.isNotBlank() &&
                     (changed == null || FileTreeSnapshot.dirOf(r.path) in changed) &&
-                    !File(r.path).exists()
-            }.map { it.path }
+                    (!File(r.path).exists() || (r.cuePath.isNotBlank() && !File(r.cuePath).exists()))
+            }.map { it.path }.distinct()
             if (gone.isNotEmpty()) {
                 gone.chunked(500).forEach { runCatching { markUnavailable(it) } }
                 changedTotal += gone.size
@@ -373,7 +388,10 @@ class MusicRootsStore(
 
     private fun albumCovers(rows: List<ScannedTrack>, albumKeyOf: (String) -> String): Map<String, String> =
         rows.groupBy { albumKeyOf(it.album) }.mapValues { (aid, rs) ->
-            val ordered = rs.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.path })
+            val ordered = rs.sortedWith(
+                compareBy<ScannedTrack, String>(String.CASE_INSENSITIVE_ORDER) { it.path }
+                    .thenBy { it.clipStartMs },
+            )
             val withArt = ordered.filter { it.artMd5.isNotBlank() }
             if (withArt.isNotEmpty()) {
                 val pick = withArt[kotlin.math.abs(aid.hashCode()) % withArt.size]
@@ -427,7 +445,7 @@ class MusicRootsStore(
     private suspend fun recomputeMergesLocked() {
         val enabled = _roots.value.filter { it.enabled }.map { it.id }.toSet()
         val rows = _trackRows.value.filterKeys { it in enabled }.values.flatten()
-        val merges = rows.sortedBy { it.path.lowercase() }
+        val merges = fileTracksSorted(rows)
             .groupBy { fileAlbumKey(it.album) }
             .map { (aid, rs) -> FileMerge(aid, buildMergeJson(rs.map { it.toSong() })) }
         filesDao.replaceMerges(merges)
@@ -484,9 +502,13 @@ class MusicRootsStore(
     }
 }
 
-/** 文件栈专辑标准序：路径序。深扫 merge 预计算与展示必须用同一份顺序。 */
+/** 文件栈专辑标准序：路径序（同文件多章按起点先后）。深扫 merge 预计算与展示必须用同一份顺序。 */
 fun fileTracksSorted(tracks: List<ScannedTrack>): List<ScannedTrack> =
-    tracks.sortedBy { it.path.lowercase() }
+    tracks.sortedWith(
+        compareBy<ScannedTrack> { it.path.lowercase() }
+            .thenBy { it.clipStartMs }
+            .thenBy { if (it.trackNumber == 0) Int.MAX_VALUE else it.trackNumber },
+    )
 
 /**
  * 文件栈归一专辑 key：严格按 ID3 专辑名归一（跨文件夹同名即同专辑，
@@ -521,10 +543,14 @@ private fun albumsOf(
     }
 
 private fun ScannedTrack.toRow(rootId: Long) = FileTrack(
-    path = path, rootId = rootId, size = size, lastModified = lastModified,
+    key = key, path = path, rootId = rootId, size = size, lastModified = lastModified,
     title = title, artist = artist, album = album, durationSec = durationSec,
     artworkUrl = artworkUrl, codec = codec, available = available,
     hasEmbedded = hasEmbedded, artMd5 = artMd5,
+    clipStartMs = clipStartMs, clipEndMs = clipEndMs,
+    trackNumber = trackNumber, discNumber = discNumber,
+    composer = composer, genre = genre,
+    cuePath = cuePath, cueMtime = cueMtime,
 )
 
 private fun FileTrack.toScanned() = ScannedTrack(
@@ -532,11 +558,15 @@ private fun FileTrack.toScanned() = ScannedTrack(
     title = title, artist = artist, album = album, durationSec = durationSec,
     artworkUrl = artworkUrl, available = available, codec = codec,
     hasEmbedded = hasEmbedded, artMd5 = artMd5,
+    clipStartMs = clipStartMs, clipEndMs = clipEndMs,
+    trackNumber = trackNumber, discNumber = discNumber,
+    composer = composer, genre = genre,
+    cuePath = cuePath, cueMtime = cueMtime,
 )
 
 fun ScannedTrack.toSong(): Song {
     val fileName = path.substringAfterLast('/')
-    val id = "file:$path"
+    val id = fileSongId(path, clipStartMs, clipEndMs)
     return Song(
         id = id,
         title = title.ifBlank { fileName.substringBeforeLast('.') },
@@ -551,8 +581,14 @@ fun ScannedTrack.toSong(): Song {
         artistId = fileArtistKey(artist),
         suffix = fileName.substringAfterLast('.', ""),
         path = path,
-        accent = accentFor(path),
+        accent = accentFor(id),
         codecMime = codec,
         available = available,
+        trackNumber = trackNumber,
+        discNumber = discNumber,
+        composer = composer,
+        genre = genre,
+        clipStartMs = clipStartMs,
+        clipEndMs = clipEndMs,
     )
 }

@@ -17,7 +17,7 @@ data class ScanCheckpoint(
     val completed: List<ScannedTrack> = emptyList(),
 ) {
     companion object {
-        const val VERSION = 1
+        const val VERSION = 2
     }
 }
 

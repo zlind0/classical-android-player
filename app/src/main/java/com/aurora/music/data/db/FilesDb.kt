@@ -11,16 +11,17 @@ import androidx.room.Query
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
 
-// FILE 栈的独立库：library_files.db。主键 path，与 MediaStore 栈物理隔离。
+// FILE 栈的独立库：library_files.db。主键 key（普通文件为 path，章节曲目为 path#startMs），与 MediaStore 栈物理隔离。
 // 深扫（加库/手动重扫）时写入；启动只读 + File.exists() 存在性检查。
 // 不做版本迁移：schema 变更直接清库重做（fallbackToDestructiveMigration）。
 
 @Entity(
     tableName = "tracks",
-    indices = [Index(value = ["rootId", "available"]), Index(value = ["available"])],
+    indices = [Index(value = ["rootId", "available"]), Index(value = ["available"]), Index(value = ["path"])],
 )
 data class FileTrack(
-    @PrimaryKey val path: String,
+    @PrimaryKey val key: String,
+    val path: String,
     val rootId: Long,
     val size: Long,
     val lastModified: Long,
@@ -36,6 +37,14 @@ data class FileTrack(
     // 歌→图的映射直接存行内，不再另建索引文件。
     val hasEmbedded: Boolean? = null,
     val artMd5: String = "",
+    val clipStartMs: Long = 0L,
+    val clipEndMs: Long = 0L,
+    val trackNumber: Int = 0,
+    val discNumber: Int = 0,
+    val composer: String = "",
+    val genre: String = "",
+    val cuePath: String = "",
+    val cueMtime: Long = 0L,
 )
 
 @Entity(
@@ -72,16 +81,16 @@ interface FilesDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMerges(merges: List<FileMerge>)
 
-    @Query("SELECT * FROM tracks WHERE rootId = :rootId ORDER BY path COLLATE NOCASE ASC")
+    @Query("SELECT * FROM tracks WHERE rootId = :rootId ORDER BY path COLLATE NOCASE ASC, clipStartMs ASC")
     suspend fun tracksOfRoot(rootId: Long): List<FileTrack>
 
-    @Query("SELECT * FROM tracks WHERE rootId IN (:rootIds) AND available = 1 ORDER BY path COLLATE NOCASE ASC")
+    @Query("SELECT * FROM tracks WHERE rootId IN (:rootIds) AND available = 1 ORDER BY path COLLATE NOCASE ASC, clipStartMs ASC")
     suspend fun availableTracks(rootIds: List<Long>): List<FileTrack>
 
-    @Query("SELECT * FROM tracks ORDER BY path COLLATE NOCASE ASC")
+    @Query("SELECT * FROM tracks ORDER BY path COLLATE NOCASE ASC, clipStartMs ASC")
     suspend fun allTrackRows(): List<FileTrack>
 
-    @Query("SELECT * FROM tracks WHERE rootId IN (:rootIds) ORDER BY path COLLATE NOCASE ASC")
+    @Query("SELECT * FROM tracks WHERE rootId IN (:rootIds) ORDER BY path COLLATE NOCASE ASC, clipStartMs ASC")
     suspend fun allTracks(rootIds: List<Long>): List<FileTrack>
 
     @Query("SELECT * FROM albums WHERE rootId IN (:rootIds)")
@@ -92,6 +101,19 @@ interface FilesDao {
 
     @Query("DELETE FROM merges")
     suspend fun clearMerges()
+
+    @Query("DELETE FROM tracks")
+    suspend fun clearTracks()
+
+    @Query("DELETE FROM albums")
+    suspend fun clearAlbums()
+
+    @Transaction
+    suspend fun clearAll() {
+        clearTracks()
+        clearAlbums()
+        clearMerges()
+    }
 
     @Transaction
     suspend fun replaceMerges(merges: List<FileMerge>) {
@@ -141,7 +163,7 @@ interface FilesDao {
     }
 }
 
-@Database(entities = [FileTrack::class, FileAlbum::class, FileMerge::class], version = 4, exportSchema = false)
+@Database(entities = [FileTrack::class, FileAlbum::class, FileMerge::class], version = 5, exportSchema = false)
 abstract class FilesDb : RoomDatabase() {
     abstract fun filesDao(): FilesDao
 }

@@ -861,3 +861,41 @@ pub fn ensure_key(config: &AgentConfig) -> Result<u64> {
     }
     config.key_id()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scoped_snapshot_preserves_chapter_fields_and_filters_roots() {
+        let json = br#"{
+            "libraryUpdatedAt": 100,
+            "music": [
+                {"id": "1", "rootKey": "2", "startMs": 0, "endMs": 5000, "mediaId": "f:2:abc"},
+                {"id": "2", "rootKey": "3", "startMs": 0, "endMs": 8000, "mediaId": "f:3:def"}
+            ],
+            "audiobooks": [
+                {"id": "ab1", "rootKey": "2", "chapters": [{"path": "/a.m4b", "startMs": 0, "endMs": 3000}]},
+                {"id": "ab2", "rootKey": "3", "chapters": [{"path": "/b.m4b", "startMs": 0, "endMs": 4000}]}
+            ],
+            "ebooks": [],
+            "ebookRoots": []
+        }"#;
+        let scope = Scope {
+            id: 42,
+            all: false,
+            roots: vec![2],
+        };
+        let (_ver, payload) = scoped_snapshot(json, &scope, 100).unwrap();
+        let out: Value = serde_json::from_slice(&payload).unwrap();
+        let music = out["music"].as_array().unwrap();
+        assert_eq!(music.len(), 1);
+        assert_eq!(music[0]["startMs"], 0);
+        assert_eq!(music[0]["endMs"], 5000);
+        assert_eq!(music[0]["mediaId"], "f:2:abc");
+        let audiobooks = out["audiobooks"].as_array().unwrap();
+        assert_eq!(audiobooks.len(), 1);
+        assert_eq!(audiobooks[0]["chapters"][0]["startMs"], 0);
+        assert_eq!(audiobooks[0]["chapters"][0]["endMs"], 3000);
+    }
+}

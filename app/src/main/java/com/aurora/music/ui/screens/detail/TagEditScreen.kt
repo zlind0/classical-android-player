@@ -128,23 +128,25 @@ fun TagEditScreen(
         if (result.resultCode == Activity.RESULT_OK) doWrite() else { saving = false; confirm(msgNoPermission) }
     }
     val onSave: () -> Unit = {
-        saving = true
-        if (!state.localFile) {
-            // server item updates via backend metadata api no file write or consent
-            scope.launch {
-                val ok = container.repository.updateMetadata(state.songId, state.tags)
-                saving = false
-                if (ok) { confirm(msgUpdated); onBack() } else confirm(msgUpdateFailed)
-            }
-        } else if (source == LibrarySource.FILE) {
-            // FILE 栈直写无需系统授权
-            doWrite()
-        } else {
-            // MEDIastore 栈走 Android 11+ 写授权
-            val uri = container.tagEditor.contentUriFor(state.songId)
-            if (uri == null) { confirm(msgNoWrite); saving = false } else {
-                val consent = container.tagEditor.writeConsentIntent(uri)
-                if (consent != null) consentLauncher.launch(IntentSenderRequest.Builder(consent).build()) else doWrite()
+        if (!state.isClipped) {
+            saving = true
+            if (!state.localFile) {
+                // server item updates via backend metadata api no file write or consent
+                scope.launch {
+                    val ok = container.repository.updateMetadata(state.songId, state.tags)
+                    saving = false
+                    if (ok) { confirm(msgUpdated); onBack() } else confirm(msgUpdateFailed)
+                }
+            } else if (source == LibrarySource.FILE) {
+                // FILE 栈直写无需系统授权
+                doWrite()
+            } else {
+                // MEDIastore 栈走 Android 11+ 写授权
+                val uri = container.tagEditor.contentUriFor(state.songId)
+                if (uri == null) { confirm(msgNoWrite); saving = false } else {
+                    val consent = container.tagEditor.writeConsentIntent(uri)
+                    if (consent != null) consentLauncher.launch(IntentSenderRequest.Builder(consent).build()) else doWrite()
+                }
             }
         }
     }
@@ -164,7 +166,13 @@ fun TagEditScreen(
     val strFTrack = stringResource(R.string.tag_f_track)
     val strSaving = stringResource(R.string.tag_saving)
     val strSaveTags = stringResource(R.string.tag_save_tags)
-    val strFootnote = if (state.localFile) stringResource(R.string.tag_footnote_file) else stringResource(R.string.tag_footnote_server)
+    val strFootnote = if (state.isClipped) {
+        stringResource(R.string.tags_clipped_readonly)
+    } else if (state.localFile) {
+        stringResource(R.string.tag_footnote_file)
+    } else {
+        stringResource(R.string.tag_footnote_server)
+    }
     val strMatchSection = stringResource(R.string.tags_match)
     val strFieldsSection = stringResource(R.string.common_edit_tags)
     val bottomPad = contentPadding.calculateBottomPadding()
@@ -241,16 +249,18 @@ fun TagEditScreen(
             Ios5CellDivider()
             Ios5TextRow(title = strFTrack, value = state.tags.trackNumber, placeholder = strFTrack) { v -> onEdit { it.copy(trackNumber = v.filter { c -> c.isDigit() }) } }
         }
-        item {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).padding(bottom = bottomPad)) {
-                if (isSaving) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text(strSaving, color = Ios5Colors.TextSecondary, fontSize = 15.sp)
+        if (!state.isClipped) {
+            item {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).padding(bottom = bottomPad)) {
+                    if (isSaving) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text(strSaving, color = Ios5Colors.TextSecondary, fontSize = 15.sp)
+                        }
+                    } else {
+                        Ios5GlossButton(text = strSaveTags, onClick = onSave, modifier = Modifier.fillMaxWidth())
                     }
-                } else {
-                    Ios5GlossButton(text = strSaveTags, onClick = onSave, modifier = Modifier.fillMaxWidth())
                 }
             }
         }

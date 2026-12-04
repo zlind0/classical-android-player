@@ -1,22 +1,24 @@
 package com.aurora.music.data.audiobook
 
+import java.io.EOFException
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 
 /**
- * 读取 m4b / m4a 里的内嵌章节。
+ * 读取 m4b / m4a / mp4 里的内嵌章节。
  *
- * 有声书常见两种章节存放方式：
+ * 常见两种章节存放方式：
  * 1. QuickTime 章节轨：音轨的 `tref/chap` 指向一条文字轨，每个 sample = 一章
  *    （start 由 stts 给出，标题是 sample 数据里的 2 字节长度前缀 + 文本）；
- * 2. Nero 章节表：`moov/udta/chpl`，直接列出起点（100ns 单位）和标题。
+ * 2. Nero 章节表：`moov/udta/chpl`，直接列出起点（100ns 单位）和标题（兼容 v0/v1）。
  *
  * 只做只读解析，不依赖 MediaMetadataRetriever（Android 没有章节 API）。
- * 任何异常都当"没有内嵌章节"，回落成整文件一章。
+ * 支持 [File] 与 [FileChannel]（供 MediaStore content:// 经 ParcelFileDescriptor 使用）。
  */
 object Mp4ChapterReader {
 
@@ -35,41 +37,105 @@ object Mp4ChapterReader {
     private const val MAX_TITLE_BYTES = 4096
 
     fun read(file: File): List<Chapter> = runCatching {
-        RandomAccessFile(file, "r").use { raf ->
-            val fileEnd = raf.length()
-            val moov = boxes(raf, 0L, fileEnd).firstOrNull { it.type == "moov" }
-                ?: return@use emptyList()
-            val tracks = children(raf, moov, "trak").mapNotNull { parseTrack(raf, it) }
-            val referenced = tracks.mapNotNull { it.chapterTrackId }.toSet()
-            val chapterTrack = tracks.firstOrNull { it.id in referenced }
-            val fromTrack = chapterTrack?.let { readChapterTrack(raf, it) }.orEmpty()
-            val raw = if (fromTrack.isNotEmpty()) {
-                fromTrack
-            } else {
-                children(raf, moov, "udta").flatMap { readNeroChapters(raf, it) }
-            }
-            raw.filter { it.startMs >= 0L }
-                .sortedBy { it.startMs }
-                .distinctBy { it.startMs }
-        }
+        RandomAccessFile(file, "r").use { raf -> read(raf.channel) }
     }.getOrDefault(emptyList())
+
+    fun read(channel: FileChannel): List<Chapter> = runCatching {
+        val reader = ChannelReader(channel)
+        val fileEnd = reader.length()
+        val moov = boxes(reader, 0L, fileEnd).firstOrNull { it.type == "moov" }
+            ?: return@runCatching emptyList()
+        val tracks = children(reader, moov, "trak").mapNotNull { parseTrack(reader, it) }
+        val referenced = tracks.mapNotNull { it.chapterTrackId }.toSet()
+        val chapterTrack = tracks.firstOrNull { it.id in referenced }
+        val fromTrack = chapterTrack?.let { readChapterTrack(reader, it) }.orEmpty()
+        val raw = if (fromTrack.isNotEmpty()) {
+            fromTrack
+        } else {
+            children(reader, moov, "udta").flatMap { readNeroChapters(reader, it) }
+        }
+        raw.filter { it.startMs >= 0L }
+            .sortedBy { it.startMs }
+            .distinctBy { it.startMs }
+    }.getOrDefault(emptyList())
+
+    // 小包装：统一 FileChannel 的顺序/定位读取，避免每次 readByte 都要分配 ByteBuffer。
+    private class ChannelReader(private val ch: FileChannel) {
+        private val size = ch.size()
+        private var pos = 0L
+        private val scratch = ByteBuffer.allocate(8)
+
+        fun length(): Long = size
+        fun filePointer(): Long = pos
+        fun seek(p: Long) { pos = p.coerceIn(0L, size) }
+        fun skipBytes(n: Int) { pos = (pos + n).coerceIn(0L, size) }
+
+        fun readFully(dst: ByteArray, off: Int = 0, len: Int = dst.size) {
+            val buf = ByteBuffer.wrap(dst, off, len)
+            while (buf.hasRemaining()) {
+                val n = ch.read(buf, pos)
+                if (n < 0) throw EOFException()
+                pos += n
+            }
+        }
+
+        fun read(dst: ByteArray, off: Int, len: Int): Int {
+            if (len <= 0) return 0
+            val buf = ByteBuffer.wrap(dst, off, len)
+            val n = ch.read(buf, pos)
+            if (n > 0) pos += n
+            return n
+        }
+
+        fun readUnsignedByte(): Int {
+            scratch.clear().limit(1)
+            while (scratch.hasRemaining()) {
+                val n = ch.read(scratch, pos)
+                if (n < 0) throw EOFException()
+                pos += n
+            }
+            return scratch.get(0).toInt() and 0xFF
+        }
+
+        fun readInt(): Int {
+            scratch.clear().limit(4)
+            while (scratch.hasRemaining()) {
+                val n = ch.read(scratch, pos)
+                if (n < 0) throw EOFException()
+                pos += n
+            }
+            scratch.flip()
+            return scratch.int
+        }
+
+        fun readLong(): Long {
+            scratch.clear().limit(8)
+            while (scratch.hasRemaining()) {
+                val n = ch.read(scratch, pos)
+                if (n < 0) throw EOFException()
+                pos += n
+            }
+            scratch.flip()
+            return scratch.long
+        }
+    }
 
     // ---- MP4 box 遍历 ----
 
-    private fun boxes(raf: RandomAccessFile, start: Long, end: Long): List<Box> {
+    private fun boxes(reader: ChannelReader, start: Long, end: Long): List<Box> {
         val out = ArrayList<Box>()
         var pos = start
         while (pos + 8 <= end) {
-            raf.seek(pos)
-            val size32 = raf.readInt().toLong() and 0xFFFFFFFFL
-            val type = readType(raf)
+            reader.seek(pos)
+            val size32 = reader.readInt().toLong() and 0xFFFFFFFFL
+            val type = readType(reader)
             var header = 8L
             val size = when (size32) {
                 0L -> end - pos
                 1L -> {
                     if (pos + 16 > end) break
                     header = 16L
-                    raf.readLong()
+                    reader.readLong()
                 }
                 else -> size32
             }
@@ -80,34 +146,34 @@ object Mp4ChapterReader {
         return out
     }
 
-    private fun readType(raf: RandomAccessFile): String {
+    private fun readType(reader: ChannelReader): String {
         val b = ByteArray(4)
-        raf.readFully(b)
+        reader.readFully(b)
         return String(b, Charsets.US_ASCII)
     }
 
-    private fun children(raf: RandomAccessFile, box: Box, type: String): List<Box> =
-        boxes(raf, box.start, box.end).filter { it.type == type }
+    private fun children(reader: ChannelReader, box: Box, type: String): List<Box> =
+        boxes(reader, box.start, box.end).filter { it.type == type }
 
-    private fun child(raf: RandomAccessFile, box: Box, type: String): Box? =
-        boxes(raf, box.start, box.end).firstOrNull { it.type == type }
+    private fun child(reader: ChannelReader, box: Box, type: String): Box? =
+        boxes(reader, box.start, box.end).firstOrNull { it.type == type }
 
-    private fun readU32(raf: RandomAccessFile): Long = raf.readInt().toLong() and 0xFFFFFFFFL
+    private fun readU32(reader: ChannelReader): Long = reader.readInt().toLong() and 0xFFFFFFFFL
 
     // ---- 轨道 ----
 
-    private fun parseTrack(raf: RandomAccessFile, box: Box): Track? {
-        val tkhd = child(raf, box, "tkhd") ?: return null
-        raf.seek(tkhd.start)
-        val version = raf.readUnsignedByte()
-        raf.skipBytes(3)
-        raf.skipBytes(if (version == 1) 16 else 8)
-        val id = readU32(raf)
-        val tref = child(raf, box, "tref")
+    private fun parseTrack(reader: ChannelReader, box: Box): Track? {
+        val tkhd = child(reader, box, "tkhd") ?: return null
+        reader.seek(tkhd.start)
+        val version = reader.readUnsignedByte()
+        reader.skipBytes(3)
+        reader.skipBytes(if (version == 1) 16 else 8)
+        val id = readU32(reader)
+        val tref = child(reader, box, "tref")
         val chapterTrackId = tref?.let { t ->
-            children(raf, t, "chap").firstOrNull()?.let { chap ->
-                raf.seek(chap.start)
-                readU32(raf)
+            children(reader, t, "chap").firstOrNull()?.let { chap ->
+                reader.seek(chap.start)
+                readU32(reader)
             }
         }
         return Track(id, box.start, box.end, chapterTrackId)
@@ -115,41 +181,41 @@ object Mp4ChapterReader {
 
     // ---- QuickTime 文字章节轨 ----
 
-    private fun readChapterTrack(raf: RandomAccessFile, track: Track): List<Chapter> {
+    private fun readChapterTrack(reader: ChannelReader, track: Track): List<Chapter> {
         val trackBox = Box("trak", track.start, track.end)
-        val mdia = child(raf, trackBox, "mdia") ?: return emptyList()
-        val minf = child(raf, mdia, "minf") ?: return emptyList()
-        val stbl = child(raf, minf, "stbl") ?: return emptyList()
-        val mdhd = child(raf, mdia, "mdhd") ?: return emptyList()
-        val stts = child(raf, stbl, "stts") ?: return emptyList()
-        val stsz = child(raf, stbl, "stsz") ?: return emptyList()
-        val stsc = child(raf, stbl, "stsc") ?: return emptyList()
-        val chunks = readChunkOffsets(raf, stbl) ?: return emptyList()
+        val mdia = child(reader, trackBox, "mdia") ?: return emptyList()
+        val minf = child(reader, mdia, "minf") ?: return emptyList()
+        val stbl = child(reader, minf, "stbl") ?: return emptyList()
+        val mdhd = child(reader, mdia, "mdhd") ?: return emptyList()
+        val stts = child(reader, stbl, "stts") ?: return emptyList()
+        val stsz = child(reader, stbl, "stsz") ?: return emptyList()
+        val stsc = child(reader, stbl, "stsc") ?: return emptyList()
+        val chunks = readChunkOffsets(reader, stbl) ?: return emptyList()
 
-        val timescale = readTimescale(raf, mdhd).takeIf { it > 0 } ?: return emptyList()
+        val timescale = readTimescale(reader, mdhd).takeIf { it > 0 } ?: return emptyList()
 
         // stsz：每章 sample 的字节数
-        raf.seek(stsz.start + 4)
-        val constantSize = readU32(raf)
-        val sampleCount = readU32(raf).toInt()
+        reader.seek(stsz.start + 4)
+        val constantSize = readU32(reader)
+        val sampleCount = readU32(reader).toInt()
         if (sampleCount <= 0 || sampleCount > MAX_SAMPLES) return emptyList()
         val sizes = LongArray(sampleCount)
         if (constantSize > 0) {
             sizes.fill(constantSize)
         } else {
-            repeat(sampleCount) { sizes[it] = readU32(raf) }
+            repeat(sampleCount) { sizes[it] = readU32(reader) }
         }
 
         // stts：sample 起始时间（以 timescale 为单位）
         val starts = LongArray(sampleCount)
         run {
-            raf.seek(stts.start + 4)
-            val entryCount = readU32(raf).toInt().coerceIn(0, MAX_SAMPLES)
+            reader.seek(stts.start + 4)
+            val entryCount = readU32(reader).toInt().coerceIn(0, MAX_SAMPLES)
             var sample = 0
             var time = 0L
             repeat(entryCount) {
-                val count = readU32(raf).toInt()
-                val delta = readU32(raf)
+                val count = readU32(reader).toInt()
+                val delta = readU32(reader)
                 if (count < 0 || sample + count > sampleCount) return emptyList()
                 repeat(count) {
                     starts[sample++] = time
@@ -162,10 +228,10 @@ object Mp4ChapterReader {
         // stsc：chunk 里装多少个 sample，配合 stco/co64 得到每个 sample 的文件偏移
         val stscEntries = ArrayList<Triple<Int, Int, Int>>()
         run {
-            raf.seek(stsc.start + 4)
-            val entryCount = readU32(raf).toInt().coerceIn(0, MAX_SAMPLES)
+            reader.seek(stsc.start + 4)
+            val entryCount = readU32(reader).toInt().coerceIn(0, MAX_SAMPLES)
             repeat(entryCount) {
-                stscEntries.add(Triple(readU32(raf).toInt(), readU32(raf).toInt(), readU32(raf).toInt()))
+                stscEntries.add(Triple(readU32(reader).toInt(), readU32(reader).toInt(), readU32(reader).toInt()))
             }
         }
         if (stscEntries.isEmpty()) return emptyList()
@@ -194,10 +260,10 @@ object Mp4ChapterReader {
                 out.add(Chapter(starts[i] * 1000L / timescale, ""))
                 continue
             }
-            raf.seek(offsets[i])
+            reader.seek(offsets[i])
             var read = 0
             while (read < size) {
-                val n = raf.read(buffer, read, size - read)
+                val n = reader.read(buffer, read, size - read)
                 if (n <= 0) break
                 read += n
             }
@@ -221,48 +287,53 @@ object Mp4ChapterReader {
         return result
     }
 
-    private fun readTimescale(raf: RandomAccessFile, mdhd: Box): Long {
-        raf.seek(mdhd.start)
-        val version = raf.readUnsignedByte()
-        raf.skipBytes(3)
-        raf.skipBytes(if (version == 1) 16 else 8)
-        return readU32(raf)
+    private fun readTimescale(reader: ChannelReader, mdhd: Box): Long {
+        reader.seek(mdhd.start)
+        val version = reader.readUnsignedByte()
+        reader.skipBytes(3)
+        reader.skipBytes(if (version == 1) 16 else 8)
+        return readU32(reader)
     }
 
-    private fun readChunkOffsets(raf: RandomAccessFile, stbl: Box): LongArray? {
-        val stco = child(raf, stbl, "stco")
-        val co64 = child(raf, stbl, "co64")
+    private fun readChunkOffsets(reader: ChannelReader, stbl: Box): LongArray? {
+        val stco = child(reader, stbl, "stco")
+        val co64 = child(reader, stbl, "co64")
         val box = stco ?: co64 ?: return null
-        raf.seek(box.start + 4)
-        val count = readU32(raf).toInt()
+        reader.seek(box.start + 4)
+        val count = readU32(reader).toInt()
         if (count <= 0 || count > MAX_SAMPLES) return null
         val out = LongArray(count)
         for (i in 0 until count) {
-            out[i] = if (co64 != null) raf.readLong() else readU32(raf)
+            out[i] = if (co64 != null) reader.readLong() else readU32(reader)
         }
         return out
     }
 
     // ---- Nero chpl ----
 
-    private fun readNeroChapters(raf: RandomAccessFile, udta: Box): List<Chapter> {
-        val chpl = child(raf, udta, "chpl") ?: return emptyList()
-        if (chpl.end - chpl.start < 9) return emptyList()
-        raf.seek(chpl.start)
-        val version = raf.readUnsignedByte()
-        if (version != 1) return emptyList()
-        raf.skipBytes(3)
-        raf.skipBytes(4)
-        val count = raf.readUnsignedByte()
+    private fun readNeroChapters(reader: ChannelReader, udta: Box): List<Chapter> {
+        val chpl = child(reader, udta, "chpl") ?: return emptyList()
+        if (chpl.end - chpl.start < 8) return emptyList()
+        reader.seek(chpl.start)
+        val version = reader.readUnsignedByte()
+        if (version != 0 && version != 1) return emptyList()
+        reader.skipBytes(3) // flags
+        val count = if (version == 1) {
+            if (chpl.end - chpl.start < 9) return emptyList()
+            reader.skipBytes(4) // reserved
+            reader.readUnsignedByte()
+        } else {
+            readU32(reader).toInt().coerceIn(0, MAX_SAMPLES)
+        }
         if (count <= 0) return emptyList()
         val out = ArrayList<Chapter>(count)
         repeat(count) {
-            if (raf.filePointer + 9 > chpl.end) return@repeat
-            val start100ns = raf.readLong()
-            val len = raf.readUnsignedByte()
-            if (raf.filePointer + len > chpl.end) return@repeat
+            if (reader.filePointer() + 9 > chpl.end) return@repeat
+            val start100ns = reader.readLong()
+            val len = reader.readUnsignedByte()
+            if (reader.filePointer() + len > chpl.end) return@repeat
             val bytes = ByteArray(len)
-            raf.readFully(bytes)
+            reader.readFully(bytes)
             out.add(Chapter(start100ns / 10_000L, decodeText(bytes).trim()))
         }
         return out

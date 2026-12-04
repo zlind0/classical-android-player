@@ -1,3 +1,4 @@
+use crate::chapters::{self, CueAudioCandidate};
 use crate::db::{self, Db};
 use crate::media;
 use crate::meta;
@@ -113,6 +114,11 @@ struct PreparedTrack {
     mtime: i64,
     from_video: bool,
     art_dir: Option<PathBuf>,
+    start_ms: i64,
+    end_ms: i64,
+    media_id: String,
+    cue_path: String,
+    cue_mtime: i64,
 }
 
 enum MusicItem {
@@ -120,10 +126,17 @@ enum MusicItem {
     Track(Box<PreparedTrack>),
 }
 
+fn cue_stem(file_name: &str) -> String {
+    Path::new(file_name)
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_lowercase())
+        .unwrap_or_else(|| file_name.to_lowercase())
+}
+
 fn collect_music<F: Fn(ScanProgress)>(
     root: &RootInfo,
     root_path: &Path,
-    existing: &HashMap<String, (i64, i64)>,
+    existing: &HashMap<String, (i64, i64, String, i64)>,
     progress: &F,
 ) -> (
     Vec<MusicItem>,
@@ -135,6 +148,22 @@ fn collect_music<F: Fn(ScanProgress)>(
     let folder_mode = root.music_mode.as_deref() == Some(MODE_FOLDER);
     let mut items = Vec::with_capacity(files.len());
     let mut dir_arts: HashMap<PathBuf, Option<ArtBlob>> = HashMap::new();
+    let mut dir_candidates: HashMap<PathBuf, Vec<CueAudioCandidate>> = HashMap::new();
+    for file in &files {
+        let dir = Path::new(&file.path)
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| root_path.to_path_buf());
+        dir_candidates
+            .entry(dir)
+            .or_default()
+            .push(CueAudioCandidate {
+                path: file.path.clone(),
+                file_name: file.file_name.clone(),
+                stem_lower: cue_stem(&file.file_name),
+            });
+    }
+    let mut dir_cues: HashMap<PathBuf, HashMap<String, chapters::ChapterSet>> = HashMap::new();
     let errors = Vec::new();
 
     for (index, file) in files.iter().enumerate() {
@@ -147,8 +176,28 @@ fn collect_music<F: Fn(ScanProgress)>(
                 total,
             });
         }
-        if let Some((size, mtime)) = existing.get(&file.path) {
-            if *size == file.size && *mtime == file.mtime {
+        let dir = Path::new(&file.path)
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| root_path.to_path_buf());
+        let cue_map = dir_cues.entry(dir.clone()).or_insert_with(|| {
+            let candidates = dir_candidates.get(&dir).map(|v| v.as_slice()).unwrap_or(&[]);
+            chapters::index_cue_directory(&dir, candidates)
+        });
+        let ext_cue = if util::is_video_ext(&file.ext) {
+            None
+        } else {
+            cue_map.get(&file.path)
+        };
+        let cur_cue_path = ext_cue.map(|c| c.cue_path.as_str()).unwrap_or("");
+        let cur_cue_mtime = ext_cue.map(|c| c.cue_mtime).unwrap_or(0);
+
+        if let Some((size, mtime, old_cue_path, old_cue_mtime)) = existing.get(&file.path) {
+            if *size == file.size
+                && *mtime == file.mtime
+                && old_cue_path == cur_cue_path
+                && *old_cue_mtime == cur_cue_mtime
+            {
                 items.push(MusicItem::Unchanged(file.path.clone()));
                 continue;
             }
@@ -165,10 +214,6 @@ fn collect_music<F: Fn(ScanProgress)>(
             .file_stem()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_else(|| file.file_name.clone());
-        let dir = Path::new(&file.path)
-            .parent()
-            .map(|p| p.to_path_buf())
-            .unwrap_or_else(|| root_path.to_path_buf());
 
         let mut title = tag_ref
             .and_then(|t| t.title.clone())
@@ -176,6 +221,8 @@ fn collect_music<F: Fn(ScanProgress)>(
         let mut artist = normalise_artist(tag_ref.and_then(|t| t.artist.clone()));
         let mut album = normalise_artist(tag_ref.and_then(|t| t.album.clone()));
         let album_artist = normalise_artist(tag_ref.and_then(|t| t.album_artist.clone()));
+        let genre = tag_ref.and_then(|t| t.genre.clone()).unwrap_or_default();
+        let year = tag_ref.map(|t| t.year).unwrap_or(0);
         let mut track_no = tag_ref.map(|t| t.track_no).unwrap_or(0);
         let disc_no = tag_ref.map(|t| t.disc_no).unwrap_or(0);
 
@@ -222,33 +269,133 @@ fn collect_music<F: Fn(ScanProgress)>(
         }
 
         let mut duration_sec = tag_ref.map(|t| t.duration_sec).unwrap_or(0);
-        if duration_sec == 0 && from_video {
+        if duration_sec == 0 && (from_video || tag.is_none()) {
             duration_sec = media::probe_duration_sec(Path::new(&file.path)).unwrap_or(0);
         }
-        if duration_sec == 0 && tag.is_none() {
-            duration_sec = media::probe_duration_sec(Path::new(&file.path)).unwrap_or(0);
+        let mut file_duration_ms = tag_ref.map(|t| t.duration_ms).unwrap_or(0);
+        if file_duration_ms <= 0 && duration_sec > 0 {
+            file_duration_ms = duration_sec * 1000;
         }
 
         let has_art = remember_art(&mut dir_arts, &dir, tag_ref.and_then(|t| t.picture.clone()));
+        let art_dir = if has_art { Some(dir.clone()) } else { None };
+        let media_id = format!("f:{}:{}", root.id, &util::sha1_hex(file.path.as_bytes())[..16]);
 
-        items.push(MusicItem::Track(Box::new(PreparedTrack {
-            art_dir: if has_art { Some(dir) } else { None },
-            path: file.path.clone(),
-            rel_path: file.rel_path.clone(),
-            file_name: file.file_name.clone(),
-            title,
-            artist,
-            album,
-            album_artist,
-            genre: tag_ref.and_then(|t| t.genre.clone()).unwrap_or_default(),
-            year: tag_ref.map(|t| t.year).unwrap_or(0),
-            duration_sec,
-            track_no,
-            disc_no,
-            size: file.size,
-            mtime: file.mtime,
-            from_video,
-        })));
+        let chapter_set = if from_video {
+            None
+        } else if let Some(cue) = ext_cue {
+            Some(chapters::finalize_with_duration(cue.clone(), file_duration_ms))
+        } else {
+            chapters::read_embedded(Path::new(&file.path), file_duration_ms, &title)
+        };
+
+        if let Some(set) = chapter_set.filter(|s| s.tracks.len() >= 2) {
+            let eff_album = set
+                .album_meta
+                .title
+                .as_ref()
+                .filter(|s| !s.is_empty())
+                .cloned()
+                .unwrap_or(album);
+            let eff_album_artist = set
+                .album_meta
+                .artist
+                .as_ref()
+                .filter(|s| !s.is_empty())
+                .cloned()
+                .unwrap_or(album_artist);
+            let eff_genre = set
+                .album_meta
+                .genre
+                .as_ref()
+                .filter(|s| !s.is_empty())
+                .cloned()
+                .unwrap_or(genre);
+            let eff_year = if set.album_meta.year > 0 {
+                set.album_meta.year
+            } else {
+                year
+            };
+            let eff_disc = if set.album_meta.disc_no > 0 {
+                set.album_meta.disc_no
+            } else {
+                disc_no
+            };
+            for ch in set.tracks {
+                let ch_dur_ms = if ch.end_ms > ch.start_ms {
+                    ch.end_ms - ch.start_ms
+                } else if file_duration_ms > ch.start_ms {
+                    file_duration_ms - ch.start_ms
+                } else {
+                    0
+                };
+                let ch_duration_sec = if ch_dur_ms > 0 {
+                    (ch_dur_ms + 500) / 1000
+                } else {
+                    0
+                };
+                let ch_artist = if folder_mode {
+                    artist.clone()
+                } else {
+                    ch.artist
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| {
+                            if !artist.is_empty() {
+                                artist.clone()
+                            } else {
+                                eff_album_artist.clone()
+                            }
+                        })
+                };
+                items.push(MusicItem::Track(Box::new(PreparedTrack {
+                    art_dir: art_dir.clone(),
+                    path: file.path.clone(),
+                    rel_path: file.rel_path.clone(),
+                    file_name: file.file_name.clone(),
+                    title: ch.title,
+                    artist: ch_artist,
+                    album: eff_album.clone(),
+                    album_artist: eff_album_artist.clone(),
+                    genre: eff_genre.clone(),
+                    year: eff_year,
+                    duration_sec: ch_duration_sec,
+                    track_no: if ch.track_no > 0 { ch.track_no } else { track_no },
+                    disc_no: eff_disc,
+                    size: file.size,
+                    mtime: file.mtime,
+                    from_video,
+                    start_ms: ch.start_ms,
+                    end_ms: ch.end_ms,
+                    media_id: media_id.clone(),
+                    cue_path: set.cue_path.clone(),
+                    cue_mtime: set.cue_mtime,
+                })));
+            }
+        } else {
+            items.push(MusicItem::Track(Box::new(PreparedTrack {
+                art_dir,
+                path: file.path.clone(),
+                rel_path: file.rel_path.clone(),
+                file_name: file.file_name.clone(),
+                title,
+                artist,
+                album,
+                album_artist,
+                genre,
+                year,
+                duration_sec,
+                track_no,
+                disc_no,
+                size: file.size,
+                mtime: file.mtime,
+                from_video,
+                start_ms: 0,
+                end_ms: 0,
+                media_id,
+                cue_path: cur_cue_path.to_string(),
+                cue_mtime: cur_cue_mtime,
+            })));
+        }
     }
 
     progress(ScanProgress {
@@ -368,7 +515,7 @@ fn write_music_batch(
     tx: &Connection,
     root: &RootInfo,
     token: i64,
-    existing: &HashMap<String, (i64, i64)>,
+    existing: &HashMap<String, (i64, i64, String, i64)>,
     items: &[MusicItem],
     summary: &mut ScanSummary,
 ) -> Result<i64> {
@@ -376,9 +523,10 @@ fn write_music_batch(
     let mut statement = tx.prepare_cached(
         "INSERT INTO tracks(
             root_id, path, rel_path, file_name, title, artist, album, album_artist, genre, year,
-            duration_sec, track_no, disc_no, size, mtime, from_video, has_art, art_key, sort_path, scan_token
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
-         ON CONFLICT(root_id, path) DO UPDATE SET
+            duration_sec, track_no, disc_no, size, mtime, from_video, has_art, art_key, sort_path, scan_token,
+            start_ms, end_ms, media_id, cue_path, cue_mtime
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)
+         ON CONFLICT(root_id, path, start_ms) DO UPDATE SET
             rel_path = excluded.rel_path,
             file_name = excluded.file_name,
             title = excluded.title,
@@ -396,7 +544,11 @@ fn write_music_batch(
             has_art = excluded.has_art,
             art_key = excluded.art_key,
             sort_path = excluded.sort_path,
-            scan_token = excluded.scan_token",
+            scan_token = excluded.scan_token,
+            end_ms = excluded.end_ms,
+            media_id = excluded.media_id,
+            cue_path = excluded.cue_path,
+            cue_mtime = excluded.cue_mtime",
     )?;
 
     for item in items {
@@ -433,6 +585,11 @@ fn write_music_batch(
                     art_key,
                     track.path.to_lowercase(),
                     token,
+                    track.start_ms,
+                    track.end_ms,
+                    track.media_id,
+                    track.cue_path,
+                    track.cue_mtime,
                 ])?;
                 if existing.contains_key(&track.path) {
                     summary.updated += 1;
@@ -479,6 +636,10 @@ struct PreparedChapter {
     size: i64,
     mtime: i64,
     from_video: bool,
+    start_ms: i64,
+    end_ms: i64,
+    cue_path: String,
+    cue_mtime: i64,
 }
 
 struct PreparedBook {
@@ -533,6 +694,15 @@ fn collect_audiobooks<F: Fn(ScanProgress)>(
             dir.rsplit('/').next().unwrap_or(&dir).to_string()
         };
         let mut art = util::dir_cover(&book_dir).map(|(mime, data)| ArtBlob { mime, data });
+        let candidates: Vec<CueAudioCandidate> = entries
+            .iter()
+            .map(|f| CueAudioCandidate {
+                path: f.path.clone(),
+                file_name: f.file_name.clone(),
+                stem_lower: cue_stem(&f.file_name),
+            })
+            .collect();
+        let cue_map = chapters::index_cue_directory(&book_dir, &candidates);
         let mut chapters = Vec::with_capacity(entries.len());
 
         for file in entries {
@@ -551,6 +721,11 @@ fn collect_audiobooks<F: Fn(ScanProgress)>(
                 .file_stem()
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_else(|| file.file_name.clone());
+            let base_title = tag
+                .as_ref()
+                .and_then(|t| t.title.clone())
+                .filter(|t| !t.trim().is_empty())
+                .unwrap_or(stem);
             let track_no = tag
                 .as_ref()
                 .map(|t| t.track_no)
@@ -560,21 +735,65 @@ fn collect_audiobooks<F: Fn(ScanProgress)>(
             if duration_sec == 0 {
                 duration_sec = media::probe_duration_sec(Path::new(&file.path)).unwrap_or(0);
             }
-            chapters.push(PreparedChapter {
-                path: file.path.clone(),
-                rel_path: file.rel_path.clone(),
-                file_name: file.file_name.clone(),
-                title: tag
-                    .as_ref()
-                    .and_then(|t| t.title.clone())
-                    .filter(|t| !t.trim().is_empty())
-                    .unwrap_or(stem),
-                track_no,
-                duration_sec,
-                size: file.size,
-                mtime: file.mtime,
-                from_video,
-            });
+            let mut file_duration_ms = tag.as_ref().map(|t| t.duration_ms).unwrap_or(0);
+            if file_duration_ms <= 0 && duration_sec > 0 {
+                file_duration_ms = duration_sec * 1000;
+            }
+            let chapter_set = if from_video {
+                None
+            } else if let Some(cue) = cue_map.get(&file.path) {
+                Some(chapters::finalize_with_duration(cue.clone(), file_duration_ms))
+            } else {
+                chapters::read_embedded(Path::new(&file.path), file_duration_ms, &base_title)
+            };
+
+            if let Some(set) = chapter_set.filter(|s| s.tracks.len() >= 2) {
+                for ch in set.tracks {
+                    let ch_dur_ms = if ch.end_ms > ch.start_ms {
+                        ch.end_ms - ch.start_ms
+                    } else if file_duration_ms > ch.start_ms {
+                        file_duration_ms - ch.start_ms
+                    } else {
+                        0
+                    };
+                    let ch_duration_sec = if ch_dur_ms > 0 {
+                        (ch_dur_ms + 500) / 1000
+                    } else {
+                        0
+                    };
+                    chapters.push(PreparedChapter {
+                        path: file.path.clone(),
+                        rel_path: file.rel_path.clone(),
+                        file_name: file.file_name.clone(),
+                        title: ch.title,
+                        track_no: if ch.track_no > 0 { ch.track_no } else { track_no },
+                        duration_sec: ch_duration_sec,
+                        size: file.size,
+                        mtime: file.mtime,
+                        from_video,
+                        start_ms: ch.start_ms,
+                        end_ms: ch.end_ms,
+                        cue_path: set.cue_path.clone(),
+                        cue_mtime: set.cue_mtime,
+                    });
+                }
+            } else {
+                chapters.push(PreparedChapter {
+                    path: file.path.clone(),
+                    rel_path: file.rel_path.clone(),
+                    file_name: file.file_name.clone(),
+                    title: base_title,
+                    track_no,
+                    duration_sec,
+                    size: file.size,
+                    mtime: file.mtime,
+                    from_video,
+                    start_ms: 0,
+                    end_ms: 0,
+                    cue_path: String::new(),
+                    cue_mtime: 0,
+                });
+            }
         }
 
         books.push(PreparedBook {
@@ -618,9 +837,11 @@ fn write_audiobooks_batch(
             scan_token = excluded.scan_token",
     )?;
     let mut chapter_stmt = tx.prepare_cached(
-        "INSERT INTO audiobook_chapters(book_id, path, rel_path, file_name, title, track_no, duration_sec, size, mtime, from_video, scan_token)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-         ON CONFLICT(path) DO UPDATE SET
+        "INSERT INTO audiobook_chapters(
+            book_id, path, rel_path, file_name, title, track_no, duration_sec, size, mtime,
+            from_video, scan_token, start_ms, end_ms, cue_path, cue_mtime
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+         ON CONFLICT(path, start_ms) DO UPDATE SET
             book_id = excluded.book_id,
             rel_path = excluded.rel_path,
             file_name = excluded.file_name,
@@ -630,7 +851,10 @@ fn write_audiobooks_batch(
             size = excluded.size,
             mtime = excluded.mtime,
             from_video = excluded.from_video,
-            scan_token = excluded.scan_token",
+            scan_token = excluded.scan_token,
+            end_ms = excluded.end_ms,
+            cue_path = excluded.cue_path,
+            cue_mtime = excluded.cue_mtime",
     )?;
 
     let mut item_count = 0i64;
@@ -683,6 +907,10 @@ fn write_audiobooks_batch(
                 chapter.mtime,
                 chapter.from_video as i64,
                 token,
+                chapter.start_ms,
+                chapter.end_ms,
+                chapter.cue_path,
+                chapter.cue_mtime,
             ])?;
             item_count += 1;
         }
@@ -1157,7 +1385,7 @@ fn finish_videos(
 // ------------------------------------------------------------------- driver
 
 enum Existing {
-    Music(HashMap<String, (i64, i64)>),
+    Music(HashMap<String, (i64, i64, String, i64)>),
     Books(HashMap<String, (i64, i64)>),
     Videos(HashMap<String, (i64, i64)>),
     None,
@@ -1166,12 +1394,16 @@ enum Existing {
 fn load_existing(conn: &Connection, root: &RootInfo) -> Result<Existing> {
     match root.kind.as_str() {
         KIND_MUSIC => {
-            let mut stmt =
-                conn.prepare("SELECT path, size, mtime FROM tracks WHERE root_id = ?1")?;
+            let mut stmt = conn.prepare(
+                "SELECT path, size, mtime, cue_path, cue_mtime FROM tracks WHERE root_id = ?1",
+            )?;
             let mut rows = stmt.query(params![root.id])?;
             let mut map = HashMap::new();
             while let Some(row) = rows.next()? {
-                map.insert(row.get::<_, String>(0)?, (row.get(1)?, row.get(2)?));
+                map.insert(
+                    row.get::<_, String>(0)?,
+                    (row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?),
+                );
             }
             Ok(Existing::Music(map))
         }
@@ -1199,7 +1431,7 @@ fn load_existing(conn: &Connection, root: &RootInfo) -> Result<Existing> {
     }
 }
 
-pub fn scan_root<F>(db: &Db, root_id: i64, progress: F) -> Result<ScanSummary>
+pub fn scan_root<F>(db: &Db, root_id: i64, force: bool, progress: F) -> Result<ScanSummary>
 where
     F: Fn(ScanProgress),
 {
@@ -1207,6 +1439,9 @@ where
     let root = {
         let conn = db.lock();
         db::set_scan_state(&conn, root_id, "scanning")?;
+        if force {
+            db::clear_root_items(&conn, root_id)?;
+        }
         db::get_root(&conn, root_id)?
     };
     let root_path = PathBuf::from(&root.path);
@@ -1224,18 +1459,19 @@ where
             ..Default::default()
         };
 
-        let empty_music: HashMap<String, (i64, i64)> = HashMap::new();
+        let empty_music: HashMap<String, (i64, i64, String, i64)> = HashMap::new();
+        let empty_other: HashMap<String, (i64, i64)> = HashMap::new();
         let music_existing = match &existing {
             Existing::Music(map) => map,
             _ => &empty_music,
         };
         let book_existing = match &existing {
             Existing::Books(map) => map,
-            _ => &empty_music,
+            _ => &empty_other,
         };
         let video_existing = match &existing {
             Existing::Videos(map) => map,
-            _ => &empty_music,
+            _ => &empty_other,
         };
 
         // Collection (walking the filesystem + reading tags) happens without
@@ -1318,7 +1554,7 @@ where
             }
         };
 
-        let changed = summary.added + summary.updated + summary.removed > 0;
+        let changed = force || summary.added + summary.updated + summary.removed > 0;
         with_write_tx(db, |tx| {
             db::finish_scan(tx, root.id, item_count)?;
             // The version only has to move when rows actually changed; a
@@ -1444,7 +1680,7 @@ mod tests {
             .unwrap()
         };
 
-        let summary = scan_root(&db, root.id, |_| {}).unwrap();
+        let summary = scan_root(&db, root.id, false, |_| {}).unwrap();
         assert_eq!(summary.added, 3);
         assert_eq!(summary.errors.len(), 0);
 
@@ -1461,7 +1697,7 @@ mod tests {
         assert_eq!(library.artists[0].albums[0].tracks[0].track_number, 1);
 
         // Second scan must not duplicate rows and must report everything as unchanged.
-        let again = scan_root(&db, root.id, |_| {}).unwrap();
+        let again = scan_root(&db, root.id, false, |_| {}).unwrap();
         assert_eq!(again.added, 0);
         assert_eq!(again.updated, 0);
         assert_eq!(again.removed, 0);
@@ -1501,7 +1737,7 @@ mod tests {
             .unwrap()
         };
 
-        let summary = scan_root(&db, root.id, |_| {}).unwrap();
+        let summary = scan_root(&db, root.id, false, |_| {}).unwrap();
         assert_eq!(summary.added, 3);
         assert!(summary.errors.is_empty());
 
@@ -1538,7 +1774,7 @@ mod tests {
             let conn = db.lock();
             db::library_version(&conn).unwrap()
         };
-        let again = scan_root(&db, root.id, |_| {}).unwrap();
+        let again = scan_root(&db, root.id, false, |_| {}).unwrap();
         assert_eq!(again.added, 0);
         assert_eq!(again.updated, 0);
         assert_eq!(again.removed, 0);
@@ -1559,12 +1795,12 @@ mod tests {
         // the assertion below is meaningful.
         let tokens_before = video_dir_tokens(&db, root.id);
         std::thread::sleep(std::time::Duration::from_millis(5));
-        let _ = scan_root(&db, root.id, |_| {}).unwrap();
+        let _ = scan_root(&db, root.id, false, |_| {}).unwrap();
         assert_eq!(video_dir_tokens(&db, root.id), tokens_before);
 
         // Adding a file does move the version.
         write_file(&root_dir.join("clip2.mp4"), b"x");
-        let third = scan_root(&db, root.id, |_| {}).unwrap();
+        let third = scan_root(&db, root.id, false, |_| {}).unwrap();
         assert_eq!(third.added, 1);
         let version_changed = {
             let conn = db.lock();
@@ -1575,7 +1811,7 @@ mod tests {
         // A clip in a brand new folder only touches that folder; the untouched
         // branches keep their old rows.
         write_file(&root_dir.join("Season 2").join("ep01.mkv"), b"x");
-        let fourth = scan_root(&db, root.id, |_| {}).unwrap();
+        let fourth = scan_root(&db, root.id, false, |_| {}).unwrap();
         assert_eq!(fourth.added, 1);
         let tokens_after = video_dir_tokens(&db, root.id);
         assert!(tokens_after.contains_key("Season 2"));
@@ -1637,8 +1873,8 @@ mod tests {
             (audio, books)
         };
 
-        scan_root(&db, audio.id, |_| {}).unwrap();
-        scan_root(&db, books.id, |_| {}).unwrap();
+        scan_root(&db, audio.id, false, |_| {}).unwrap();
+        scan_root(&db, books.id, false, |_| {}).unwrap();
 
         let (audiobooks, book_list, snapshot) = {
             let conn = db.lock();
@@ -1661,5 +1897,91 @@ mod tests {
         assert_eq!(snapshot.ebook_roots[0].key, books.id.to_string());
         assert_eq!(snapshot.ebooks.len(), 1);
         assert_eq!(snapshot.ebooks[0].root_key, books.id.to_string());
+    }
+
+    #[test]
+    fn scans_cue_chapters_for_music_and_audiobooks_and_deep_rescans() {
+        let base = scratch_dir("scan-cue");
+        let music_dir = base.join("music").join("Artist").join("Symphony");
+        let wav = wav_bytes();
+        let album_wav = music_dir.join("Album.wav");
+        write_file(&album_wav, &wav);
+        write_file(
+            &music_dir.join("Album.cue"),
+            b"PERFORMER \"Artist\"\nTITLE \"Symphony\"\nFILE \"Album.wav\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"Movement I\"\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE \"Movement II\"\n    INDEX 01 00:05:00\n",
+        );
+
+        let ab_dir = base.join("ab").join("Audio Novel");
+        write_file(&ab_dir.join("Book.wav"), &wav);
+        write_file(
+            &ab_dir.join("Book.cue"),
+            b"TITLE \"Audio Novel\"\nFILE \"Book.wav\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"Chapter One\"\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE \"Chapter Two\"\n    INDEX 01 00:04:00\n",
+        );
+
+        let db = Db::open(&base.join("library.db")).unwrap();
+        let (music_root, ab_root) = {
+            let conn = db.lock();
+            let music_root = db::add_root(
+                &conn,
+                base.join("music").to_str().unwrap(),
+                KIND_MUSIC,
+                Some(MODE_TAG),
+                None,
+                false,
+            )
+            .unwrap();
+            let ab_root = db::add_root(
+                &conn,
+                base.join("ab").to_str().unwrap(),
+                KIND_AUDIOBOOK,
+                None,
+                None,
+                false,
+            )
+            .unwrap();
+            (music_root, ab_root)
+        };
+
+        let s1 = scan_root(&db, music_root.id, false, |_| {}).unwrap();
+        assert_eq!(s1.added, 2);
+        let s_ab = scan_root(&db, ab_root.id, false, |_| {}).unwrap();
+        assert_eq!(s_ab.added, 1);
+
+        let (lib, books, snapshot) = {
+            let conn = db.lock();
+            (
+                db::music_library(&conn).unwrap(),
+                db::audiobooks(&conn).unwrap(),
+                db::wire_snapshot(&conn, "dev", "Dev").unwrap(),
+            )
+        };
+        assert_eq!(lib.total_tracks, 2);
+        let tracks = &lib.artists[0].albums[0].tracks;
+        assert_eq!(tracks[0].title, "Movement I");
+        assert_eq!(tracks[0].start_ms, 0);
+        assert_eq!(tracks[0].end_ms, 5000);
+        assert_eq!(tracks[1].title, "Movement II");
+        assert_eq!(tracks[1].start_ms, 5000);
+        assert!(!tracks[0].media_id.is_empty());
+        assert_eq!(tracks[0].media_id, tracks[1].media_id);
+        assert_ne!(tracks[0].id, tracks[1].id);
+
+        assert_eq!(books[0].chapters.len(), 2);
+        assert_eq!(books[0].chapters[0].title, "Chapter One");
+        assert_eq!(books[0].chapters[0].end_ms, 4000);
+        assert_eq!(books[0].chapters[1].title, "Chapter Two");
+        assert_eq!(books[0].chapters[1].start_ms, 4000);
+
+        assert_eq!(snapshot.music.len(), 2);
+        assert_eq!(snapshot.audiobooks[0].chapters.len(), 2);
+
+        // Incremental rescan sees no changes.
+        let again = scan_root(&db, music_root.id, false, |_| {}).unwrap();
+        assert_eq!(again.added, 0);
+        assert_eq!(again.updated, 0);
+
+        // Deep rescan clears root rows and re-adds both tracks cleanly.
+        let deep = scan_root(&db, music_root.id, true, |_| {}).unwrap();
+        assert_eq!(deep.added, 2);
     }
 }

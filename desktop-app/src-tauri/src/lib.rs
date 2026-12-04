@@ -1,3 +1,4 @@
+mod chapters;
 mod commands;
 mod db;
 mod discovery;
