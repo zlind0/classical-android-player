@@ -97,7 +97,8 @@ android {
     }
     kotlinOptions {
         jvmTarget = "17"
-        // LiteRT-LM ships Kotlin 2.4 metadata; this project still builds with Kotlin 2.0.
+        // LiteRT-LM ships Kotlin 2.4 metadata; this project still builds with Kotlin 2.1.21.
+        // Keep the check off until the Kotlin plugin can be upgraded to 2.4.x (KSP/AGP too).
         freeCompilerArgs += "-Xskip-metadata-version-check"
     }
     buildFeatures {
@@ -278,6 +279,18 @@ val fetchVadModel by tasks.registering {
 }
 
 tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(fetchVadModel) }
+
+// litertlm-android 0.19.1 传递依赖 kotlin-reflect/kotlin-stdlib 2.4.0，会通过版本冲突
+// 把项目自带的 2.1.21 顶掉。Kotlin 2.1.21 编译器内联 2.4 stdlib 的 inline 函数后，
+// 生成的 $inlined$ 合成类元数据不一致，增量编译 daemon 会抛
+// "Couldn't load KotlinClass ... doesn't have valid Kotlin annotations" 并回退到进程内编译。
+// 这里只把编译类路径锁回 2.1.21；运行期仍保留 2.4.0 给 litertlm 使用（向后兼容）。
+configurations.matching { it.name.endsWith("CompileClasspath") }.configureEach {
+    resolutionStrategy.force(
+        "org.jetbrains.kotlin:kotlin-stdlib:${libs.versions.kotlin.get()}",
+        "org.jetbrains.kotlin:kotlin-reflect:${libs.versions.kotlin.get()}",
+    )
+}
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")
