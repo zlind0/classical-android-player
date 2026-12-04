@@ -35,6 +35,9 @@ class SongIntroCacheDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, nu
         val updatedMs: Long,
     )
 
+    /** 局域网合并结果：只统计真正新写入的条目。 */
+    data class MergeResult(val added: Int = 0)
+
     private val writeLock = Any()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -95,6 +98,46 @@ class SongIntroCacheDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, nu
             )
         }
         refreshStats()
+    }
+
+    /**
+     * 把对端的介绍条目并入本机。同一标题 + 类型永远保留本机内容，
+     * 只补本机没有的条目，避免同步把用户听过的旧解说覆盖掉。
+     */
+    fun mergeFromPeer(entries: List<Entry>): MergeResult {
+        if (entries.isEmpty()) return MergeResult()
+        var added = 0
+        synchronized(writeLock) {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                val stmt = db.compileStatement(
+                    "INSERT OR IGNORE INTO song_intros(title, kind, content, model, updated_ms) " +
+                        "VALUES (?, ?, ?, ?, ?)",
+                )
+                try {
+                    val now = System.currentTimeMillis()
+                    entries.forEach { entry ->
+                        val key = normalizeTitleKey(entry.title)
+                        val text = entry.content.trim()
+                        if (key.isEmpty() || text.isEmpty()) return@forEach
+                        stmt.bindString(1, key)
+                        stmt.bindString(2, entry.kind.dbValue)
+                        stmt.bindString(3, text)
+                        stmt.bindString(4, entry.model)
+                        stmt.bindLong(5, entry.updatedMs.takeIf { it > 0L } ?: now)
+                        if (stmt.executeInsert() != -1L) added++
+                    }
+                } finally {
+                    stmt.close()
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+        if (added > 0) refreshStats()
+        return MergeResult(added)
     }
 
     fun clearAll() {

@@ -78,7 +78,7 @@ data class SongIntroPrefs(
     val ttsEngine: String = "", // TTS 引擎："internal" = 内置微软离线，"" = 系统默认引擎，否则为引擎包名
     val ttsPitch: Float = 1.0f,
     val briefMinorIntro: Boolean = true,
-    val cacheEnabled: Boolean = false,
+    val cacheEnabled: Boolean = true,
     val autoIntroOnManualSkip: Boolean = true,
     val prefetchLeadSec: Int = 60,
     val coldStartMode: IntroColdStartMode = IntroColdStartMode.PLAY_THEN_INTRO,

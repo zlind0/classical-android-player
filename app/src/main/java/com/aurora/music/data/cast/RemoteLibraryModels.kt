@@ -352,3 +352,14 @@ interface TranslationLibraryProvider {
 
     fun translationEntriesJson(lang: String): String?
 }
+
+/**
+ * 局域网歌曲介绍缓存同步的服务端。介绍按标题 + 类型存储，不区分目标语言，
+ * 所以比译文同步少一个 lang 参数；同样先问条数再决定要不要拉全量。
+ */
+interface IntroCacheLibraryProvider {
+    /** 返回 null 表示本机此刻不对外提供（同步开关关闭）。 */
+    fun introStatsJson(): String?
+
+    fun introEntriesJson(): String?
+}

@@ -489,6 +489,8 @@ class SettingsStore(private val context: Context) {
         val INTRO_TTS_VOLUME = floatPreferencesKey("intro_tts_volume")
         val INTRO_BRIEF_MINOR = booleanPreferencesKey("intro_brief_minor")
         val INTRO_CACHE_ENABLED = booleanPreferencesKey("intro_cache_enabled")
+        /** 局域网介绍缓存同步：和同一局域网里的其他设备互相补齐解说词。 */
+        val INTRO_LAN_SYNC = booleanPreferencesKey("intro_lan_sync")
         val INTRO_AUTO_ON_MANUAL_SKIP = booleanPreferencesKey("intro_auto_on_manual_skip")
         val INTRO_ALWAYS_ON = booleanPreferencesKey("intro_always_on")
         val INTRO_COLD_START_MODE = stringPreferencesKey("intro_cold_start_mode")
@@ -866,7 +868,7 @@ class SettingsStore(private val context: Context) {
 
     /** 曲库翻译模式：开 = 界面出现元数据时懒翻译；关 = 只显示原文。 */
     val songTranslationEnabled: Flow<Boolean> =
-        context.dataStore.data.map { it[Keys.SONG_TRANSLATION_ENABLED] ?: false }
+        context.dataStore.data.map { it[Keys.SONG_TRANSLATION_ENABLED] ?: true }
             .distinctUntilChanged()
     suspend fun setSongTranslationEnabled(v: Boolean) =
         context.dataStore.edit { it[Keys.SONG_TRANSLATION_ENABLED] = v }
@@ -1137,7 +1139,7 @@ class SettingsStore(private val context: Context) {
             ttsEngine = p[Keys.INTRO_TTS_ENGINE].orEmpty(),
             ttsPitch = (p[Keys.INTRO_TTS_PITCH] ?: 1.0f).coerceIn(0.5f, 2.0f),
             briefMinorIntro = p[Keys.INTRO_BRIEF_MINOR] ?: true,
-            cacheEnabled = p[Keys.INTRO_CACHE_ENABLED] ?: false,
+            cacheEnabled = p[Keys.INTRO_CACHE_ENABLED] ?: true,
             autoIntroOnManualSkip = p[Keys.INTRO_AUTO_ON_MANUAL_SKIP] ?: true,
             prefetchLeadSec = (p[Keys.INTRO_PREFETCH_LEAD_SEC] ?: 60).coerceIn(15, 120),
             coldStartMode = IntroColdStartMode.fromDbValue(p[Keys.INTRO_COLD_START_MODE]),
@@ -1205,6 +1207,13 @@ class SettingsStore(private val context: Context) {
     suspend fun setIntroTtsPitch(v: Float) = context.dataStore.edit { it[Keys.INTRO_TTS_PITCH] = v.coerceIn(0.5f, 2.0f) }
     suspend fun setIntroBriefMinor(v: Boolean) = context.dataStore.edit { it[Keys.INTRO_BRIEF_MINOR] = v }
     suspend fun setIntroCacheEnabled(v: Boolean) = context.dataStore.edit { it[Keys.INTRO_CACHE_ENABLED] = v }
+
+    val introLanSync: Flow<Boolean> =
+        context.dataStore.data.map { it[Keys.INTRO_LAN_SYNC] ?: true }
+            .distinctUntilChanged()
+
+    suspend fun setIntroLanSync(v: Boolean) =
+        context.dataStore.edit { it[Keys.INTRO_LAN_SYNC] = v }
     suspend fun setIntroAutoOnManualSkip(v: Boolean) = context.dataStore.edit { it[Keys.INTRO_AUTO_ON_MANUAL_SKIP] = v }
     suspend fun setIntroColdStartMode(v: IntroColdStartMode) = context.dataStore.edit { it[Keys.INTRO_COLD_START_MODE] = v.dbValue }
     suspend fun markIntroCompositionAnnounced(key: MajorKey) = context.dataStore.edit {

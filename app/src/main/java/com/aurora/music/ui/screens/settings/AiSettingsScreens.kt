@@ -976,6 +976,40 @@ fun AiTaskSettingsScreen(
                     scope = scope,
                     onOpenCache = onOpenCache,
                 )
+
+                ios5Section("局域网同步") {
+                    val lanSync by container.settingsStore.introLanSync
+                        .collectAsStateWithLifecycle(initialValue = true)
+                    val syncStatus by container.introCacheSync.status
+                        .collectAsStateWithLifecycle()
+                    Ios5SwitchRow(
+                        title = "和其他设备同步解说缓存",
+                        subtitle = "同一局域网里的 nostalgiaPod 会自动补齐歌曲介绍缓存；同一条介绍冲突时永远保留本机内容。",
+                        checked = lanSync,
+                        onCheckedChange = {
+                            scope.launch { container.settingsStore.setIntroLanSync(it) }
+                        },
+                    )
+                    if (lanSync) {
+                        Ios5StaticText(
+                            when {
+                                syncStatus.peerName.isBlank() ->
+                                    "本机 ${syncStatus.localCount} 条（详细 ${syncStatus.localDetailed} / " +
+                                        "简略 ${syncStatus.localBrief}）· 还没有发现其他设备。"
+                                syncStatus.lastSyncAt <= 0L ->
+                                    "本机 ${syncStatus.localCount} 条 · 已发现 ${syncStatus.peerName}" +
+                                        "（${syncStatus.peerCount} 条），等待合并。"
+                                syncStatus.lastImported <= 0 ->
+                                    "本机 ${syncStatus.localCount} 条 · 已和 ${syncStatus.lastDevice}" +
+                                        " 核对过，没有需要补的条目。"
+                                else ->
+                                    "本机 ${syncStatus.localCount} 条 · 最近从 ${syncStatus.lastDevice}" +
+                                        " 导入了 ${syncStatus.lastImported} 条。"
+                            },
+                        )
+                    }
+                }
+
                 ios5Section("本地模型") {
                     Ios5StaticText(
                         if (activeLlm != null) "当前本地模型：${activeLlm.title}（${activeLlm.sizeGb}）"

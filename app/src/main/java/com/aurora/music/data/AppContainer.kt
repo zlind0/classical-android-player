@@ -244,6 +244,7 @@ class AppContainer(context: Context) {
             audiobookProvider = { runCatching { audiobookStore.books.value }.getOrDefault(emptyList()) },
             // 翻译同步对象同样晚于 provider 创建，真正取值发生在 HTTP 请求线程。
             translationProvider = { runCatching { translationLanSync }.getOrNull() },
+            introProvider = { runCatching { introCacheSync }.getOrNull() },
         )
     }
 
@@ -409,6 +410,15 @@ class AppContainer(context: Context) {
         llmModels = llmModels,
         localLlm = llmClient,
         onlineLlm = onlineLlm,
+    )
+
+    // 局域网歌曲介绍缓存同步：发现同网段其他 nostalgiaPod 后，条目数不一致就整库拉取并合并。
+    val introCacheSync = IntroCacheSync(
+        discovery = castDiscovery,
+        db = songIntroCache,
+        identity = castIdentity,
+        settings = settingsStore,
+        networkChanges = networkGeneration,
     )
 
     /** 查某首歌在当前曲库合并表里的整组大作品信息（未合并返回 null）。 */

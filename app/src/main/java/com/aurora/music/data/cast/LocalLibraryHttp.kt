@@ -37,6 +37,8 @@ class LocalLibraryHttpProvider(
     private val audiobookProvider: () -> List<AudiobookBook>,
     /** 翻译缓存同步的读接口；AppContainer 里这个对象比 provider 晚建，所以用 lambda 兜底。 */
     private val translationProvider: () -> TranslationLibraryProvider? = { null },
+    /** 歌曲介绍缓存同步的读接口，同样晚建。 */
+    private val introProvider: () -> IntroCacheLibraryProvider? = { null },
 ) : RemoteLibraryProvider {
 
     private val appContext = context.applicationContext
@@ -283,6 +285,21 @@ class LocalLibraryHttpProvider(
                     provider.translationStatsJson(lang)
                 } else {
                     provider.translationEntriesJson(lang)
+                }
+                if (body == null) {
+                    sendNotFound(out)
+                } else {
+                    HttpUtil.sendText(out, 200, "OK", "application/json; charset=utf-8", body)
+                }
+                true
+            }
+            // 局域网歌曲介绍缓存同步：同样先问条数，数量不一致再拉全量。
+            "/intro/stats", "/intro/all" -> {
+                val provider = runCatching { introProvider() }.getOrNull()
+                val body = when {
+                    provider == null -> null
+                    query["__route"] == "/intro/stats" -> provider.introStatsJson()
+                    else -> provider.introEntriesJson()
                 }
                 if (body == null) {
                     sendNotFound(out)
