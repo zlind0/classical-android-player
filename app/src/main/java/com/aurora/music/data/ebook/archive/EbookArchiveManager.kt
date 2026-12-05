@@ -268,6 +268,26 @@ class EbookArchiveManager(
             out.sortedBy { it.title.lowercase() }.take(limit)
         }
 
+    /**
+     * A random batch of readable books from [groupId] (optionally limited to a
+     * directory subtree). Shards are sampled independently, merged and shuffled
+     * so the batch does not get dominated by the first shard.
+     */
+    suspend fun randomBooks(
+        groupId: String,
+        dirPath: String = "",
+        count: Int = 20,
+    ): List<ArchiveBookSummary> = withContext(Dispatchers.IO) {
+        if (count <= 0) return@withContext emptyList()
+        val groupReaders = readersForGroup(groupId).filter { it.meta.readableBooks > 0 }
+        if (groupReaders.isEmpty()) return@withContext emptyList()
+        val out = ArrayList<ArchiveBookSummary>()
+        for (reader in groupReaders) {
+            out.addAll(reader.randomBooks(dirPath, count))
+        }
+        out.shuffled(Random.Default).take(count)
+    }
+
     fun resolveBook(bookPath: String): Pair<ArchiveShardReader, ArchiveBookSummary>? {
         val hash = archiveBookHash(bookPath) ?: return null
         hashToShard[hash]?.let { sid ->

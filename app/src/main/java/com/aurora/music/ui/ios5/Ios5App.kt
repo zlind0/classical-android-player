@@ -1091,7 +1091,6 @@ fun Ios5App() {
                                         },
                                         onOpenBook = { openRemoteBook(it) },
                                         onOpenRandomBook = { bookEntry, rk -> openRandomBook(bookEntry, rk) },
-                                        onStartRandomReading = { d, r -> openRandomReader(d, r) },
                                         onStartRandomDir = { d, rk, key, paths ->
                                             openRemoteDirRandomReader(d, rk, key, paths)
                                         },

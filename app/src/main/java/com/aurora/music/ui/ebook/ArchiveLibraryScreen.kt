@@ -1,6 +1,7 @@
 package com.aurora.music.ui.ebook
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -34,6 +35,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aurora.music.AuroraApplication
 import com.aurora.music.data.ebook.archive.ArchiveBookSummary
 import com.aurora.music.data.ebook.archive.ArchiveSubDir
+import com.aurora.music.ui.ios5.Ios5ButtonTone
 import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5Empty
 import com.aurora.music.ui.ios5.Ios5GlossButton
@@ -42,6 +44,7 @@ import com.aurora.music.ui.ios5.Ios5NavBar
 import com.aurora.music.ui.ios5.Ios5RandomCollectionTrailing
 import com.aurora.music.ui.ios5.Ios5SearchBar
 import com.aurora.music.ui.ios5.Ios5SectionTitle
+import com.aurora.music.ui.ios5.Ios5SmallButton
 import com.aurora.music.ui.ios5.ScaledListText
 import com.aurora.music.ui.ios5.ios5Rows
 import com.aurora.music.ui.tabs.EbookRow
@@ -74,6 +77,16 @@ fun ArchiveLibraryScreen(
     var searchResults by remember(groupId) { mutableStateOf<List<ArchiveBookSummary>>(emptyList()) }
     var searching by remember(groupId) { mutableStateOf(false) }
 
+    // 「目录浏览 / 随机选书」二选一；数量和随机批次都按导航条目记忆。
+    var randomMode by com.aurora.music.ui.rememberEntryBooleanState("archive_random_mode", false)
+    var randomCount by com.aurora.music.ui.rememberEntryIntState("archive_random_count", 20)
+    var randomReload by remember(groupId, dirPath) { mutableIntStateOf(0) }
+    var randomBooks by remember(groupId, dirPath) {
+        mutableStateOf<List<ArchiveBookSummary>>(emptyList())
+    }
+    var randomLoading by remember(groupId, dirPath) { mutableStateOf(false) }
+    var randomLoadedKey by remember(groupId, dirPath) { mutableStateOf("") }
+
     val pageSize = 60
 
     LaunchedEffect(groupId, dirPath, groups.size) {
@@ -99,6 +112,18 @@ fun ArchiveLibraryScreen(
         searching = false
     }
 
+    // 随机批次只在进入随机模式、改数量或点「重新随机」时取一次：
+    // 在两种模式间来回切换不会重抽，从阅读页返回也保持同一批书。
+    val randomKey = "$groupId|$dirPath|$randomCount|$randomReload"
+    LaunchedEffect(randomKey, randomMode) {
+        if (!randomMode) return@LaunchedEffect
+        if (randomLoadedKey == randomKey) return@LaunchedEffect
+        randomLoading = true
+        randomBooks = container.ebookArchives.randomBooks(groupId, dirPath, randomCount)
+        randomLoadedKey = randomKey
+        randomLoading = false
+    }
+
     val listState = com.aurora.music.ui.rememberPersistentLazyListState("archive_lib:$groupId:$dirPath")
     val pageTitle = title.ifBlank {
         dirPath.substringAfterLast('/').ifBlank { group?.libraryName ?: "离线压缩书库" }
@@ -117,6 +142,30 @@ fun ArchiveLibraryScreen(
             onValueChange = { query = it },
             placeholder = "搜索当前书库（书名 / 作者）",
         )
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Ios5SmallButton(
+                text = "目录浏览",
+                onClick = { randomMode = false },
+                tone = if (randomMode) Ios5ButtonTone.Grey else Ios5ButtonTone.Blue,
+                modifier = Modifier.weight(1f),
+            )
+            Ios5SmallButton(
+                text = "随机选书",
+                onClick = { randomMode = true },
+                tone = if (randomMode) Ios5ButtonTone.Blue else Ios5ButtonTone.Grey,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        if (randomMode && query.isBlank()) {
+            ArchiveRandomControls(
+                count = randomCount,
+                onCountChange = { randomCount = it.coerceIn(10, 100) },
+                onReroll = { randomReload += 1 },
+            )
+        }
         when {
             query.isNotBlank() -> {
                 if (searching && searchResults.isEmpty()) {
@@ -131,6 +180,38 @@ fun ArchiveLibraryScreen(
                         item { Ios5SectionTitle("搜索结果（${searchResults.size}）") }
                         ios5Rows(searchResults, key = { "${it.shardId}:${it.bookId}" }) { _, b ->
                             ArchiveBookRow(b = b, onOpen = { onOpenBook(b.bookPath) })
+                        }
+                    }
+                }
+            }
+
+            randomMode -> {
+                when {
+                    randomLoading && randomBooks.isEmpty() -> Ios5Loading()
+                    randomBooks.isEmpty() -> {
+                        Ios5Empty(
+                            if (group == null) "该离线压缩书库未挂载或文件缺失"
+                            else "这个书库还没有可随机阅读的书",
+                        )
+                    }
+                    else -> {
+                        val total = group?.totalReadableBooks ?: randomBooks.size
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = 16.dp),
+                        ) {
+                            item {
+                                Ios5SectionTitle(
+                                    if (randomBooks.size < total) {
+                                        "随机电子书（${randomBooks.size} / $total）"
+                                    } else {
+                                        "随机电子书（${randomBooks.size}）"
+                                    },
+                                )
+                            }
+                            ios5Rows(randomBooks, key = { "${it.shardId}:${it.bookId}" }) { _, b ->
+                                ArchiveBookRow(b = b, onOpen = { onOpenBook(b.bookPath) })
+                            }
                         }
                     }
                 }
@@ -204,6 +285,43 @@ fun ArchiveLibraryScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ArchiveRandomControls(
+    count: Int,
+    onCountChange: (Int) -> Unit,
+    onReroll: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            "每次 $count 本",
+            color = Ios5Colors.TextSecondary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        Ios5SmallButton(
+            text = "",
+            onClick = { onCountChange(count - 10) },
+            modifier = Modifier.width(44.dp),
+            leading = { CastChevron(pointsLeft = true, size = 12.dp) },
+        )
+        Ios5SmallButton(
+            text = "",
+            onClick = { onCountChange(count + 10) },
+            modifier = Modifier.width(44.dp),
+            leading = { CastChevron(pointsLeft = false, size = 12.dp) },
+        )
+        Ios5GlossButton(
+            text = "重新随机",
+            onClick = onReroll,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 

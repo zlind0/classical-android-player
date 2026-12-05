@@ -189,6 +189,39 @@ class ArchiveShardReader(
         out
     }
 
+    /**
+     * A random batch of readable books under [dirPath] (whole shard when blank).
+     * Used by the archive library's "random selection" mode.
+     */
+    fun randomBooks(dirPath: String, limit: Int): List<ArchiveBookSummary> = synchronized(lock) {
+        if (closed || limit <= 0) return emptyList()
+        val normDir = dirPath.trim('/')
+        val where: String
+        val args: Array<String>
+        if (normDir.isEmpty()) {
+            where = "readable_chapters > 0"
+            args = arrayOf(limit.toString())
+        } else {
+            where = "(dir_path = ? OR dir_path LIKE ?) AND readable_chapters > 0"
+            args = arrayOf(normDir, "$normDir/%", limit.toString())
+        }
+        val out = ArrayList<ArchiveBookSummary>(limit)
+        db.rawQuery(
+            """
+            SELECT id, content_hash, title, author, format, rel_path, dir_path,
+                   cover_hash, chapter_count, readable_chapters, total_chars
+            FROM books
+            WHERE $where
+            ORDER BY RANDOM()
+            LIMIT ?
+            """.trimIndent(),
+            args,
+        ).use { c ->
+            while (c.moveToNext()) out.add(readBookRow(c))
+        }
+        out
+    }
+
     fun findBookByHash(contentHashHex: String): ArchiveBookSummary? = synchronized(lock) {
         if (closed) return null
         val clean = contentHashHex.lowercase()
