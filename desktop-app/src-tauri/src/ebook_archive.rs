@@ -61,10 +61,16 @@ pub struct ArchiveBuildOptions {
     pub shard_size_bytes: u64,
     pub avif_max_px: u32,
     pub avif_quality: f32,
-    /// When true, adopt finalized shards and `.building` files already in
-    /// `output_dir`, skip books they contain, and keep writing where the last
-    /// run stopped. When false, wipe the output directory and start over.
+    /// When true, adopt finalized shards known to the database (and any
+    /// `.building` file in `output_dir`), skip books they contain, and keep
+    /// writing where the last run stopped. When false, wipe the output
+    /// directory and start over.
     pub resume: bool,
+    /// Rows already registered for this root. They are the source of truth for
+    /// resume: a restore or a moved output directory leaves the files outside
+    /// `output_dir`, so scanning the directory alone would silently rebuild
+    /// everything.
+    pub existing_shards: Vec<ArchiveShardRecord>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -1549,11 +1555,229 @@ struct AdoptedArchive {
     building: Option<AdoptedBuilding>,
 }
 
+/// Adopts the shards that the database already knows about.
+///
+/// Restore only registers rows and does not rewrite shard meta, and a resumed
+/// build may write new shards to a different disk than the existing ones.
+/// Therefore the rows, not `output_dir`, are the primary source for
+/// "continue": otherwise a moved or restored archive is silently rebuilt from
+/// scratch.
+fn collect_adopted_from_records(
+    records: &[ArchiveShardRecord],
+    root_id: i64,
+    output_dir: &Path,
+) -> Result<Option<AdoptedArchive>> {
+    if records.is_empty() {
+        return Ok(None);
+    }
+
+    let mut groups: HashMap<String, Vec<ArchiveShardRecord>> = HashMap::new();
+    for record in records {
+        groups
+            .entry(record.group_id.clone())
+            .or_default()
+            .push(record.clone());
+    }
+
+    let mut best: Option<(Vec<ArchiveShardRecord>, (usize, i64))> = None;
+    let mut problems: Vec<String> = Vec::new();
+
+    for (group_id, mut group) in groups {
+        group.sort_by_key(|s| s.shard_index);
+        group.dedup_by_key(|s| s.shard_index);
+
+        let mut complete = true;
+        for (position, shard) in group.iter().enumerate() {
+            let expected = position as i64 + 1;
+            if shard.shard_index != expected {
+                problems.push(format!("{group_id} 缺少第 {expected} 片"));
+                complete = false;
+                break;
+            }
+            if !Path::new(&shard.file_path).is_file() {
+                problems.push(format!(
+                    "{group_id} 第 {} 片文件不存在: {}",
+                    shard.shard_index, shard.file_path
+                ));
+                complete = false;
+                break;
+            }
+        }
+        if !complete {
+            continue;
+        }
+
+        let built_at = group.iter().map(|s| s.built_at).max().unwrap_or(0);
+        // Prefer the group that already holds the most shards; only break ties
+        // by build time. A stray newer one-shard import must not shadow a
+        // complete archive and cause the other shards to be rewritten.
+        let score = (group.len(), built_at);
+        if best
+            .as_ref()
+            .map_or(true, |(_, best_score)| score > *best_score)
+        {
+            best = Some((group, score));
+        }
+    }
+
+    let Some((shard_records, _)) = best else {
+        return Err(anyhow!(
+            "数据库中有 {} 个分片记录，但找不到完整可用的分片文件：{}。请检查还原目录，或点「重新构建」从零开始。",
+            records.len(),
+            problems.join("；")
+        ));
+    };
+
+    let mut shards: Vec<ArchiveShardRecord> = Vec::with_capacity(shard_records.len());
+    let mut rel_paths: HashSet<String> = HashSet::new();
+    let mut hashes: HashSet<[u8; 32]> = HashSet::new();
+    let mut book_count = 0usize;
+    let mut dict: Option<Vec<u8>> = None;
+    let mut group_id = String::new();
+    let mut last_index = 0i64;
+
+    for record in &shard_records {
+        let path = Path::new(&record.file_path);
+        let meta = read_archive_shard_meta(path)
+            .with_context(|| format!("读取压缩分片失败: {}", path.display()))?;
+        if meta.shard_index != record.shard_index {
+            return Err(anyhow!(
+                "分片 {} 的序号与数据库记录不一致（文件第 {} 片，记录第 {} 片）",
+                path.display(),
+                meta.shard_index,
+                record.shard_index
+            ));
+        }
+
+        let books = read_adopted_shard_books(path)?;
+        for rel_path in &books.rel_paths {
+            rel_paths.insert(rel_path.clone());
+        }
+        for hash in &books.hashes {
+            hashes.insert(*hash);
+        }
+        book_count += books.book_count as usize;
+        group_id = record.group_id.clone();
+        last_index = record.shard_index;
+
+        let size_bytes = std::fs::metadata(path)
+            .map(|m| m.len() as i64)
+            .unwrap_or(record.size_bytes);
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_string)
+            .unwrap_or_else(|| record.file_name.clone());
+
+        shards.push(ArchiveShardRecord {
+            id: record.id.clone(),
+            root_id,
+            group_id: record.group_id.clone(),
+            shard_index: record.shard_index,
+            shard_total: meta.shard_total,
+            file_path: record.file_path.clone(),
+            file_name,
+            book_count: books.book_count,
+            readable_books: books.readable_books,
+            size_bytes,
+            sha256: record.sha256.clone(),
+            built_at: record.built_at,
+        });
+
+        if dict.is_none() {
+            dict = read_archive_shard_dict(path).ok().flatten();
+        }
+    }
+
+    // An interrupted shard from the same group is not in the database yet, but
+    // it may still sit in the new output directory.
+    let mut building = None;
+    if let Ok(entries) = std::fs::read_dir(output_dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if !name.ends_with(".podbooks.db.building") {
+                continue;
+            }
+            let Ok(meta) = read_archive_shard_meta(&path) else {
+                continue;
+            };
+            if meta.group_id != group_id || meta.shard_index != last_index + 1 {
+                continue;
+            }
+            match read_adopted_shard_books(&path) {
+                Ok(books) => {
+                    let building_dict = read_archive_shard_dict(&path).ok().flatten();
+                    for rel_path in &books.rel_paths {
+                        rel_paths.insert(rel_path.clone());
+                    }
+                    for hash in &books.hashes {
+                        hashes.insert(*hash);
+                    }
+                    book_count += books.book_count as usize;
+                    if dict.is_none() {
+                        dict = building_dict.clone();
+                    }
+                    building = Some(AdoptedBuilding {
+                        path,
+                        shard_index: meta.shard_index,
+                        dict: building_dict.or_else(|| dict.clone()),
+                        rel_paths: books.rel_paths,
+                        hashes: books.hashes,
+                        book_count: books.book_count,
+                    });
+                }
+                Err(err) => {
+                    eprintln!(
+                        "[aurora] ignore unreadable archive building shard {}: {err}",
+                        path.display()
+                    );
+                }
+            }
+            break;
+        }
+    }
+
+    Ok(Some(AdoptedArchive {
+        group_id,
+        shards,
+        rel_paths,
+        hashes,
+        book_count,
+        dict,
+        building,
+    }))
+}
+
+/// Picks the best resume source: database rows first (works after a restore or
+/// when the shards were moved to another disk), then the output directory
+/// (works for shards left by a crash that were never registered).
+fn collect_adopted_archive(
+    output_dir: &Path,
+    root_id: i64,
+    root_path: &Path,
+    existing: &[ArchiveShardRecord],
+) -> Result<Option<AdoptedArchive>> {
+    match collect_adopted_from_records(existing, root_id, output_dir) {
+        Ok(Some(adopted)) => Ok(Some(adopted)),
+        Ok(None) => collect_adopted_from_dir(output_dir, root_id, root_path),
+        Err(db_err) => match collect_adopted_from_dir(output_dir, root_id, root_path) {
+            Ok(Some(adopted)) => Ok(Some(adopted)),
+            _ => Err(db_err),
+        },
+    }
+}
+
 /// Scans an existing output directory for shards belonging to this root.
 /// Returns `None` when there is nothing to continue. Errors when the shard
 /// indexes are not contiguous, because continuing across a hole would silently
 /// lose books that lived in the missing shard.
-fn collect_adopted_archive(
+fn collect_adopted_from_dir(
     output_dir: &Path,
     root_id: i64,
     root_path: &Path,
@@ -1608,7 +1832,7 @@ fn collect_adopted_archive(
             .map(|(_, meta)| meta.built_at)
             .max()
             .unwrap_or(0);
-        (built_at, shards.len())
+        (shards.len(), built_at)
     });
 
     let chosen = groups.pop();
@@ -1791,7 +2015,12 @@ where
     }
 
     let mut adopted = if options.resume {
-        collect_adopted_archive(&options.output_dir, options.root_id, &options.root_path)?
+        collect_adopted_archive(
+            &options.output_dir,
+            options.root_id,
+            &options.root_path,
+            &options.existing_shards,
+        )?
     } else {
         None
     };
@@ -1827,7 +2056,11 @@ where
         shard_index: shards.iter().map(|s| s.shard_index).max().unwrap_or(0) as usize + 1,
         shard_bytes: 0,
         current_file: if resumed {
-            format!("续建：已有 {} 本归档，正在扫描剩余书籍…", adopted_books)
+            format!(
+                "续建：已接管 {} 片 / {} 本归档，正在扫描剩余书籍…",
+                shards.len(),
+                adopted_books
+            )
         } else {
             String::new()
         },
@@ -2543,6 +2776,7 @@ mod tests {
                 avif_max_px: 400,
                 avif_quality: 60.0,
                 resume: false,
+                existing_shards: Vec::new(),
             },
             Arc::new(AtomicBool::new(false)),
             |_| {},
@@ -2655,19 +2889,22 @@ mod tests {
         }
         assert_eq!(total_books, 8);
 
-        // Resuming the same output directory must adopt the shards, skip every
-        // archived book, and not create an extra shard. The corrupt book is
-        // retried and reported again.
+        // Resuming in a *different* output directory must still adopt the
+        // shards registered for this root, skip every archived book, and not
+        // create an extra shard. The corrupt book is retried and reported
+        // again.
+        let out2 = dir.join("out2");
         let resumed = build_root_archive(
             &ArchiveBuildOptions {
                 root_id: 7,
                 library_name: "测试书库".into(),
                 root_path: src.clone(),
-                output_dir: out.clone(),
+                output_dir: out2.clone(),
                 shard_size_bytes: 90 * 1024,
                 avif_max_px: 400,
                 avif_quality: 60.0,
                 resume: true,
+                existing_shards: summary.shards.clone(),
             },
             Arc::new(AtomicBool::new(false)),
             |_| {},
@@ -2679,6 +2916,16 @@ mod tests {
         assert_eq!(resumed.adopted_books, 8);
         assert_eq!(resumed.ok, 8);
         assert_eq!(resumed.shards.len(), summary.shards.len());
+        assert!(
+            std::fs::read_dir(&out2)
+                .map(|entries| entries
+                    .flatten()
+                    .filter(|e| e.file_name().to_string_lossy().ends_with(".podbooks.db"))
+                    .count())
+                .unwrap_or(0)
+                == 0,
+            "resume must not write new shards when all books are archived"
+        );
         assert_eq!(resumed.failed, 1);
         assert_eq!(resumed.errors[0].file_name, "broken.epub");
     }
@@ -2712,6 +2959,7 @@ mod tests {
                 avif_max_px: 400,
                 avif_quality: 60.0,
                 resume: false,
+                existing_shards: Vec::new(),
             },
             Arc::new(AtomicBool::new(false)),
             |_| {},

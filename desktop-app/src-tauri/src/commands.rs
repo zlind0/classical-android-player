@@ -444,6 +444,21 @@ pub async fn start_build_ebook_archive(
     }
 
     let resume = resume.unwrap_or(false);
+
+    // Resume is driven by the shard rows registered for this root, not only by
+    // whatever happens to be inside `output_dir`. This is what allows a
+    // restored archive or an archive moved to another disk to continue.
+    let existing_shards = if resume {
+        let db = state.db.clone();
+        blocking(move || {
+            let conn = db.lock();
+            db::list_archives(&conn, Some(root_id))
+        })
+        .await?
+    } else {
+        Vec::new()
+    };
+
     let cancel = state
         .archive_manager
         .try_start(root_id)
@@ -467,6 +482,7 @@ pub async fn start_build_ebook_archive(
         avif_max_px: crate::ebook_archive::DEFAULT_AVIF_MAX_PX,
         avif_quality: quality,
         resume,
+        existing_shards,
     };
 
     let db = state.db.clone();
