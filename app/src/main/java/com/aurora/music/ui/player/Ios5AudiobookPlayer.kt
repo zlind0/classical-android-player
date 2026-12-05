@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -119,8 +118,6 @@ fun Ios5AudiobookPlayerPage(
     book: AudiobookBook,
     allowMix: Boolean,
     onCollapse: () -> Unit,
-    /** 返回键上的文字：收起播放页后露出的那个页面的标题。 */
-    backLabel: String = "返回",
     onTogglePlay: () -> Unit,
     onPrevChapter: () -> Unit,
     onNextChapter: () -> Unit,
@@ -447,8 +444,6 @@ fun Ios5AudiobookPlayerPage(
             maxWidth,
             maxHeight - statusTop - topBarH - titleAreaH - 4.dp - 1.dp - 100.dp - 174.dp - navBottom,
         ).coerceAtLeast(0.dp)
-        // 返回键最宽不超过整栏 36%（和导航栏 Ios5NavBarLayout 的侧键上限一致）
-        val backMaxWidth = maxWidth * 0.36f
         Column(Modifier.fillMaxSize()) {
             // 黑顶栏：返回 | 书名 | 队列 + 章节标题区
             Column(
@@ -460,12 +455,7 @@ fun Ios5AudiobookPlayerPage(
                     Modifier.fillMaxWidth().height(topBarH).padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Ios5BackButton(
-                        label = backLabel,
-                        onClick = onCollapse,
-                        modifier = Modifier.widthIn(max = backMaxWidth),
-                        dark = true,
-                    )
+                    Ios5BackButton(iconOnly = true, onClick = onCollapse, dark = true)
                     Text(
                         book.displayTitle.ifBlank { " " },
                         color = Color(0xFF9AA0AB),

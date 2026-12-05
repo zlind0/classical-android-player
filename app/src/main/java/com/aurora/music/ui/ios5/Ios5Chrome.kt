@@ -81,6 +81,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -92,6 +93,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -456,13 +459,17 @@ private val Ios5BackButtonShape = GenericShape { size, _ ->
 
 /**
  * PSD 1:1 复刻的 iOS5 尖角返回按钮：含底部白高光外描、4 段蓝灰光泽渐变、顶部/斜边内阴影及内边框。
+ *
+ * [iconOnly] 时不再显示文字，只在同样的尖角键里画一个白色左箭头（播放页用），
+ * 按钮形状、高光和边框保持不变。
  */
 @Composable
 fun Ios5BackButton(
-    label: String,
+    label: String = "",
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     dark: Boolean = false,
+    iconOnly: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
@@ -510,12 +517,52 @@ fun Ios5BackButton(
             Modifier.height(Ios5Dimens.BarButtonHeight)
                 .defaultMinSize(minWidth = 50.dp)
                 .clip(Ios5BackButtonShape)
+                .then(
+                    if (iconOnly) Modifier.semantics { contentDescription = "返回" } else Modifier
+                )
                 .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-                .padding(start = 15.dp, end = 9.dp),
+                .padding(
+                    // 图标模式左右对称，箭头在整枚按钮里居中（含左侧尖角）
+                    start = if (iconOnly) 6.dp else 15.dp,
+                    end = if (iconOnly) 6.dp else 9.dp,
+                ),
             contentAlignment = Alignment.Center,
         ) {
-            Ios5BarButtonText(label)
+            if (iconOnly) Ios5BackArrow() else Ios5BarButtonText(label)
         }
+    }
+}
+
+/** 粗杆左箭头（白色填充）：杆高约 40%，尖头占左侧 46%，和 PSD 里的返回箭头同比例。 */
+@Composable
+private fun Ios5BackArrow(
+    tint: Color = Color.White,
+    width: Dp = 18.dp,
+    height: Dp = 15.dp,
+) {
+    Canvas(Modifier.size(width, height)) {
+        val w = size.width
+        val h = size.height
+        val headW = w * 0.46f
+        val shaftTop = h * 0.30f
+        val shaftBottom = h * 0.70f
+        val path = Path().apply {
+            moveTo(0f, h * 0.5f)
+            lineTo(headW, 0f)
+            lineTo(headW, shaftTop)
+            lineTo(w, shaftTop)
+            lineTo(w, shaftBottom)
+            lineTo(headW, shaftBottom)
+            lineTo(headW, h)
+            close()
+        }
+        drawPath(path, tint)
+        // 细描边让转角略圆，避免小尺寸下箭头边缘发毛
+        drawPath(
+            path = path,
+            color = tint,
+            style = Stroke(width = 1.dp.toPx(), join = StrokeJoin.Round),
+        )
     }
 }
 

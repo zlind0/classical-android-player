@@ -236,7 +236,6 @@ fun rememberMergedTitle(song: Song): Pair<String, String>? {
 @Composable
 private fun Ios5PlayerTopBar(
     artist: String,
-    backLabel: String,
     onCollapse: () -> Unit,
     modifier: Modifier = Modifier,
     trailing: @Composable () -> Unit,
@@ -247,7 +246,7 @@ private fun Ios5PlayerTopBar(
         modifier = modifier,
         content = {
             Box(Modifier.layoutId("back")) {
-                Ios5BackButton(label = backLabel, onClick = onCollapse, dark = true)
+                Ios5BackButton(iconOnly = true, onClick = onCollapse, dark = true)
             }
             Box(Modifier.layoutId("artist")) {
                 Text(
@@ -291,8 +290,6 @@ private fun Ios5PlayerTopBar(
 fun Ios5PlayerPage(
     state: PlayerUiState,
     onCollapse: () -> Unit,
-    /** 返回键上的文字：收起播放页后露出的那个页面的标题。 */
-    backLabel: String = "返回",
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
@@ -409,7 +406,6 @@ fun Ios5PlayerPage(
             // 第一行：返回 | 艺人 | 队列/退出投屏（艺人名按整屏中线居中，不受两侧按钮宽度影响）
             Ios5PlayerTopBar(
                 artist = translatedText(song.artist),
-                backLabel = backLabel,
                 onCollapse = onCollapse,
                 modifier = Modifier.fillMaxWidth().height(topBarH + third).padding(horizontal = 8.dp),
             ) {
