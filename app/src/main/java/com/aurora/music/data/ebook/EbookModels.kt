@@ -55,8 +55,35 @@ data class EbookBook(
     val charOffset: Int = 0,
     /** 进度唯一编码：章:段（显示/跳转用，见 EbookAnchorCode）。 */
     val anchorCode: String = "",
+    /** 0 = 未置顶；> 0 = 置顶时间戳（最近阅读顶部固定，不占普通条目名额）。 */
+    val pinnedAt: Long = 0L,
 ) {
     val displayTitle: String get() = title.ifBlank { path.substringAfterLast('/').substringBeforeLast('.') }
+    val isPinned: Boolean get() = pinnedAt > 0L
+}
+
+// ---- 最近阅读口径 ----
+
+/**
+ * 最近阅读只允许本地书架 / 本地扫描目录 / 离线压缩书，并且置顶书固定在最上、
+ * 不占用普通条目名额。DAO 已经用 SQL 过滤一遍，这里保留纯函数给 UI 与单测共用，
+ * 避免以后改查询时口径漂移。
+ */
+object EbookRecentsPolicy {
+    private const val REMOTE_EBOOKS = "/remote_ebooks/"
+    private const val REMOTE_DOWNLOADS = "/remote_downloads/"
+
+    fun isVisibleInRecents(path: String, rootId: Long, inShelf: Boolean): Boolean {
+        if (path.contains(REMOTE_EBOOKS) || path.contains(REMOTE_DOWNLOADS)) return false
+        return inShelf || rootId == EBOOK_ARCHIVE_ROOT_ID || rootId > 0L
+    }
+
+    /** 置顶书全部在前，普通最近阅读只取前 [limit] 条。 */
+    fun displayOrder(
+        pinned: List<EbookBook>,
+        recents: List<EbookBook>,
+        limit: Int,
+    ): List<EbookBook> = pinned + recents.take(limit.coerceAtLeast(0))
 }
 
 // ---- 解析产物（进磁盘缓存，二次打开直接读） ----

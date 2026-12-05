@@ -3,6 +3,8 @@ package com.aurora.music.data.ebook.archive
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.aurora.music.data.ebook.ArchiveDeletedDirRow
+import com.aurora.music.data.ebook.ArchiveFavoriteRow
 import com.aurora.music.data.ebook.ArchiveShardRow
 import com.aurora.music.data.ebook.EbookChapter
 import com.aurora.music.data.ebook.EbookDao
@@ -39,8 +41,16 @@ class EbookArchiveManager(
     private val _groups = MutableStateFlow<List<ArchiveLibraryGroup>>(emptyList())
     val groups: StateFlow<List<ArchiveLibraryGroup>> = _groups.asStateFlow()
 
+    /** 已软删除的子目录；文件仍在分片里，可在设置里还原。 */
+    private val _deletedDirs = MutableStateFlow<List<ArchiveDeletedDir>>(emptyList())
+    val deletedDirs: StateFlow<List<ArchiveDeletedDir>> = _deletedDirs.asStateFlow()
+
     private val _shards = MutableStateFlow<List<ArchiveShardMeta>>(emptyList())
     val shards: StateFlow<List<ArchiveShardMeta>> = _shards.asStateFlow()
+
+    private val _favorites = MutableStateFlow<Set<String>>(emptySet())
+    /** 所有已收藏的压缩书 bookPath（archive://hash），供气泡菜单 O(1) 判定。 */
+    val favorites: StateFlow<Set<String>> = _favorites.asStateFlow()
 
     init {
         scope.launch { reloadFromDb() }
@@ -57,15 +67,22 @@ class EbookArchiveManager(
             for (row in rows) {
                 val f = File(row.filePath)
                 if (!f.isFile) continue
-                val reader = readers[row.id] ?: runCatching {
-                    ArchiveShardReader(
-                        shardId = row.id,
-                        filePath = row.filePath,
-                        sourceType = row.sourceType,
-                        deviceId = row.deviceId,
-                        enabled = row.enabled,
-                    )
-                }.getOrNull()?.also { readers[row.id] = it }
+                val existing = readers[row.id]
+                val reader = if (existing != null && existing.meta.enabled == row.enabled) {
+                    existing
+                } else {
+                    // enabled 变了（软删除/还原）：必须重建 reader，resolveBook 读的是 meta.enabled。
+                    if (existing != null) readers.remove(row.id)?.close()
+                    runCatching {
+                        ArchiveShardReader(
+                            shardId = row.id,
+                            filePath = row.filePath,
+                            sourceType = row.sourceType,
+                            deviceId = row.deviceId,
+                            enabled = row.enabled,
+                        )
+                    }.getOrNull()?.also { readers[row.id] = it }
+                }
                 if (reader != null) {
                     opened.add(
                         reader.meta.copy(
@@ -77,6 +94,10 @@ class EbookArchiveManager(
             }
         }
         publish(opened)
+        _favorites.value = dao.allArchiveFavorites().map { it.bookPath }.toSet()
+        _deletedDirs.value = dao.allArchiveDeletedDirs().map {
+            ArchiveDeletedDir(it.groupId, it.dirPath, it.deletedAt)
+        }
     }
 
     private fun publish(list: List<ArchiveShardMeta>) {
@@ -191,6 +212,10 @@ class EbookArchiveManager(
                 }
             }
             dao.deleteArchiveGroup(groupId)
+            dao.deleteArchiveFavoritesOf(groupId)
+            dao.deleteArchiveDeletedDirsOf(groupId)
+            _favorites.value = dao.allArchiveFavorites().map { it.bookPath }.toSet()
+            reloadDeletedDirs()
             if (deleteLanFiles) {
                 val managedPrefix = File(appContext.filesDir, "ebook_archives").absolutePath
                 for (s in groupShards) {
@@ -202,8 +227,86 @@ class EbookArchiveManager(
             reloadFromDb()
         }
 
+    /** 软删除一个子目录：文件与收藏保留，随机阅读/选书/搜索立即不再命中。 */
+    suspend fun deleteDirectory(groupId: String, dirPath: String): Boolean = withContext(Dispatchers.IO) {
+        val norm = dirPath.trim('/')
+        if (norm.isEmpty()) return@withContext false
+        dao.upsertArchiveDeletedDir(
+            ArchiveDeletedDirRow(groupId, norm, System.currentTimeMillis()),
+        )
+        reloadDeletedDirs()
+        true
+    }
+
+    /** 还原一个已删除的子目录。 */
+    suspend fun restoreDirectory(groupId: String, dirPath: String): Boolean = withContext(Dispatchers.IO) {
+        val norm = dirPath.trim('/')
+        if (norm.isEmpty()) return@withContext false
+        dao.deleteArchiveDeletedDir(groupId, norm)
+        reloadDeletedDirs()
+        true
+    }
+
+    private suspend fun reloadDeletedDirs() {
+        _deletedDirs.value = dao.allArchiveDeletedDirs().map {
+            ArchiveDeletedDir(it.groupId, it.dirPath, it.deletedAt)
+        }
+    }
+
+    /** 该目录本身或其任意父目录被删除时返回 true。 */
+    private fun isDirDeleted(groupId: String, dirPath: String): Boolean {
+        val norm = dirPath.trim('/')
+        if (norm.isEmpty()) return false
+        return _deletedDirs.value.any { d ->
+            d.groupId == groupId && (norm == d.dirPath || norm.startsWith(d.dirPath + "/"))
+        }
+    }
+
+    fun deletedDirsOf(groupId: String): List<ArchiveDeletedDir> =
+        _deletedDirs.value.filter { it.groupId == groupId }
+
     fun groupById(groupId: String): ArchiveLibraryGroup? =
         _groups.value.firstOrNull { it.groupId == groupId }
+
+    /** 切换收藏；返回切换后的状态（true = 已收藏）。解析不到书时返回 false 且不改库。 */
+    suspend fun toggleFavorite(bookPath: String): Boolean = withContext(Dispatchers.IO) {
+        val currently = bookPath in _favorites.value
+        if (!setFavorite(bookPath, !currently)) return@withContext currently
+        !currently
+    }
+
+    /** 显式设置收藏状态。返回是否成功。 */
+    suspend fun setFavorite(bookPath: String, favorited: Boolean): Boolean = withContext(Dispatchers.IO) {
+        if (favorited) {
+            val (reader, _) = resolveBook(bookPath) ?: return@withContext false
+            dao.upsertArchiveFavorite(
+                ArchiveFavoriteRow(
+                    bookPath = bookPath,
+                    groupId = reader.meta.groupId,
+                    favoritedAt = System.currentTimeMillis(),
+                ),
+            )
+        } else {
+            dao.deleteArchiveFavorite(bookPath)
+        }
+        _favorites.value = dao.allArchiveFavorites().map { it.bookPath }.toSet()
+        true
+    }
+
+    /** 当前分组下所有收藏的压缩书，按收藏时间倒序；封面 URI 直接来自已挂载分片。 */
+    suspend fun favoriteBooks(groupId: String): List<ArchiveBookSummary> = withContext(Dispatchers.IO) {
+        dao.archiveFavoritesOf(groupId)
+            .mapNotNull { row -> resolveBook(row.bookPath)?.second }
+            .filterNot { isDirDeleted(groupId, it.dirPath) }
+            .distinctBy { it.bookPath }
+    }
+
+    /** 分享/合成 EPUB 用：取某本压缩书的封面原始字节（可能是 AVIF）。 */
+    fun coverBytesForBook(bookPath: String): ByteArray? {
+        val (reader, book) = resolveBook(bookPath) ?: return null
+        if (book.coverHashHex.isBlank()) return null
+        return reader.loadCoverBytes(book.coverHashHex)
+    }
 
     fun isShardDownloaded(shardId: String): Boolean =
         _shards.value.any { it.id == shardId && File(it.filePath).isFile }
@@ -220,7 +323,9 @@ class EbookArchiveManager(
         offset: Int = 0,
     ): ArchiveDirListing = withContext(Dispatchers.IO) {
         val groupReaders = readersForGroup(groupId)
-        if (groupReaders.isEmpty()) return@withContext ArchiveDirListing(emptyList(), emptyList())
+        if (groupReaders.isEmpty() || isDirDeleted(groupId, dirPath)) {
+            return@withContext ArchiveDirListing(emptyList(), emptyList())
+        }
 
         val dirCounts = HashMap<String, Int>()
         val allBooks = ArrayList<ArchiveBookSummary>()
@@ -228,6 +333,7 @@ class EbookArchiveManager(
         for (reader in groupReaders) {
             val part = reader.listDir(dirPath, limit = fetchPerShard, offset = 0)
             for (d in part.dirs) {
+                if (isDirDeleted(groupId, d.dirPath)) continue
                 dirCounts[d.dirPath] = (dirCounts[d.dirPath] ?: 0) + d.bookCount
             }
             allBooks.addAll(part.books)
@@ -236,6 +342,7 @@ class EbookArchiveManager(
             .sortedBy { it.key.lowercase() }
             .map { (dp, cnt) -> ArchiveSubDir(dp, dp.substringAfterLast('/'), cnt) }
         val sortedBooks = allBooks
+            .filterNot { isDirDeleted(groupId, it.dirPath) }
             .sortedBy { it.title.lowercase() }
             .drop(offset)
             .take(limit)
@@ -254,7 +361,9 @@ class EbookArchiveManager(
         for (reader in groupReaders) {
             out.addAll(reader.search(q, limit = limit, offset = 0))
         }
-        out.sortedBy { it.title.lowercase() }.take(limit)
+        out.filterNot { isDirDeleted(groupId, it.dirPath) }
+            .sortedBy { it.title.lowercase() }
+            .take(limit)
     }
 
     suspend fun searchAll(query: String, limit: Int = 100): List<ArchiveBookSummary> =
@@ -263,7 +372,11 @@ class EbookArchiveManager(
             if (q.isEmpty()) return@withContext emptyList()
             val out = ArrayList<ArchiveBookSummary>()
             for (reader in readers.values) {
-                out.addAll(reader.search(q, limit = limit, offset = 0))
+                if (!reader.meta.enabled) continue
+                out.addAll(
+                    reader.search(q, limit = limit, offset = 0)
+                        .filterNot { isDirDeleted(reader.meta.groupId, it.dirPath) },
+                )
             }
             out.sortedBy { it.title.lowercase() }.take(limit)
         }
@@ -285,22 +398,28 @@ class EbookArchiveManager(
         for (reader in groupReaders) {
             out.addAll(reader.randomBooks(dirPath, count))
         }
-        out.shuffled(Random.Default).take(count)
+        out.filterNot { isDirDeleted(groupId, it.dirPath) }
+            .shuffled(Random.Default)
+            .take(count)
     }
 
     fun resolveBook(bookPath: String): Pair<ArchiveShardReader, ArchiveBookSummary>? {
         val hash = archiveBookHash(bookPath) ?: return null
         hashToShard[hash]?.let { sid ->
-            readers[sid]?.let { r ->
-                r.findBookByHash(hash)?.let { return r to it }
+            readers[sid]?.takeIf { it.meta.enabled }?.let { r ->
+                val book = r.findBookByHash(hash)
+                if (book != null) {
+                    if (isDirDeleted(r.meta.groupId, book.dirPath)) return null
+                    return r to book
+                }
             }
         }
         for (reader in readers.values) {
-            val book = reader.findBookByHash(hash)
-            if (book != null) {
-                hashToShard[hash] = reader.shardId
-                return reader to book
-            }
+            if (!reader.meta.enabled) continue
+            val book = reader.findBookByHash(hash) ?: continue
+            if (isDirDeleted(reader.meta.groupId, book.dirPath)) return null
+            hashToShard[hash] = reader.shardId
+            return reader to book
         }
         return null
     }
@@ -333,6 +452,7 @@ class EbookArchiveManager(
         dirPrefix: String = "",
         rng: Random = Random.Default,
     ): ArchiveRandomCandidate? = withContext(Dispatchers.IO) {
+        if (isDirDeleted(groupId, dirPrefix)) return@withContext null
         val candidates = readersForGroup(groupId).filter { it.meta.readableBooks > 0 }
         if (candidates.isEmpty()) return@withContext null
         val totalWeight = candidates.sumOf { it.meta.readableBooks }.coerceAtLeast(1)
@@ -348,6 +468,7 @@ class EbookArchiveManager(
                 pick -= r.meta.readableBooks
             }
             val (book, chIdx) = chosen.pickRandomReadable(rng, dirPrefix) ?: return@repeat
+            if (isDirDeleted(groupId, book.dirPath)) return@repeat
             val chapter = chosen.loadChapter(book.bookId, chIdx) ?: return@repeat
             val (blockIdx, charOff) = ArchiveFeedFilter.pickBlock(
                 chapterTitle = chapter.title,

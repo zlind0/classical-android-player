@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -62,6 +63,7 @@ fun EbookSourcesScreen(
     val counts by container.ebookStore.counts.collectAsStateWithLifecycle()
     val progress by container.ebookStore.scanProgress.collectAsStateWithLifecycle()
     val archiveGroups by container.ebookArchives.groups.collectAsStateWithLifecycle()
+    val deletedDirs by container.ebookArchives.deletedDirs.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var picking by remember { mutableStateOf(false) }
     var scanJob by remember { mutableStateOf<Job?>(null) }
@@ -195,6 +197,7 @@ fun EbookSourcesScreen(
                 Ios5CellDivider()
             } else {
                 archiveGroups.forEach { group ->
+                    val groupDeletedDirs = deletedDirs.filter { it.groupId == group.groupId }
                     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
                         Text(
                             group.libraryName,
@@ -211,6 +214,40 @@ fun EbookSourcesScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (groupDeletedDirs.isNotEmpty()) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "已删除目录（可还原）",
+                                color = Ios5Colors.TextSecondary,
+                                fontSize = 12.sp,
+                            )
+                            groupDeletedDirs.forEach { d ->
+                                Row(
+                                    Modifier.fillMaxWidth().padding(top = 4.dp),
+                                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        d.dirPath,
+                                        color = Ios5Colors.TextPrimary,
+                                        fontSize = 13.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Ios5MiniButton(
+                                        text = "还原",
+                                        icon = Icons.Filled.Restore,
+                                        onClick = {
+                                            scope.launch {
+                                                container.ebookArchives.restoreDirectory(group.groupId, d.dirPath)
+                                                confirm("已还原目录「${d.dirPath}」")
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        }
                         Spacer(Modifier.height(8.dp))
                         Ios5MiniButton(
                             text = "移除",

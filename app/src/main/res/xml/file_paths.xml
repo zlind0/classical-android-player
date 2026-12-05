@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- 压缩书合成 / 远程书下载后的分享缓存 -->
+    <cache-path name="ebook_share" path="ebook_share/" />
+    <!-- 默认书架里的原始电子书 -->
+    <files-path name="ebooks" path="ebooks/" />
+    <!-- 扫描目录 / 外置存储里的原始电子书 -->
+    <external-path name="external" path="." />
+</paths>

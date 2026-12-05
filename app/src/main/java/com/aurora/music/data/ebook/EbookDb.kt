@@ -1,6 +1,7 @@
 package com.aurora.music.data.ebook
 
 import androidx.room.Dao
+import androidx.room.ColumnInfo
 import androidx.room.Database
 import androidx.room.Entity
 import androidx.room.Index
@@ -28,7 +29,12 @@ data class EbookRootRow(
 
 @Entity(
     tableName = "ebooks",
-    indices = [Index(value = ["rootId"]), Index(value = ["lastReadAt"]), Index(value = ["md5", "size"])],
+    indices = [
+        Index(value = ["rootId"]),
+        Index(value = ["lastReadAt"]),
+        Index(value = ["md5", "size"]),
+        Index(value = ["pinnedAt"]),
+    ],
 )
 data class EbookRow(
     @PrimaryKey val path: String,
@@ -49,6 +55,32 @@ data class EbookRow(
     val charOffset: Int = 0,
     /** 进度唯一编码：章:段（显示用，1-based；恢复仍以 spine/block/char 为准）。 */
     val anchorCode: String = "",
+    /** 0 = 未置顶；> 0 = 置顶时间戳，最近阅读里按倒序固定在顶部。 */
+    @ColumnInfo(defaultValue = "0")
+    val pinnedAt: Long = 0L,
+)
+
+/** 离线压缩书库的收藏记录（bookPath = archive://<64位hash>）。 */
+@Entity(
+    tableName = "archive_favorites",
+    indices = [Index(value = ["groupId"]), Index(value = ["favoritedAt"])],
+)
+data class ArchiveFavoriteRow(
+    @PrimaryKey val bookPath: String,
+    val groupId: String,
+    val favoritedAt: Long,
+)
+
+/** 已删除（软删除）的压缩书库子目录；文件仍在分片里，可在设置里还原。 */
+@Entity(
+    tableName = "archive_deleted_dirs",
+    primaryKeys = ["groupId", "dirPath"],
+    indices = [Index(value = ["groupId"])],
+)
+data class ArchiveDeletedDirRow(
+    val groupId: String,
+    val dirPath: String,
+    val deletedAt: Long,
 )
 
 /** 每本书的进度历史：按自然分钟去重（同分钟只留最后一条），每书最多留 30 条。 */
@@ -118,10 +150,27 @@ interface EbookDao {
     @Query("SELECT * FROM ebooks WHERE inShelf = 1 ORDER BY title COLLATE NOCASE ASC")
     suspend fun shelfBooks(): List<EbookRow>
 
-    // 局域网设备的书落在 filesDir/remote_ebooks，由 RemoteLibraryManager 单独展示最近阅读；
-    // 这里排除掉，避免本机与远程两份“最近阅读”重复。
-    @Query("SELECT * FROM ebooks WHERE lastReadAt > 0 AND path NOT LIKE '%/remote_ebooks/%' ORDER BY lastReadAt DESC LIMIT :limit")
+    // 局域网设备的书落在 filesDir/remote_ebooks，用户下载的远程副本落在 remote_downloads；
+    // 最近阅读严格只显示本地书架/本地扫描目录/离线压缩书，排除所有远程与云端缓存路径。
+    @Query(
+        "SELECT * FROM ebooks WHERE pinnedAt > 0 " +
+            "AND path NOT LIKE '%/remote_ebooks/%' AND path NOT LIKE '%/remote_downloads/%' " +
+            "AND (inShelf = 1 OR rootId = -2 OR rootId > 0) " +
+            "ORDER BY pinnedAt DESC",
+    )
+    suspend fun pinnedBooks(): List<EbookRow>
+
+    // 置顶书不占最近阅读名额：pinnedAt = 0 才计入，置顶书单独固定在顶部。
+    @Query(
+        "SELECT * FROM ebooks WHERE lastReadAt > 0 AND pinnedAt = 0 " +
+            "AND path NOT LIKE '%/remote_ebooks/%' AND path NOT LIKE '%/remote_downloads/%' " +
+            "AND (inShelf = 1 OR rootId = -2 OR rootId > 0) " +
+            "ORDER BY lastReadAt DESC LIMIT :limit",
+    )
     suspend fun recentBooks(limit: Int): List<EbookRow>
+
+    @Query("UPDATE ebooks SET pinnedAt = :at WHERE path = :path")
+    suspend fun setPinned(path: String, at: Long)
 
     @Query("SELECT * FROM ebooks WHERE path = :path")
     suspend fun bookByPath(path: String): EbookRow?
@@ -190,6 +239,40 @@ interface EbookDao {
 
     @Query("DELETE FROM ebook_archives WHERE groupId = :groupId")
     suspend fun deleteArchiveGroup(groupId: String)
+
+    // ---- 离线压缩书库收藏 ----
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertArchiveFavorite(row: ArchiveFavoriteRow)
+
+    @Query("DELETE FROM archive_favorites WHERE bookPath = :bookPath")
+    suspend fun deleteArchiveFavorite(bookPath: String)
+
+    @Query("SELECT * FROM archive_favorites ORDER BY favoritedAt DESC")
+    suspend fun allArchiveFavorites(): List<ArchiveFavoriteRow>
+
+    @Query("SELECT * FROM archive_favorites WHERE groupId = :groupId ORDER BY favoritedAt DESC")
+    suspend fun archiveFavoritesOf(groupId: String): List<ArchiveFavoriteRow>
+
+    @Query("DELETE FROM archive_favorites WHERE groupId = :groupId")
+    suspend fun deleteArchiveFavoritesOf(groupId: String)
+
+    // ---- 压缩书库子目录软删除 ----
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertArchiveDeletedDir(row: ArchiveDeletedDirRow)
+
+    @Query("DELETE FROM archive_deleted_dirs WHERE groupId = :groupId AND dirPath = :dirPath")
+    suspend fun deleteArchiveDeletedDir(groupId: String, dirPath: String)
+
+    @Query("SELECT * FROM archive_deleted_dirs ORDER BY deletedAt DESC")
+    suspend fun allArchiveDeletedDirs(): List<ArchiveDeletedDirRow>
+
+    @Query("SELECT * FROM archive_deleted_dirs WHERE groupId = :groupId ORDER BY deletedAt DESC")
+    suspend fun archiveDeletedDirsOf(groupId: String): List<ArchiveDeletedDirRow>
+
+    @Query("DELETE FROM archive_deleted_dirs WHERE groupId = :groupId")
+    suspend fun deleteArchiveDeletedDirsOf(groupId: String)
 }
 
 val EBOOK_DB_MIGRATION_3_4 = object : Migration(3, 4) {
@@ -221,14 +304,51 @@ val EBOOK_DB_MIGRATION_3_4 = object : Migration(3, 4) {
     }
 }
 
+val EBOOK_DB_MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `ebooks` ADD COLUMN `pinnedAt` INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_ebooks_pinnedAt` ON `ebooks` (`pinnedAt`)")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `archive_favorites` (
+                `bookPath` TEXT NOT NULL,
+                `groupId` TEXT NOT NULL,
+                `favoritedAt` INTEGER NOT NULL,
+                PRIMARY KEY(`bookPath`)
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_archive_favorites_groupId` ON `archive_favorites` (`groupId`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_archive_favorites_favoritedAt` ON `archive_favorites` (`favoritedAt`)")
+    }
+}
+
+val EBOOK_DB_MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `archive_deleted_dirs` (
+                `groupId` TEXT NOT NULL,
+                `dirPath` TEXT NOT NULL,
+                `deletedAt` INTEGER NOT NULL,
+                PRIMARY KEY(`groupId`, `dirPath`)
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_archive_deleted_dirs_groupId` ON `archive_deleted_dirs` (`groupId`)")
+    }
+}
+
 @Database(
     entities = [
         EbookRootRow::class,
         EbookRow::class,
         EbookProgressHistoryRow::class,
         ArchiveShardRow::class,
+        ArchiveFavoriteRow::class,
+        ArchiveDeletedDirRow::class,
     ],
-    version = 4,
+    version = 6,
     exportSchema = false,
 )
 abstract class EbookDb : RoomDatabase() {

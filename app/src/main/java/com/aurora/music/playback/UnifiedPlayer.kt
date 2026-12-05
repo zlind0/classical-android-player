@@ -185,7 +185,7 @@ class UnifiedPlayer(
                     lastPara = null
                     lastSection = ""
                     lastParaBookPath = null
-                    bookTitle = container.ebookStore.recents.value.firstOrNull()?.displayTitle.orEmpty()
+                    bookTitle = container.ebookStore.latestRead.value?.displayTitle.orEmpty()
                 } else {
                     bookTitle = t
                 }
@@ -193,8 +193,7 @@ class UnifiedPlayer(
             }
         }
         scope.launch {
-            container.ebookStore.recents.collect { recents ->
-                val top = recents.firstOrNull()
+            container.ebookStore.latestRead.collect { top ->
                 topPath = top?.path
                 if (tts.bookTitle.value.isBlank()) bookTitle = top?.displayTitle.orEmpty()
                 bookCover = top?.coverPath.orEmpty()

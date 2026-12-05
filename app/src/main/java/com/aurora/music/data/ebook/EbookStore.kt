@@ -38,6 +38,14 @@ class EbookStore(context: Context, private val dao: EbookDao) {
     private val _recents = MutableStateFlow<List<EbookBook>>(emptyList())
     val recents: StateFlow<List<EbookBook>> = _recents.asStateFlow()
 
+    /** 置顶书：固定在最近阅读顶部，不占 [recents] 的名额。 */
+    private val _pinnedRecents = MutableStateFlow<List<EbookBook>>(emptyList())
+    val pinnedRecents: StateFlow<List<EbookBook>> = _pinnedRecents.asStateFlow()
+
+    /** 置顶与未置顶里 lastReadAt 最新的一本（锁屏/通知栏续播用）。 */
+    private val _latestRead = MutableStateFlow<EbookBook?>(null)
+    val latestRead: StateFlow<EbookBook?> = _latestRead.asStateFlow()
+
     private val _counts = MutableStateFlow<Map<Long, Int>>(emptyMap())
     val counts: StateFlow<Map<Long, Int>> = _counts.asStateFlow()
 
@@ -76,7 +84,11 @@ class EbookStore(context: Context, private val dao: EbookDao) {
         }
         _shelf.value = dao.shelfBooks().map { it.toBook() }
         // 固定取上限（20），Tab 按用户设置 take(n)：调小设置无需重查 DB，调大也立刻够用
-        _recents.value = dao.recentBooks(MAX_RECENT_BOOKS).map { it.toBook() }
+        val pinned = dao.pinnedBooks().map { it.toBook() }
+        val recent = dao.recentBooks(MAX_RECENT_BOOKS).map { it.toBook() }
+        _pinnedRecents.value = pinned
+        _recents.value = recent
+        _latestRead.value = (pinned + recent).maxByOrNull { it.lastReadAt }
         val map = mutableMapOf<Long, Int>()
         map[EBOOK_SHELF_ROOT_ID] = _shelf.value.size
         val all = LinkedHashMap<String, EbookBook>()
@@ -88,6 +100,20 @@ class EbookStore(context: Context, private val dao: EbookDao) {
         }
         _counts.value = map
         _allBooks.value = all.values.toList()
+    }
+
+    private suspend fun refreshRecents() {
+        val pinned = dao.pinnedBooks().map { it.toBook() }
+        val recent = dao.recentBooks(MAX_RECENT_BOOKS).map { it.toBook() }
+        _pinnedRecents.value = pinned
+        _recents.value = recent
+        _latestRead.value = (pinned + recent).maxByOrNull { it.lastReadAt }
+    }
+
+    /** 置顶 / 取消置顶；置顶书固定在最近阅读顶部且不占普通条目名额。 */
+    suspend fun setPinned(path: String, pinned: Boolean) = withContext(Dispatchers.IO) {
+        dao.setPinned(path, if (pinned) System.currentTimeMillis() else 0L)
+        refreshRecents()
     }
 
     // ---- 书库管理 ----
@@ -482,7 +508,7 @@ class EbookStore(context: Context, private val dao: EbookDao) {
                     )
                     if (n > 0) {
                         recordHistory(path, spine, block, at)
-                        _recents.value = dao.recentBooks(MAX_RECENT_BOOKS).map { it.toBook() }
+                        refreshRecents()
                     }
                 }
             }
@@ -503,7 +529,7 @@ class EbookStore(context: Context, private val dao: EbookDao) {
             val n = dao.saveProgress(path, spine, page, block, char, pct, EbookAnchorCode.encode(spine, block), at)
             if (n > 0) {
                 recordHistory(path, spine, block, at)
-                _recents.value = dao.recentBooks(MAX_RECENT_BOOKS).map { it.toBook() }
+                refreshRecents()
             }
         }
     }
@@ -522,7 +548,10 @@ class EbookStore(context: Context, private val dao: EbookDao) {
                         "DB saveTtsPos ${path.substringAfterLast('/')} " +
                             "spine=$spine block=$block char=$char at=$at accepted=${n > 0}",
                     )
-                    if (n > 0) recordHistory(path, spine, block, at)
+                    if (n > 0) {
+                        recordHistory(path, spine, block, at)
+                        refreshRecents()
+                    }
                 }
             }
         }
@@ -534,7 +563,10 @@ class EbookStore(context: Context, private val dao: EbookDao) {
             withContext(Dispatchers.IO) {
                 if (path.isBlank()) return@withContext
                 val n = dao.saveTtsPos(path, spine, block, char, EbookAnchorCode.encode(spine, block), at)
-                if (n > 0) recordHistory(path, spine, block, at)
+                if (n > 0) {
+                    recordHistory(path, spine, block, at)
+                    refreshRecents()
+                }
             }
         }
 
@@ -585,6 +617,7 @@ class EbookStore(context: Context, private val dao: EbookDao) {
         progressPct = progressPct, lastReadAt = lastReadAt,
         blockIndex = blockIndex, charOffset = charOffset,
         anchorCode = anchorCode,
+        pinnedAt = pinnedAt,
     )
 
     private fun storageTypeOf(name: String): StorageType = runCatching {

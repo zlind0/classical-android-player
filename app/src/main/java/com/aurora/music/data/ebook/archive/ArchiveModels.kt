@@ -102,6 +102,13 @@ data class ArchiveSubDir(
     val bookCount: Int,
 )
 
+/** 已软删除的压缩书库子目录（用于设置页还原）。 */
+data class ArchiveDeletedDir(
+    val groupId: String,
+    val dirPath: String,
+    val deletedAt: Long,
+)
+
 data class ArchiveDirListing(
     val dirs: List<ArchiveSubDir>,
     val books: List<ArchiveBookSummary>,

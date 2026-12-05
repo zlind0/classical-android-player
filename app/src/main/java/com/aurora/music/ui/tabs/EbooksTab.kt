@@ -14,10 +14,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -55,6 +55,7 @@ fun EbooksTab(
     onOpenBook: (path: String) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenExport: (path: String) -> Unit,
+    onMessage: (String) -> Unit = {},
     onStartRandomShelf: () -> Unit = {},
     onStartRandomRoot: (rootId: Long, dir: String, title: String) -> Unit = { _, _, _ -> },
     remoteLibraries: List<com.aurora.music.data.cast.RemoteDeviceLibrary> = emptyList(),
@@ -69,25 +70,12 @@ fun EbooksTab(
 ) {
     val container = (LocalContext.current.applicationContext as AuroraApplication).container
     val recents = container.ebookStore.recents.collectAsStateWithLifecycle()
+    val pinnedRecents = container.ebookStore.pinnedRecents.collectAsStateWithLifecycle()
     val recentLimit = container.ebookPrefs.recentLimit.collectAsStateWithLifecycle()
     val roots = container.ebookStore.roots.collectAsStateWithLifecycle()
     val counts = container.ebookStore.counts.collectAsStateWithLifecycle()
     val archiveGroups = container.ebookArchives.groups.collectAsStateWithLifecycle()
     val enabledRoots = roots.value.filter { it.enabled }.sortedBy { it.displayName.lowercase() }
-
-    // 快速扫描书库的书不在 /library/all 里：最近阅读的条目要单独补元信息，
-    // 否则离线缓存/下载按钮拿不到 wire。
-    LaunchedEffect(
-        remoteRecents.map { it.key },
-        remoteLibraries.map { Triple(it.deviceId, it.online, it.cacheOnly) },
-    ) {
-        remoteRecents.groupBy { it.deviceId }.forEach { (deviceId, books) ->
-            val lib = remoteLibraries.firstOrNull { it.deviceId == deviceId }
-            if (lib?.online == true && !lib.cacheOnly) {
-                container.remoteLibrary.requestEbookDetails(deviceId, books.map { it.remotePath })
-            }
-        }
-    }
 
     Column(Modifier.fillMaxSize()) {
         Ios5NavBar(title = "电子书", onSearch = onOpenSearch, showTranslate = false)
@@ -96,49 +84,32 @@ fun EbooksTab(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 16.dp),
         ) {
-            // recents 固定存上限 20 条，这里按用户设置截断（首页仍固定 3 本，互不影响）
-            val recent = recents.value.take(recentLimit.value)
-            val remoteRecent = remoteRecents.take(recentLimit.value)
-            if (recent.isNotEmpty() || remoteRecent.isNotEmpty()) {
+            // 置顶书全部固定在顶部、不占 recentLimit 名额；最近阅读只含本地书与压缩书。
+            val displayRecents = com.aurora.music.data.ebook.EbookRecentsPolicy.displayOrder(
+                pinnedRecents.value,
+                recents.value,
+                recentLimit.value,
+            )
+            if (displayRecents.isNotEmpty()) {
                 item { Ios5SectionTitle("最近阅读") }
-                ios5Rows(recent, key = { it.path }) { _, b ->
+                ios5Rows(displayRecents, key = { it.path }) { _, b ->
                     EbookRow(
                         title = b.displayTitle,
                         subtitle = authorAndProgress(b.author, b.progressPct),
                         coverPath = b.coverPath,
                         accentKey = b.path,
                         onClick = { onOpenBook(b.path) },
+                        pinned = b.isPinned,
                         trailing = {
-                            com.aurora.music.ui.ebook.EbookExportButton(b.path, onOpenExport)
+                            com.aurora.music.ui.ebook.EbookMoreButton(
+                                path = b.path,
+                                onOpenExport = onOpenExport,
+                                onMessage = onMessage,
+                                showPin = true,
+                                pinned = b.isPinned,
+                            )
                         },
                     )
-                }
-                ios5Rows(remoteRecent, key = { it.key }) { _, b ->
-                    val lib = remoteLibraries.firstOrNull { it.deviceId == b.deviceId }
-                    val wire = lib?.ebooks?.firstOrNull { it.path == b.remotePath }
-                    RemoteDownloadSwipeRow(
-                        kind = RemoteDownloadKind.EBOOK,
-                        deviceId = b.deviceId,
-                        remoteKey = b.remotePath,
-                        remoteOnline = lib?.online == true,
-                        onDownload = {
-                            if (lib != null && wire != null) {
-                                container.remoteDownloads.downloadEbook(
-                                    b.deviceId, b.deviceName, lib.baseUrl, wire, b.coverUrl,
-                                    container.remoteLibrary.ebookRootsOf(lib).firstOrNull { it.key == wire.rootKey },
-                                )
-                            }
-                        },
-                    ) {
-                        EbookRow(
-                            title = b.displayTitle,
-                            subtitle = b.deviceName,
-                            coverPath = b.coverUrl,
-                            accentKey = b.key,
-                            remote = true,
-                            onClick = { onOpenRemoteBook(b) },
-                        )
-                    }
                 }
             }
             item { Ios5SectionTitle("书库") }
@@ -268,7 +239,7 @@ fun EbooksTab(
                     }
                 }
             }
-            if (recent.isEmpty() && remoteRecent.isEmpty() && enabledRoots.isEmpty() && archiveGroups.value.isEmpty() && remoteLibraries.all { it.ebookRoots.isEmpty() }) {
+            if (displayRecents.isEmpty() && enabledRoots.isEmpty() && archiveGroups.value.isEmpty() && remoteLibraries.all { it.ebookRoots.isEmpty() }) {
                 item { Ios5Empty("还没有电子书\n请到 设置 → 电子书来源 添加目录并扫描\n也可以用其他应用打开 epub/mobi/azw3 存入默认书架") }
             }
         }
@@ -307,6 +278,7 @@ internal fun EbookRow(
     onClick: () -> Unit,
     trailing: (@Composable () -> Unit)? = null,
     remote: Boolean = false,
+    pinned: Boolean = false,
 ) {
     val available = com.aurora.music.ui.components.LocalRemoteAvailable.current
     ScaledListText {
@@ -320,6 +292,15 @@ internal fun EbookRow(
             if (remote) {
                 com.aurora.music.ui.components.Ios5RemoteStatusIcon()
                 Spacer(Modifier.width(8.dp))
+            }
+            if (pinned) {
+                Icon(
+                    Icons.Filled.PushPin,
+                    "已置顶",
+                    tint = Ios5Colors.IosBlue,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(6.dp))
             }
             Artwork(
                 url = coverPath,
@@ -340,7 +321,6 @@ internal fun EbookRow(
                 }
             }
             trailing?.invoke()
-            Text("›", color = Ios5Colors.TextSecondary.copy(alpha = 0.6f), fontSize = 24.sp, fontWeight = FontWeight.Light)
         }
     }
 }

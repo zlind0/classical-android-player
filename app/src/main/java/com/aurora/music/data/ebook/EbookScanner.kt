@@ -83,6 +83,7 @@ class EbookScanner(
                             blockIndex = prev?.blockIndex ?: 0,
                             charOffset = prev?.charOffset ?: 0,
                             anchorCode = prev?.anchorCode ?: "",
+                            pinnedAt = prev?.pinnedAt ?: 0L,
                         ),
                     )
                 }

@@ -272,6 +272,8 @@ fun EbookCastPage(
     /** 随机阅读：投屏页底部的目录 / 入库 / 随机章节 / 朗读。 */
     onToc: (() -> Unit)? = null,
     onSaveToShelf: (() -> Unit)? = null,
+    saveLabel: String = "入库",
+    saveIcon: ImageVector = Icons.Filled.Download,
     onRandomChapter: (() -> Unit)? = null,
     ttsPlaying: Boolean = false,
     onToggleTts: (() -> Unit)? = null,
@@ -330,6 +332,8 @@ fun EbookCastPage(
                 onNextBook = onNextBook,
                 onToc = onToc,
                 onSaveToShelf = onSaveToShelf,
+                saveLabel = saveLabel,
+                saveIcon = saveIcon,
                 onRandomChapter = onRandomChapter,
                 ttsPlaying = ttsPlaying,
                 onToggleTts = onToggleTts,
@@ -528,6 +532,8 @@ private fun CastRemotePage(
     onNextBook: (() -> Unit)?,
     onToc: (() -> Unit)?,
     onSaveToShelf: (() -> Unit)?,
+    saveLabel: String = "入库",
+    saveIcon: ImageVector = Icons.Filled.Download,
     onRandomChapter: (() -> Unit)?,
     ttsPlaying: Boolean,
     onToggleTts: (() -> Unit)?,
@@ -653,6 +659,8 @@ private fun CastRemotePage(
                 onNextBook = onNextBook,
                 onToc = onToc,
                 onSaveToShelf = onSaveToShelf,
+                saveLabel = saveLabel,
+                saveIcon = saveIcon,
                 onRandomChapter = onRandomChapter,
                 ttsPlaying = ttsPlaying,
                 onToggleTts = onToggleTts,
@@ -783,6 +791,8 @@ private fun CastControlBar(
     onNextBook: (() -> Unit)?,
     onToc: (() -> Unit)?,
     onSaveToShelf: (() -> Unit)?,
+    saveLabel: String = "入库",
+    saveIcon: ImageVector = Icons.Filled.Download,
     onRandomChapter: (() -> Unit)?,
     ttsPlaying: Boolean,
     onToggleTts: (() -> Unit)?,
@@ -906,8 +916,8 @@ private fun CastControlBar(
                 }
                 if (onSaveToShelf != null) {
                     CastActionKey(
-                        icon = Icons.Filled.Download,
-                        label = "入库",
+                        icon = saveIcon,
+                        label = saveLabel,
                         modifier = Modifier.weight(1f),
                         onClick = onSaveToShelf,
                     )

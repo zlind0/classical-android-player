@@ -15,6 +15,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -669,19 +673,54 @@ fun RandomReaderScreen(
     val nextBook = state.next
 
     val isArchiveFeed = localSpec?.archiveGroupId?.isNotBlank() == true
+    val archiveFavorites by container.ebookArchives.favorites.collectAsStateWithLifecycle()
+    val archiveFavorited = isArchiveFeed && currentBook.path in archiveFavorites
     val currentFeed = FeedReaderUi(
         bookTitle = currentBook.title,
+        saveLabel = if (isArchiveFeed) {
+            if (archiveFavorited) "已收藏" else "收藏"
+        } else {
+            "入库"
+        },
+        saveIcon = if (isArchiveFeed) {
+            if (archiveFavorited) Icons.Filled.Star else Icons.Outlined.StarBorder
+        } else {
+            Icons.Filled.Download
+        },
         onSaveToShelf = {
             val (c, b, ch) = currentPosition(currentBook)
             scope.launch {
-                val ok = manager.saveToShelf(deviceId, currentBook, c, b, ch)
-                showToast(
-                    when {
-                        !ok -> "保存失败"
-                        isArchiveFeed -> "已加入最近阅读（含当前进度）"
-                        else -> "已存入默认书架（含当前进度）"
-                    },
-                )
+                if (isArchiveFeed) {
+                    val wasFavorite = currentBook.path in container.ebookArchives.favorites.value
+                    val now = container.ebookArchives.toggleFavorite(currentBook.path)
+                    if (now) {
+                        val summary = container.ebookArchives.resolveBook(currentBook.path)?.second
+                        if (summary != null) {
+                            container.ebookStore.ensureArchiveBookProgressRow(summary)
+                            runCatching {
+                                container.ebookStore.saveTtsPosSync(
+                                    currentBook.path,
+                                    c.coerceAtLeast(0),
+                                    b.coerceAtLeast(0),
+                                    ch.coerceAtLeast(0),
+                                )
+                            }
+                        }
+                        showToast("已收藏（含当前进度）")
+                    } else if (wasFavorite) {
+                        showToast("已取消收藏")
+                    } else {
+                        showToast("收藏失败")
+                    }
+                } else {
+                    val ok = manager.saveToShelf(deviceId, currentBook, c, b, ch)
+                    showToast(
+                        when {
+                            !ok -> "保存失败"
+                            else -> "已存入默认书架（含当前进度）"
+                        },
+                    )
+                }
             }
         },
         onToc = { tocOpen = true },
@@ -931,6 +970,8 @@ fun RandomReaderScreen(
                 onNextBook = { switchBook(1, autoRead = tts.playing.value) },
                 onToc = { tocOpen = true },
                 onSaveToShelf = if (currentFeed.showSaveToShelf) currentFeed.onSaveToShelf else null,
+                saveLabel = currentFeed.saveLabel,
+                saveIcon = currentFeed.saveIcon,
                 onRandomChapter = ::switchChapter,
                 ttsPlaying = ttsPlaying,
                 onToggleTts = ::toggleTts,

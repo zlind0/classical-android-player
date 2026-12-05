@@ -931,6 +931,7 @@ fun Ios5App() {
                                         onOpenBook = { p -> openReader(p) },
                                         onPlayAudiobook = { playAudiobook(it) },
                                         onOpenExport = { p -> tabNav.push(Ios5Routes.ebookExport(p)) },
+                                        onMessage = { confirm(it) },
                                         remoteEbookRecents = visibleRemoteEbookRecents,
                                         remoteAbookRecents = visibleRemoteAbookRecents,
                                         onOpenRemoteBook = { openRemoteBook(it) },
@@ -976,6 +977,7 @@ fun Ios5App() {
                                         onOpenBook = { p -> openReader(p) },
                                         onOpenSearch = { tabNav.push(Ios5Routes.EBOOK_SEARCH) },
                                         onOpenExport = { p -> tabNav.push(Ios5Routes.ebookExport(p)) },
+                                        onMessage = { confirm(it) },
                                         onStartRandomShelf = {
                                             openLocalRandomReader(
                                                 key = "shelf",
@@ -1056,6 +1058,7 @@ fun Ios5App() {
                                         },
                                         onOpenBook = { p -> openReader(p) },
                                         onOpenExport = { p -> tabNav.push(Ios5Routes.ebookExport(p)) },
+                                        onMessage = { confirm(it) },
                                         onStartRandomDir = { dir, _ ->
                                             openLocalRandomReader(
                                                 key = "root:$rootId:$dir",
@@ -1073,6 +1076,7 @@ fun Ios5App() {
                                         onBack = { tabNav.pop() },
                                         onOpenBook = { p -> openReader(p) },
                                         onOpenExport = { p -> tabNav.push(Ios5Routes.ebookExport(p)) },
+                                        onMessage = { confirm(it) },
                                     )
                                 }
                                 "ios5_remote_ebook_lib" -> {
@@ -1099,6 +1103,7 @@ fun Ios5App() {
                                             openRemoteDirRandomReader(d, rk, key, paths)
                                         },
                                         onMessage = { confirm(it) },
+                                        onOpenExport = { p -> tabNav.push(Ios5Routes.ebookExport(p)) },
                                     )
                                 }
                                 "ios5_archive_ebook_lib" -> {
@@ -1120,6 +1125,8 @@ fun Ios5App() {
                                         onStartRandom = { gid, dp ->
                                             openArchiveRandomReader(gid, dp)
                                         },
+                                        onOpenExport = { p -> tabNav.push(Ios5Routes.ebookExport(p)) },
+                                        onMessage = { confirm(it) },
                                     )
                                 }
                                 "ebook_export" -> {
@@ -1718,6 +1725,7 @@ fun Ios5App() {
                                         onOpenBook = { p -> openReader(p) },
                                         onPlayAudiobook = { playAudiobook(it) },
                                         onOpenExport = { p -> tabNav.push(Ios5Routes.ebookExport(p)) },
+                                        onMessage = { confirm(it) },
                                         remoteEbookRecents = visibleRemoteEbookRecents,
                                         remoteAbookRecents = visibleRemoteAbookRecents,
                                         onOpenRemoteBook = { openRemoteBook(it) },

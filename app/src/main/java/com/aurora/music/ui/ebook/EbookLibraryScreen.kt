@@ -69,6 +69,7 @@ fun EbookLibraryScreen(
     onOpenDir: (dir: String, title: String) -> Unit,
     onOpenBook: (path: String) -> Unit,
     onOpenExport: (path: String) -> Unit,
+    onMessage: (String) -> Unit = {},
     onStartRandomDir: (dir: String, title: String) -> Unit = { _, _ -> },
     confirm: (String) -> Unit,
 ) {
@@ -152,7 +153,7 @@ fun EbookLibraryScreen(
                                 coverPath = b.coverPath,
                                 accentKey = b.path,
                                 onClick = { onOpenBook(b.path) },
-                                trailing = { EbookExportButton(b.path, onOpenExport) },
+                                trailing = { EbookMoreButton(b.path, onOpenExport, onMessage) },
                             )
                         }
                     }
@@ -224,7 +225,7 @@ fun EbookLibraryScreen(
                                     coverPath = b.coverPath,
                                     accentKey = b.path,
                                     onClick = { onOpenBook(b.path) },
-                                    trailing = { EbookExportButton(b.path, onOpenExport) },
+                                    trailing = { EbookMoreButton(b.path, onOpenExport, onMessage) },
                                 )
                             }
                         }
@@ -283,6 +284,7 @@ fun EbookSearchScreen(
     onBack: () -> Unit,
     onOpenBook: (path: String) -> Unit,
     onOpenExport: (path: String) -> Unit,
+    onMessage: (String) -> Unit = {},
 ) {
     val container = (LocalContext.current.applicationContext as AuroraApplication).container
     var query by com.aurora.music.ui.rememberEntryStringState("query")
@@ -330,7 +332,7 @@ fun EbookSearchScreen(
                                 coverPath = b.coverPath,
                                 accentKey = b.path,
                                 onClick = { onOpenBook(b.path) },
-                                trailing = { EbookExportButton(b.path, onOpenExport) },
+                                trailing = { EbookMoreButton(b.path, onOpenExport, onMessage) },
                             )
                         }
                     }

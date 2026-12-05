@@ -115,6 +115,7 @@ fun RemoteEbookLibraryScreen(
     ) -> Unit = { _, _, _, _ -> },
     /** 随机书库保存/删除本地副本后的提示。 */
     onMessage: (String) -> Unit = {},
+    onOpenExport: (path: String) -> Unit = {},
 ) {
     val container = (LocalContext.current.applicationContext as AuroraApplication).container
     val scope = rememberCoroutineScope()
@@ -353,6 +354,8 @@ fun RemoteEbookLibraryScreen(
                             onOpen = { onOpenRandomBook(b, rootKey) },
                             onSave = { saveRandomCopy(b, batchKey) },
                             onDelete = { deleteRandomCopy(b, batchKey) },
+                            onOpenExport = onOpenExport,
+                            onMessage = onMessage,
                         )
                     }
                 }
@@ -545,6 +548,8 @@ fun RemoteEbookLibraryScreen(
                             },
                             onSave = { saveRandomCopy(b, batchKey) },
                             onDelete = { deleteRandomCopy(b, batchKey) },
+                            onOpenExport = onOpenExport,
+                            onMessage = onMessage,
                         )
                     }
                 } else if (!randomMode && dirs.isNotEmpty()) {
@@ -567,6 +572,8 @@ fun RemoteEbookLibraryScreen(
                             onOpen = { onOpenRandomBook(b, rootKey) },
                             onSave = { saveRandomCopy(b, batchKey) },
                             onDelete = { deleteRandomCopy(b, batchKey) },
+                            onOpenExport = onOpenExport,
+                            onMessage = onMessage,
                         )
                     }
                 }
@@ -738,6 +745,8 @@ private fun BookRow(
     onOpen: () -> Unit,
     onSave: () -> Unit,
     onDelete: () -> Unit,
+    onOpenExport: (String) -> Unit = {},
+    onMessage: (String) -> Unit = {},
 ) {
     val container = (LocalContext.current.applicationContext as AuroraApplication).container
     val downloads = container.remoteDownloads
@@ -774,6 +783,14 @@ private fun BookRow(
                         accentKey = book.key,
                         remote = true,
                         onClick = onOpen,
+                        trailing = {
+                            EbookMoreButton(
+                                path = book.localPath.ifBlank { book.remotePath },
+                                onOpenExport = onOpenExport,
+                                onMessage = onMessage,
+                                remoteEntry = book,
+                            )
+                        },
                     )
                 }
             }
@@ -803,6 +820,14 @@ private fun BookRow(
                 accentKey = book.key,
                 remote = true,
                 onClick = onOpen,
+                trailing = {
+                    EbookMoreButton(
+                        path = book.localPath.ifBlank { book.remotePath },
+                        onOpenExport = onOpenExport,
+                        onMessage = onMessage,
+                        remoteEntry = book,
+                    )
+                },
             )
         }
     }

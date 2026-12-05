@@ -9,7 +9,11 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.aurora.music.AuroraApplication
+import com.aurora.music.data.ebook.EbookFormat
 import com.aurora.music.data.ebook.EpubParser
+import com.aurora.music.data.ebook.MobiParser
+import com.aurora.music.data.ebook.ebookFormatOf
+import com.aurora.music.data.ebook.archive.isArchiveBookPath
 import com.aurora.music.data.ebook.export.EbookExportRunner
 import com.aurora.music.data.ebook.export.EbookExportService
 import com.aurora.music.data.ebook.export.ExportSegment
@@ -93,15 +97,30 @@ class EbookExportViewModel(app: Application) : AndroidViewModel(app) {
         parseError = null
         viewModelScope.launch(Dispatchers.IO) {
             try {
+                val archive = isArchiveBookPath(path)
                 val file = File(path)
-                require(file.isFile && file.canRead()) { "电子书文件不可读" }
-                val meta = EpubParser.parseMeta(file)
-                val book = EpubParser.parseFull(file)
+                if (!archive) require(file.isFile && file.canRead()) { "电子书文件不可读" }
+                val book = when {
+                    archive -> container().ebookArchives.materializeFullBook(path)
+                    ebookFormatOf(path) == EbookFormat.EPUB -> EpubParser.parseFull(file)
+                    ebookFormatOf(path) == EbookFormat.MOBI ||
+                        ebookFormatOf(path) == EbookFormat.AZW ||
+                        ebookFormatOf(path) == EbookFormat.AZW3 -> MobiParser.parseFull(file)
+                    else -> null
+                } ?: throw IllegalStateException("无法解析这本书")
+                val meta = if (!archive && ebookFormatOf(path) == EbookFormat.EPUB) {
+                    EpubParser.parseMeta(file)
+                } else {
+                    EpubParser.Meta("", "", null)
+                }
                 val segs = com.aurora.music.data.ebook.export.segmentEbook(book)
                 if (segs.isEmpty()) throw IllegalStateException("本书解析不到可朗读内容")
-                val title = book.title.ifBlank { meta.title }.ifBlank {
+                val fallbackTitle = if (archive) {
+                    container().ebookStore.bookByPath(path)?.displayTitle.orEmpty()
+                } else {
                     file.name.substringBeforeLast('.')
                 }
+                val title = book.title.ifBlank { meta.title }.ifBlank { fallbackTitle }
                 withContext(Dispatchers.Main) {
                     bookTitle = title
                     bookAuthor = book.author.ifBlank { meta.author }

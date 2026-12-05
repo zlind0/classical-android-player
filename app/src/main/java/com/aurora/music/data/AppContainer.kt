@@ -116,7 +116,11 @@ class AppContainer(context: Context) {
     // 电子书栈：独立 Room 库 + 仓库 + 扫描器 + 阅读偏好
     private val ebookDb: com.aurora.music.data.ebook.EbookDb = Room.databaseBuilder(
         appContext, com.aurora.music.data.ebook.EbookDb::class.java, "ebook_library.db",
-    ).addMigrations(com.aurora.music.data.ebook.EBOOK_DB_MIGRATION_3_4)
+    ).addMigrations(
+        com.aurora.music.data.ebook.EBOOK_DB_MIGRATION_3_4,
+        com.aurora.music.data.ebook.EBOOK_DB_MIGRATION_4_5,
+        com.aurora.music.data.ebook.EBOOK_DB_MIGRATION_5_6,
+    )
         .fallbackToDestructiveMigration().build()
     val ebookStore = com.aurora.music.data.ebook.EbookStore(appContext, ebookDb.ebookDao())
     val ebookArchives = com.aurora.music.data.ebook.archive.EbookArchiveManager(appContext, ebookDb.ebookDao())
@@ -167,6 +171,15 @@ class AppContainer(context: Context) {
         relay = relayService,
         networkChanges = networkGeneration,
         ebookStore = ebookStore,
+    )
+
+    /** 电子书分享：本地原文件 / 压缩书合成 EPUB / 云端书下载后分享。 */
+    val ebookShare = com.aurora.music.data.ebook.EbookShareManager(
+        appContext,
+        ebookStore,
+        ebookArchives,
+        remoteLibrary,
+        remoteDownloads,
     )
 
     /** 随机阅读：服务端保持 3 本随机书，客户端按章取正文（只读，不入本地书库）。 */

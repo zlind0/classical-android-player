@@ -71,6 +71,7 @@ fun HomeTab(
     onOpenBook: (path: String) -> Unit,
     onPlayAudiobook: (bookId: String) -> Unit,
     onOpenExport: (path: String) -> Unit,
+    onMessage: (String) -> Unit = {},
     remoteEbookRecents: List<com.aurora.music.data.cast.RemoteEbookEntry> = emptyList(),
     remoteAbookRecents: List<com.aurora.music.data.cast.RemoteAudiobookEntry> = emptyList(),
     onOpenRemoteBook: (com.aurora.music.data.cast.RemoteEbookEntry) -> Unit = {},
@@ -78,6 +79,7 @@ fun HomeTab(
 ) {
     val container = (androidx.compose.ui.platform.LocalContext.current.applicationContext as AuroraApplication).container
     val ebookRecents by container.ebookStore.recents.collectAsStateWithLifecycle()
+    val ebookPinned by container.ebookStore.pinnedRecents.collectAsStateWithLifecycle()
     val abookRecents by container.audiobookStore.recents.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
         Ios5NavBar(title = "首页")
@@ -108,10 +110,13 @@ fun HomeTab(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 16.dp),
         ) {
-            // 最近读过的 3 本电子书（电子书 Tab 最近阅读同款行）
-            val recentBooks = ebookRecents.take(3)
-            val remoteBooks = remoteEbookRecents.take(3)
-            if (recentBooks.isNotEmpty() || remoteBooks.isNotEmpty()) {
+            // 最近读过的 3 本电子书（置顶书固定在最上，不占 3 本名额；不显示任何云端书）
+            val recentBooks = com.aurora.music.data.ebook.EbookRecentsPolicy.displayOrder(
+                ebookPinned,
+                ebookRecents,
+                3,
+            )
+            if (recentBooks.isNotEmpty()) {
                 item { Ios5SectionTitle("最近阅读") }
                 ios5Rows(recentBooks, key = { it.path }) { _, b ->
                     EbookRow(
@@ -120,37 +125,17 @@ fun HomeTab(
                         coverPath = b.coverPath,
                         accentKey = b.path,
                         onClick = { onOpenBook(b.path) },
+                        pinned = b.isPinned,
                         trailing = {
-                            com.aurora.music.ui.ebook.EbookExportButton(b.path, onOpenExport)
+                            com.aurora.music.ui.ebook.EbookMoreButton(
+                                path = b.path,
+                                onOpenExport = onOpenExport,
+                                onMessage = onMessage,
+                                showPin = true,
+                                pinned = b.isPinned,
+                            )
                         },
                     )
-                }
-                ios5Rows(remoteBooks, key = { it.key }) { _, b ->
-                    val lib = container.remoteLibrary.libraries.value.firstOrNull { it.deviceId == b.deviceId }
-                    val wire = lib?.ebooks?.firstOrNull { it.path == b.remotePath }
-                    RemoteDownloadSwipeRow(
-                        kind = RemoteDownloadKind.EBOOK,
-                        deviceId = b.deviceId,
-                        remoteKey = b.remotePath,
-                        remoteOnline = lib?.online == true,
-                        onDownload = {
-                            if (lib != null && wire != null) {
-                                container.remoteDownloads.downloadEbook(
-                                    b.deviceId, b.deviceName, lib.baseUrl, wire, b.coverUrl,
-                                    container.remoteLibrary.ebookRootsOf(lib).firstOrNull { it.key == wire.rootKey },
-                                )
-                            }
-                        },
-                    ) {
-                        EbookRow(
-                            title = b.displayTitle,
-                            subtitle = b.deviceName,
-                            coverPath = b.coverUrl,
-                            accentKey = b.key,
-                            remote = true,
-                            onClick = { onOpenRemoteBook(b) },
-                        )
-                    }
                 }
             }
             // 最近听的 3 本有声书（点行整本续播）
@@ -254,7 +239,7 @@ fun HomeTab(
                     )
                 }
             }
-            if (d.newReleases.isEmpty() && d.playlists.isEmpty() && d.artists.isEmpty() && d.starred.isEmpty() && d.recentlyPlayed.isEmpty() && recentBooks.isEmpty() && recentAbooks.isEmpty() && remoteBooks.isEmpty() && remoteAbooks.isEmpty()) {
+            if (d.newReleases.isEmpty() && d.playlists.isEmpty() && d.artists.isEmpty() && d.starred.isEmpty() && d.recentlyPlayed.isEmpty() && recentBooks.isEmpty() && recentAbooks.isEmpty() && remoteAbooks.isEmpty()) {
                 item { Ios5Empty("资料库是空的\n请到 设置 → 音乐来源 添加目录并扫描") }
             }
         }

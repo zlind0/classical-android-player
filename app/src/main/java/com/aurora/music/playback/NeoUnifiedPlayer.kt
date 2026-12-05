@@ -112,8 +112,7 @@ class NeoUnifiedPlayer(
             }
         }
         scope.launch {
-            container.ebookStore.recents.collect { recents ->
-                val top = recents.firstOrNull()
+            container.ebookStore.latestRead.collect { top ->
                 bookCover = top?.coverPath.orEmpty()
                 if (tts.bookTitle.value.isBlank()) bookTitle = top?.displayTitle.orEmpty()
                 publish()

@@ -192,6 +192,9 @@ internal fun themeOf(t: EbookTheme): ReaderTheme = when (t) {
 internal data class FeedReaderUi(
     val bookTitle: String,
     val onSaveToShelf: () -> Unit,
+    /** 底栏保存动作的文案/图标：压缩书随机阅读显示「收藏」，远程 NAS 仍为「入库」。 */
+    val saveLabel: String = "入库",
+    val saveIcon: ImageVector = Icons.Filled.Download,
     /** 随机阅读的目录：只跳章节，不写本地书架进度。 */
     val onToc: () -> Unit = {},
     /** 本地/设备间的书不需要“入库”，只有远程 NAS 的随机书需要。 */
@@ -1316,9 +1319,9 @@ internal fun ReaderBody(
                 },
                 tocLabel = "目录",
                 tocIcon = Icons.AutoMirrored.Filled.List,
-                // 远程 NAS 随机书仍保留“入库”；本地/设备间书已在库里，不显示。
-                extraLabel = if (feed?.showSaveToShelf == true) "入库" else null,
-                extraIcon = Icons.Filled.Download,
+                // 远程 NAS 随机书仍保留“入库”；压缩书随机阅读显示“收藏/已收藏”。
+                extraLabel = if (feed?.showSaveToShelf == true) feed.saveLabel else null,
+                extraIcon = feed?.saveIcon ?: Icons.Filled.Download,
                 onExtra = { feed?.onSaveToShelf?.invoke() },
                 showMusic = true,
                 showCast = true,
