@@ -43,6 +43,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Book
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Headset
 import androidx.compose.material.icons.filled.Home
@@ -764,6 +766,58 @@ fun Ios5SectionTitle(text: String) {
             ),
         ),
     )
+}
+
+/**
+ * 可折叠的二级分组标题：整行可点，右侧带数量与展开/收起箭头。
+ * 收起时只留标题，展开后由调用方把子项追加到列表里。
+ */
+@Composable
+fun Ios5CollapsibleSectionTitle(
+    text: String,
+    expanded: Boolean,
+    count: String = "",
+    onToggle: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth()
+            .clickable(onClick = onToggle)
+            .padding(start = 20.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text,
+            color = Ios5Colors.TableHeaderInk,
+            fontSize = Ios5Type.SectionTitle,
+            fontWeight = FontWeight.Bold,
+            fontFamily = Ios5Sans,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+            style = androidx.compose.ui.text.TextStyle(
+                shadow = androidx.compose.ui.graphics.Shadow(
+                    color = Color.White.copy(alpha = 0.85f),
+                    offset = Offset(0f, 1f),
+                ),
+            ),
+        )
+        if (count.isNotBlank()) {
+            Text(
+                count,
+                color = Ios5Colors.TableHeaderInk,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = Ios5Sans,
+            )
+            Spacer(Modifier.width(6.dp))
+        }
+        Icon(
+            if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+            contentDescription = if (expanded) "收起" else "展开",
+            tint = Ios5Colors.TableHeaderInk,
+            modifier = Modifier.size(20.dp),
+        )
+    }
 }
 
 data class Ios5HeaderAction(

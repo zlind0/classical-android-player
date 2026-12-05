@@ -464,7 +464,10 @@ fun EbookReaderScreen(bookPath: String, onClose: () -> Unit) {
             onOpenCast = { castOpen = true },
             castActive = castActive,
             chapterLoader = if (isArchive) { ci -> container.ebookArchives.loadChapter(bookPath, ci)?.blocks } else null,
-            persistPageCache = !isArchive,
+            // 归档书也落盘分页断点：冷进程每次重排一本 1MB 的书要 20s+。
+            // 缓存目录与本地书相同（files/ebook_cache/<contentHash>），
+            // 由 CacheCategory.EBOOK_PARSE 的 LRU/TTL 统一淘汰。
+            persistPageCache = true,
             onBookStarted = { playerVM.onBookStartedFromApp() },
         )
 
@@ -608,7 +611,7 @@ internal fun ReaderBody(
     chapterLoader: (suspend (Int) -> List<EbookBlock>?)? = null,
     /** false = 不写本地分页缓存/进度库（随机阅读）。 */
     persistPages: Boolean = true,
-    /** false = 不落盘分页断点 JSON（归档书与随机阅读均走纯内存分页缓存，保证零临时文件）。 */
+    /** false = 不落盘分页断点 JSON（随机阅读）；归档书与本地书一样落盘，共用 ebook_cache 的 LRU。 */
     persistPageCache: Boolean = persistPages,
     /** 前后盲预排章数；随机阅读传 0，只排当前章。 */
     prefetchChapters: Int = PREFETCH_CHAPTERS,

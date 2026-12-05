@@ -51,6 +51,7 @@ import com.aurora.music.ui.components.LocalRemoteOpenProgress
 import com.aurora.music.ui.components.LocalRemoteRelay
 import com.aurora.music.ui.components.RemoteDownloadSwipeRow
 import com.aurora.music.ui.ios5.Ios5Cell
+import com.aurora.music.ui.ios5.Ios5CollapsibleSectionTitle
 import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5Empty
 import com.aurora.music.ui.ios5.Ios5GlossButton
@@ -225,6 +226,7 @@ fun RemoteEbookLibraryScreen(
         var query by com.aurora.music.ui.rememberEntryStringState("query")
         var searchSeed by com.aurora.music.ui.rememberEntryIntState("search_seed")
         var searchExpanded by com.aurora.music.ui.rememberEntryBooleanState("search_expanded")
+        var archivesExpanded by com.aurora.music.ui.rememberEntryBooleanState("archives_expanded")
         var remoteSearchResults by remember(deviceId, rootKey) {
             mutableStateOf<List<RemoteEbookEntry>>(emptyList())
         }
@@ -455,61 +457,6 @@ fun RemoteEbookLibraryScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 16.dp),
             ) {
-                if (hasArchivesBanner) {
-                    item(key = "archive-header-${root.key}") {
-                        Ios5SectionTitle("离线压缩包（.podbooks.db）")
-                    }
-                    item(key = "archive-summary-${root.key}") {
-                        val allDone = archives.all { it.id in downloadedShardIds }
-                        val anyDownloading = archives.any { archiveDownloads[it.id]?.downloading == true }
-                        val totalBytes = archives.sumOf { it.sizeBytes }
-                        val totalBooks = archives.sumOf { it.readableBooks.coerceAtLeast(it.bookCount) }
-                        Ios5Cell(
-                            title = "${archives.size} 个分片 · 共 $totalBooks 本",
-                            subtitle = "总计 ${formatRemoteArchiveSize(totalBytes)} · 下载后支持完全离线阅读与随机取书",
-                            showChevron = false,
-                            onClick = {},
-                            trailing = {
-                                when {
-                                    allDone -> Text(
-                                        "已全部缓存",
-                                        color = Ios5Colors.IosBlue,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                    online && !anyDownloading -> Ios5SmallButton(
-                                        text = "全部缓存",
-                                        onClick = {
-                                            downloads.downloadAllEbookArchives(
-                                                lib.deviceId,
-                                                lib.baseUrl,
-                                                archives.filter { it.id !in downloadedShardIds },
-                                            )
-                                        },
-                                    )
-                                    anyDownloading -> Text(
-                                        "下载中",
-                                        color = Ios5Colors.IosBlue,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    )
-                                }
-                            },
-                        )
-                    }
-                    ios5Rows(archives, key = { "arch:${it.id}" }) { _, arch ->
-                        val isCached = arch.id in downloadedShardIds
-                        val st = archiveDownloads[arch.id]
-                        RemoteArchiveShardRow(
-                            shard = arch,
-                            cached = isCached,
-                            state = st,
-                            online = online,
-                            onDownload = { downloads.downloadEbookArchiveShard(lib.deviceId, lib.baseUrl, arch) },
-                            onCancel = { downloads.cancelEbookArchiveDownload(arch.id) },
-                        )
-                    }
-                }
                 if (randomMode && !online) {
                     item { Ios5Empty("设备离线：随机书库需要在线连接") }
                 }
@@ -633,6 +580,70 @@ fun RemoteEbookLibraryScreen(
                             subtitle = "$visible 本",
                             onClick = { openedHistoryAt = batch.createdAt },
                         )
+                    }
+                }
+
+                // 离线压缩包放在页面最下方，收进可折叠的二级菜单，默认收起。
+                if (hasArchivesBanner) {
+                    item(key = "archive-header-${root.key}") {
+                        Ios5CollapsibleSectionTitle(
+                            text = "离线压缩包（.podbooks.db）",
+                            expanded = archivesExpanded,
+                            count = "${archives.size} 个分片",
+                            onToggle = { archivesExpanded = !archivesExpanded },
+                        )
+                    }
+                    if (archivesExpanded) {
+                        item(key = "archive-summary-${root.key}") {
+                            val allDone = archives.all { it.id in downloadedShardIds }
+                            val anyDownloading = archives.any { archiveDownloads[it.id]?.downloading == true }
+                            val totalBytes = archives.sumOf { it.sizeBytes }
+                            val totalBooks = archives.sumOf { it.readableBooks.coerceAtLeast(it.bookCount) }
+                            Ios5Cell(
+                                title = "${archives.size} 个分片 · 共 $totalBooks 本",
+                                subtitle = "总计 ${formatRemoteArchiveSize(totalBytes)} · 下载后支持完全离线阅读与随机取书",
+                                showChevron = false,
+                                onClick = {},
+                                trailing = {
+                                    when {
+                                        allDone -> Text(
+                                            "已全部缓存",
+                                            color = Ios5Colors.IosBlue,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        online && !anyDownloading -> Ios5SmallButton(
+                                            text = "全部缓存",
+                                            onClick = {
+                                                downloads.downloadAllEbookArchives(
+                                                    lib.deviceId,
+                                                    lib.baseUrl,
+                                                    archives.filter { it.id !in downloadedShardIds },
+                                                )
+                                            },
+                                        )
+                                        anyDownloading -> Text(
+                                            "下载中",
+                                            color = Ios5Colors.IosBlue,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                },
+                            )
+                        }
+                        ios5Rows(archives, key = { "arch:${it.id}" }) { _, arch ->
+                            val isCached = arch.id in downloadedShardIds
+                            val st = archiveDownloads[arch.id]
+                            RemoteArchiveShardRow(
+                                shard = arch,
+                                cached = isCached,
+                                state = st,
+                                online = online,
+                                onDownload = { downloads.downloadEbookArchiveShard(lib.deviceId, lib.baseUrl, arch) },
+                                onCancel = { downloads.cancelEbookArchiveDownload(arch.id) },
+                            )
+                        }
                     }
                 }
             }

@@ -497,9 +497,11 @@ fun rememberPageWindow(
         if (key == null) return@LaunchedEffect
         cacheKey = key
         if (!persistPages) return@LaunchedEffect
-        val md5 = store.md5Of(bookPath)
+        // 本地书 DB 没 md5 时会整文件算 MD5；断点 JSON 也可能很大（归档书现在也落盘）。
+        // 两件事都放 IO，别在首帧前占主线程。
+        val md5 = withContext(Dispatchers.IO) { store.md5Of(bookPath) }
         bookMd5 = md5
-        val cached = store.loadPageBreaks(md5, key)
+        val cached = withContext(Dispatchers.IO) { store.loadPageBreaks(md5, key) }
         if (!cached.isNullOrEmpty()) {
             val m = pagesFromCache(cached).filterValues { ps -> ps.any { it.isNotEmpty() } }
             cacheBase = m
@@ -526,7 +528,16 @@ fun rememberPageWindow(
         if (blocks.isEmpty()) return false
         if (chapterLoader != null) win.chapterBlocks[ci] = blocks
         val paginator = ChapterPaginator(measurer, density, widthPx, heightPx, prefs.fontSizeSp, fontFamily)
-        val nb = runCatching { paginator.paginate(blocks) }.getOrDefault(emptyList())
+        // 分页本身会按 block 检查协程取消：返回键/离开阅读页时立刻中断，
+        // 不再等一整章排完；取消异常必须原样抛出，绝不能把半章结果落盘。
+        val nb = try {
+            paginator.paginate(blocks)
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            EbookDebugLog.log("WINDOW paginate ch=$ci failed: $e")
+            emptyList()
+        }
         EbookDebugLog.log("WINDOW paginate ch=$ci h=$heightPx pages=${nb.size}")
         if (nb.isNotEmpty()) {
             win.breaks[ci] = nb
@@ -538,7 +549,9 @@ fun rememberPageWindow(
                 // 全书 JSON 序列化 + 文件写挪到 IO：连续预排多章时主线程不卡手势
                 saveMutex.withLock {
                     val payload = pagesToCache(cacheBase + win.breaks)
-                    val md5 = bookMd5.ifBlank { store.md5Of(bookPath).also { bookMd5 = it } }
+                    val md5 = bookMd5.ifBlank {
+                        withContext(Dispatchers.IO) { store.md5Of(bookPath) }.also { bookMd5 = it }
+                    }
                     withContext(Dispatchers.IO) { store.savePageBreaks(md5, k, payload) }
                 }
             }
@@ -581,8 +594,15 @@ fun rememberPageWindow(
         val need = (known + center.chapter + ahead + behind + near)
             .filter { it in book.chapters.indices && !hasPages(win.breaks, it) }
             .sortedBy { kotlin.math.abs(it - center.chapter) }
-        for (n in need) {
+        // 首屏优先：当前章已经有页（缓存命中/上一轮刚排完）时，这一轮只是预排，
+        // 先等一帧把正文真正画出来，再开始占主线程。
+        if (need.isNotEmpty() && hasPages(win.breaks, center.chapter)) {
+            androidx.compose.runtime.withFrameNanos { }
+        }
+        for ((idx, n) in need.withIndex()) {
             paginateOne(n)
+            // 首章（通常是当前章）排完后同样先让一帧落地，别让下一章立刻接上。
+            if (idx == 0) androidx.compose.runtime.withFrameNanos { }
             // 每章让出主线程：大书首开不卡手势（TextMeasurer 必须主线程，只能协作式）
             kotlinx.coroutines.yield()
         }

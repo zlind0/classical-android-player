@@ -4,16 +4,21 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
 import com.aurora.music.data.ebook.EbookBlock
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.yield
 
-// 章节内分：用 TextMeasurer 按真实行高把块切成恰好一屏的页。
+// 章节内分：整块只 layout 一次，再按真实行高把行切到页。
+// 旧实现每页都 measure 整段 + 二分找断点（O(页数 × log 字数) 次 measure）。
+// 每次 TextMeasurer.measure 都会新建 TextPaint；在 MIUI 上还会重新扫 TTF、
+// 重建 minikin FontCollection（profile 里占 ~30% CPU），单章要 5s+。
+// 现在 measure 次数降到 O(块数)，断点直接取 TextLayoutResult 的行首/行尾。
 // 结果只含 (blockIndex, startChar, endChar)，可 JSON 落盘，下次同字号/字体/屏宽直接读。
-// v1 不做跨章预排：只排当前章（及缓存命中时整本），大书首开不卡。
 
 data class PageSlice(val block: Int, val start: Int, val end: Int)
 
@@ -43,7 +48,10 @@ class ChapterPaginator(
     private val baseFontSp: Float,
     private val fontFamily: FontFamily,
 ) {
-    private fun styleFor(level: Int): TextStyle {
+    // 同一章里同 level 的块非常多，样式只建一次；避免每个 block 都分配新 TextStyle。
+    private val styles = HashMap<Int, TextStyle>()
+
+    private fun styleFor(level: Int): TextStyle = styles.getOrPut(level) {
         val mult = when (level) {
             1 -> 1.45f
             2 -> 1.28f
@@ -51,7 +59,7 @@ class ChapterPaginator(
             4, 5, 6 -> 1.08f
             else -> 1f
         }
-        return TextStyle(
+        TextStyle(
             fontSize = (baseFontSp * mult).sp,
             lineHeight = (baseFontSp * mult * 1.55f).sp,
             fontFamily = fontFamily,
@@ -67,21 +75,17 @@ class ChapterPaginator(
         (if (level in 1..6) baseFontSp * 0.45f else baseFontSp * 0.55f).sp.toPx().toInt()
     }
 
-    private fun measureHeight(text: String, style: TextStyle): Int {
-        if (text.isEmpty()) return 0
-        val r = measurer.measure(
-            text = AnnotatedString(text),
-            style = style,
-            constraints = Constraints(maxWidth = widthPx),
-            // 与 PageView 保持一致：Visible 在 API 29 上会触发整页文字不绘制的问题。
-            // 这里 maxHeight 无界，Clip 不会截断，仍能测出完整高度。
-            overflow = TextOverflow.Clip,
-            maxLines = Int.MAX_VALUE,
-        )
-        return r.size.height
-    }
-
-    fun paginate(blocks: List<EbookBlock>): List<List<PageSlice>> {
+    /**
+     * 把一章切成页。
+     *
+     * 每个 block 只做一次 measure（旧实现每页一次 + 二分十几次），
+     * 然后按 [androidx.compose.ui.text.TextLayoutResult] 的 lineTop/lineBottom
+     * 找出当前页能放下的行，断点取 getLineStart/getLineEnd。
+     *
+     * 每 8 个 block / 每个换页点检查一次协程取消：返回键/离开阅读页时可以立刻中断，
+     * 不会再把一整章排完才响应。取消时抛 CancellationException，调用方不会落盘半章。
+     */
+    suspend fun paginate(blocks: List<EbookBlock>): List<List<PageSlice>> {
         val pages = mutableListOf<MutableList<PageSlice>>()
         var cur = mutableListOf<PageSlice>()
         var used = 0
@@ -92,63 +96,79 @@ class ChapterPaginator(
                 used = 0
             }
         }
+
         blocks.forEachIndexed { bi, b ->
+            currentCoroutineContext().ensureActive()
             val text = b.text
             if (text.isBlank()) return@forEachIndexed
-            val style = styleFor(b.level)
-            val before = if (cur.isEmpty()) 0 else spacingBeforePx(b.level)
-            val fullH = measureHeight(text, style)
-            // 标题孤儿控制：标题 + 至少两行正文都放不下就整块换页
-            if (b.level in 1..6 && cur.isNotEmpty() && before + fullH + (baseFontSp * 2 * 1.55f * density.density / 1f).toInt() > maxHeightPx - used && fullH < maxHeightPx) {
+            val layout = measurer.measure(
+                text = AnnotatedString(text),
+                style = styleFor(b.level),
+                constraints = Constraints(maxWidth = widthPx),
+                // 与 PageView 保持一致：Visible 在 API 29 上会触发整页文字不绘制。
+                overflow = TextOverflow.Clip,
+                maxLines = Int.MAX_VALUE,
+            )
+            val lineCount = layout.lineCount
+            if (lineCount <= 0) return@forEachIndexed
+            val fullH = (layout.getLineBottom(lineCount - 1) - layout.getLineTop(0)).toInt()
+
+            // 标题孤儿控制：标题 + 至少两行正文都放不下就整块换页。
+            if (b.level in 1..6 && cur.isNotEmpty()) {
                 val twoLines = with(density) { (baseFontSp * 2 * 1.55f).sp.toPx().toInt() }
-                if (before + fullH + twoLines > maxHeightPx - used) flush()
+                if (spacingBeforePx(b.level) + fullH + twoLines > maxHeightPx - used && fullH < maxHeightPx) {
+                    flush()
+                }
             }
-            var start = 0
+            val before = if (cur.isEmpty()) 0 else spacingBeforePx(b.level)
+
+            var line = 0
             var first = true
-            while (start < text.length) {
-                val avail = maxHeightPx - used - (if (first) before else 0)
-                val rest = text.substring(start)
-                val restH = measureHeight(rest, style)
-                if (restH <= avail) {
-                    cur.add(PageSlice(bi, start, text.length))
-                    used += (if (first) before else 0) + restH + spacingAfterPx(b.level)
+            while (line < lineCount) {
+                currentCoroutineContext().ensureActive()
+                val lineTop = layout.getLineTop(line)
+                val beforeThis = if (first) before else 0
+                val avail = maxHeightPx - used - beforeThis
+                if (avail <= 0) {
+                    // 当前页放不下任何东西：换页重试。cur 为空也要把 used 清零，避免死循环。
+                    flush()
+                    used = 0
+                    first = false
+                    continue
+                }
+                // endLine = 第一条放不下的行（不含）；line..endLine 就是本页切片。
+                var endLine = line
+                while (endLine < lineCount &&
+                    layout.getLineBottom(endLine) - lineTop <= avail.toFloat()
+                ) {
+                    endLine++
+                }
+                if (endLine == line) {
+                    // 一行都放不下：当前页还有内容就先换页；空页强制放一行，避免死循环。
+                    if (cur.isNotEmpty()) {
+                        flush()
+                        first = false
+                        continue
+                    }
+                    endLine = line + 1
+                }
+                val sliceH = (layout.getLineBottom(endLine - 1) - lineTop).toInt()
+                val startChar = layout.getLineStart(line)
+                val endChar = layout.getLineEnd(endLine - 1)
+                // 末尾的空行可能 start == end；PageView 会跳过空切片，这里也不落，
+                // 避免出现只有零长度切片的“假页”。
+                if (startChar < endChar) cur.add(PageSlice(bi, startChar, endChar))
+                if (endLine >= lineCount) {
+                    used += beforeThis + sliceH + spacingAfterPx(b.level)
                     break
                 }
-                // 放不下：二分能放多少字
-                if (avail <= 0) {
-                    flush()
-                    first = false
-                    continue
-                }
-                var lo = 1
-                var hi = rest.length
-                var fit = 0
-                while (lo <= hi) {
-                    val mid = (lo + hi) / 2
-                    // 尽量不断词：中文无所谓，西文回退到空格
-                    if (measureHeight(rest.substring(0, mid), style) <= avail) {
-                        fit = mid
-                        lo = mid + 1
-                    } else {
-                        hi = mid - 1
-                    }
-                }
-                if (fit <= 0) {
-                    flush()
-                    first = false
-                    continue
-                }
-                // 西文断词回退
-                var cut = fit
-                if (fit < rest.length && rest[fit].isLetterOrDigit()) {
-                    val back = rest.substring(0, fit).lastIndexOf(' ')
-                    if (back > fit - 20 && back > 0) cut = back + 1
-                }
-                cur.add(PageSlice(bi, start, start + cut))
+                used += beforeThis + sliceH
                 flush()
-                start += cut
+                used = 0
+                line = endLine
                 first = false
             }
+            if ((bi and 7) == 7) yield()
         }
         flush()
         return pages.filter { it.isNotEmpty() }
