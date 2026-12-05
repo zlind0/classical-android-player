@@ -429,6 +429,7 @@ pub async fn start_build_ebook_archive(
     shard_size_mb: Option<u64>,
     avif_quality: Option<f32>,
     output_dir: Option<String>,
+    resume: Option<bool>,
 ) -> CmdResult<crate::ebook_archive::ArchiveBuildSummary> {
     let root = {
         let db = state.db.clone();
@@ -442,6 +443,7 @@ pub async fn start_build_ebook_archive(
         return Err("只能为书籍目录构建离线压缩书库".into());
     }
 
+    let resume = resume.unwrap_or(false);
     let cancel = state
         .archive_manager
         .try_start(root_id)
@@ -464,22 +466,49 @@ pub async fn start_build_ebook_archive(
         shard_size_bytes: shard_bytes,
         avif_max_px: crate::ebook_archive::DEFAULT_AVIF_MAX_PX,
         avif_quality: quality,
-        rebuild: true,
+        resume,
     };
 
     let db = state.db.clone();
+    let db_shards = db.clone();
     let manager = state.archive_manager.clone();
     let res = tauri::async_runtime::spawn_blocking(move || {
+        if !resume {
+            // A full rebuild owns the old shards: clear their rows and files
+            // before starting over. Resume runs never touch existing files.
+            let conn = db.lock();
+            if let Err(err) = db::delete_root_archives(&conn, root_id) {
+                drop(conn);
+                manager.finish(root_id);
+                return Err(err);
+            }
+        }
+
         let handle = app.clone();
-        let result = crate::ebook_archive::build_root_archive(&options, cancel, move |p| {
-            let _ = handle.emit("archive:progress", &p);
-        });
+        let result = crate::ebook_archive::build_root_archive(
+            &options,
+            cancel,
+            move |p| {
+                let _ = handle.emit("archive:progress", &p);
+            },
+            move |group_id, shards| {
+                if shards.is_empty() {
+                    return Ok(());
+                }
+                let conn = db_shards.lock();
+                db::upsert_group_archives_preserving_sha(&conn, root_id, group_id, shards)
+            },
+        );
         manager.finish(root_id);
         match result {
             Ok(summary) => {
                 if !summary.cancelled {
+                    // Rewrite the complete shard list once the run finishes.
+                    // On a resumed run this also drops rows left behind by an
+                    // older group that was not adopted, and on a "continue"
+                    // that found nothing it prevents stale rows from lingering.
                     let conn = db.lock();
-                    db::replace_root_archives(&conn, root_id, &summary.shards)?;
+                    db::replace_root_archives_preserving_sha(&conn, root_id, &summary.shards)?;
                 }
                 let _ = app.emit("archive:done", &summary);
                 Ok(summary)

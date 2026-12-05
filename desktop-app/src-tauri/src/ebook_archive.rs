@@ -14,10 +14,10 @@ use crate::cover_avif::encode_cover_avif;
 use crate::html_clean::{decode_html, encode_blocks_v1, html_to_chapter, CleanChapter};
 use crate::mobi_parse::{parse_mobi, MobiError};
 use anyhow::{anyhow, Context, Result};
+use ego_tree::NodeRef;
 use rand::seq::SliceRandom;
 use rayon::prelude::*;
 use rusqlite::{params, Connection};
-use ego_tree::NodeRef;
 use scraper::{Html, Selector};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -61,7 +61,10 @@ pub struct ArchiveBuildOptions {
     pub shard_size_bytes: u64,
     pub avif_max_px: u32,
     pub avif_quality: f32,
-    pub rebuild: bool,
+    /// When true, adopt finalized shards and `.building` files already in
+    /// `output_dir`, skip books they contain, and keep writing where the last
+    /// run stopped. When false, wipe the output directory and start over.
+    pub resume: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -112,6 +115,10 @@ pub struct ArchiveBuildSummary {
     pub root_name: String,
     pub group_id: String,
     pub cancelled: bool,
+    /// True when the run adopted existing shards instead of starting over.
+    pub resumed: bool,
+    /// Books that already existed in adopted shards before this run.
+    pub adopted_books: usize,
     pub shards: Vec<ArchiveShardRecord>,
     pub ok: usize,
     pub skipped: usize,
@@ -129,10 +136,7 @@ pub struct ArchiveBuildManager {
 
 impl ArchiveBuildManager {
     pub fn try_start(&self, root_id: i64) -> Result<Arc<AtomicBool>> {
-        let mut guard = self
-            .active
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+        let mut guard = self.active.lock().unwrap_or_else(|p| p.into_inner());
         if guard.contains_key(&root_id) {
             return Err(anyhow!("该书库正在构建压缩归档"));
         }
@@ -142,18 +146,12 @@ impl ArchiveBuildManager {
     }
 
     pub fn finish(&self, root_id: i64) {
-        let mut guard = self
-            .active
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+        let mut guard = self.active.lock().unwrap_or_else(|p| p.into_inner());
         guard.remove(&root_id);
     }
 
     pub fn cancel(&self, root_id: i64) -> bool {
-        let guard = self
-            .active
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+        let guard = self.active.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(flag) = guard.get(&root_id) {
             flag.store(true, Ordering::Relaxed);
             true
@@ -163,10 +161,7 @@ impl ArchiveBuildManager {
     }
 
     pub fn is_running(&self, root_id: i64) -> bool {
-        let guard = self
-            .active
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
+        let guard = self.active.lock().unwrap_or_else(|p| p.into_inner());
         guard.contains_key(&root_id)
     }
 }
@@ -879,11 +874,7 @@ fn prepare_book(
         .unwrap_or(0);
 
     let extracted = extract_book_guarded(file_path)?;
-    let rel = file_path
-        .strip_prefix(root_path)
-        .unwrap_or(file_path)
-        .to_string_lossy()
-        .replace('\\', "/");
+    let rel = relative_book_path(root_path, file_path);
     let dir_path = Path::new(&rel)
         .parent()
         .map(|p| p.to_string_lossy().replace('\\', "/"))
@@ -1111,6 +1102,82 @@ impl ShardWriter {
         })
     }
 
+    /// Re-opens a `.podbooks.db.building` left behind by an interrupted run so
+    /// the next batch continues appending instead of throwing that shard away.
+    /// The existing meta (group, shard index, dictionary, codec) is trusted.
+    fn open_existing(
+        building_path: &Path,
+        group_id: &str,
+        root_id: i64,
+        library_name: &str,
+        avif_max_px: u32,
+        dict: Option<Vec<u8>>,
+    ) -> Result<Self> {
+        let conn = Connection::open(building_path)
+            .with_context(|| format!("reopen archive shard {}", building_path.display()))?;
+        conn.execute_batch(
+            "PRAGMA journal_mode = MEMORY;
+             PRAGMA synchronous = OFF;
+             PRAGMA temp_store = MEMORY;",
+        )?;
+
+        let meta_string = |key: &str| -> Option<String> {
+            conn.query_row(
+                "SELECT value FROM meta WHERE key = ?1",
+                params![key],
+                |row| row.get::<_, Vec<u8>>(0),
+            )
+            .ok()
+            .map(|raw| String::from_utf8_lossy(&raw).to_string())
+        };
+
+        let shard_index = meta_string("shard_index")
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or(1);
+        let codec = meta_string("codec").unwrap_or_else(|| "zstd".to_string());
+        let book_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM books", [], |row| row.get(0))
+            .unwrap_or(0);
+        let readable_books: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM books WHERE readable_chapters > 0",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap_or(0);
+        let next_book_id: i64 = conn
+            .query_row("SELECT COALESCE(MAX(id), 0) + 1 FROM books", [], |row| {
+                row.get(0)
+            })
+            .unwrap_or(1);
+
+        let file_name = {
+            let raw = building_path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default();
+            raw.strip_suffix(".building").unwrap_or(raw).to_string()
+        };
+        let final_path = building_path.with_file_name(&file_name);
+
+        Ok(Self {
+            conn,
+            building_path: building_path.to_path_buf(),
+            final_path,
+            file_name,
+            shard_index,
+            group_id: group_id.to_string(),
+            root_id,
+            library_name: library_name.to_string(),
+            next_book_id,
+            book_count,
+            readable_books,
+            avif_max_px,
+            codec,
+            dict,
+        })
+    }
+
     fn write_batch(&mut self, books: &[PreparedBook]) -> Result<()> {
         let tx = self.conn.transaction()?;
         {
@@ -1217,14 +1284,22 @@ impl ShardWriter {
                 "INSERT INTO meta(key, value) VALUES (?1, ?2)
                  ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             )?;
-            stmt.execute(params!["book_count", self.book_count.to_string().as_bytes()])?;
+            stmt.execute(params![
+                "book_count",
+                self.book_count.to_string().as_bytes()
+            ])?;
             stmt.execute(params![
                 "readable_books",
                 self.readable_books.to_string().as_bytes()
             ])?;
             stmt.execute(params!["built_at", built_at.to_string().as_bytes()])?;
             // Keep unused fields referenced cleanly
-            let _ = (&self.library_name, self.avif_max_px, &self.codec, &self.dict);
+            let _ = (
+                &self.library_name,
+                self.avif_max_px,
+                &self.codec,
+                &self.dict,
+            );
         }
 
         conn.execute_batch(
@@ -1297,13 +1372,22 @@ fn update_shard_total(record: &mut ArchiveShardRecord, total: i64) -> Result<()>
 fn is_supported_ebook(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .map(|e| matches!(e.to_ascii_lowercase().as_str(), "epub" | "mobi" | "azw" | "azw3"))
+        .map(|e| {
+            matches!(
+                e.to_ascii_lowercase().as_str(),
+                "epub" | "mobi" | "azw" | "azw3"
+            )
+        })
         .unwrap_or(false)
 }
 
 fn discover_ebook_files(root_path: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
-    for entry in WalkDir::new(root_path).follow_links(false).into_iter().flatten() {
+    for entry in WalkDir::new(root_path)
+        .follow_links(false)
+        .into_iter()
+        .flatten()
+    {
         let path = entry.path();
         if path.is_file() && is_supported_ebook(path) {
             files.push(path.to_path_buf());
@@ -1351,31 +1435,384 @@ fn train_dictionary(files: &[PathBuf], cancel: &AtomicBool) -> Option<Vec<u8>> {
     zstd::dict::from_samples(&selected, DICT_SIZE_BYTES).ok()
 }
 
+fn relative_book_path(root_path: &Path, file_path: &Path) -> String {
+    file_path
+        .strip_prefix(root_path)
+        .unwrap_or(file_path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+/// Books already stored inside one shard, used to avoid re-packing them.
+struct AdoptedShardBooks {
+    rel_paths: Vec<String>,
+    hashes: Vec<[u8; 32]>,
+    book_count: i64,
+    readable_books: i64,
+}
+
+fn read_adopted_shard_books(path: &Path) -> Result<AdoptedShardBooks> {
+    let conn = Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .with_context(|| format!("open archive shard {}", path.display()))?;
+
+    let mut rel_paths = Vec::new();
+    {
+        let mut stmt = conn.prepare("SELECT rel_path FROM books")?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            rel_paths.push(row.get::<_, String>(0)?);
+        }
+    }
+
+    let mut hashes = Vec::new();
+    {
+        let mut stmt = conn.prepare("SELECT content_hash FROM books")?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let raw: Vec<u8> = row.get(0)?;
+            if raw.len() == 32 {
+                let mut hash = [0u8; 32];
+                hash.copy_from_slice(&raw);
+                hashes.push(hash);
+            }
+        }
+    }
+
+    let book_count: i64 = conn.query_row("SELECT COUNT(*) FROM books", [], |row| row.get(0))?;
+    let readable_books: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM books WHERE readable_chapters > 0",
+        [],
+        |row| row.get(0),
+    )?;
+
+    Ok(AdoptedShardBooks {
+        rel_paths,
+        hashes,
+        book_count,
+        readable_books,
+    })
+}
+
+fn read_archive_shard_dict(path: &Path) -> Result<Option<Vec<u8>>> {
+    let conn = Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .with_context(|| format!("open archive shard {}", path.display()))?;
+    match conn.query_row(
+        "SELECT value FROM meta WHERE key = 'zstd_dict'",
+        [],
+        |row| row.get::<_, Vec<u8>>(0),
+    ) {
+        Ok(dict) => Ok(Some(dict)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(err) => Err(err.into()),
+    }
+}
+
+fn shard_matches_root(meta: &ShardMeta, root_id: i64, root_path: &Path) -> bool {
+    if meta.root_key == Some(root_id) {
+        return true;
+    }
+    let Some(source) = meta.source_root_path.as_deref() else {
+        return false;
+    };
+    let source = Path::new(source);
+    if source == root_path {
+        return true;
+    }
+    match (source.canonicalize(), root_path.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+struct AdoptedBuilding {
+    path: PathBuf,
+    shard_index: i64,
+    dict: Option<Vec<u8>>,
+    rel_paths: Vec<String>,
+    hashes: Vec<[u8; 32]>,
+    book_count: i64,
+}
+
+struct AdoptedArchive {
+    group_id: String,
+    shards: Vec<ArchiveShardRecord>,
+    rel_paths: HashSet<String>,
+    hashes: HashSet<[u8; 32]>,
+    book_count: usize,
+    dict: Option<Vec<u8>>,
+    building: Option<AdoptedBuilding>,
+}
+
+/// Scans an existing output directory for shards belonging to this root.
+/// Returns `None` when there is nothing to continue. Errors when the shard
+/// indexes are not contiguous, because continuing across a hole would silently
+/// lose books that lived in the missing shard.
+fn collect_adopted_archive(
+    output_dir: &Path,
+    root_id: i64,
+    root_path: &Path,
+) -> Result<Option<AdoptedArchive>> {
+    let entries = match std::fs::read_dir(output_dir) {
+        Ok(entries) => entries,
+        Err(_) => return Ok(None),
+    };
+
+    let mut finalized: HashMap<String, Vec<(PathBuf, ShardMeta)>> = HashMap::new();
+    let mut buildings: Vec<(PathBuf, ShardMeta)> = Vec::new();
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let is_finalized = name.ends_with(".podbooks.db");
+        let is_building = name.ends_with(".podbooks.db.building");
+        if !is_finalized && !is_building {
+            continue;
+        }
+        let Ok(meta) = read_archive_shard_meta(&path) else {
+            continue;
+        };
+        if !shard_matches_root(&meta, root_id, root_path) {
+            continue;
+        }
+        if is_finalized {
+            finalized
+                .entry(meta.group_id.clone())
+                .or_default()
+                .push((path, meta));
+        } else {
+            buildings.push((path, meta));
+        }
+    }
+
+    // Pick the newest (and largest) matching group if several exist.
+    finalized.retain(|_, shards| {
+        shards
+            .iter()
+            .all(|(_, meta)| shard_matches_root(meta, root_id, root_path))
+    });
+    let mut groups: Vec<(String, Vec<(PathBuf, ShardMeta)>)> = finalized.into_iter().collect();
+    groups.sort_by_key(|(_, shards)| {
+        let built_at = shards
+            .iter()
+            .map(|(_, meta)| meta.built_at)
+            .max()
+            .unwrap_or(0);
+        (built_at, shards.len())
+    });
+
+    let chosen = groups.pop();
+    let mut group_id = String::new();
+    let mut shard_entries: Vec<(PathBuf, ShardMeta)> = Vec::new();
+    let mut last_index = 0i64;
+
+    if let Some((id, mut shards)) = chosen {
+        shards.sort_by_key(|(_, meta)| meta.shard_index);
+        shards.dedup_by_key(|(_, meta)| meta.shard_index);
+        for (position, (_, meta)) in shards.iter().enumerate() {
+            let expected = position as i64 + 1;
+            if meta.shard_index != expected {
+                return Err(anyhow!(
+                    "现有压缩分片不连续（缺少第 {} 片），无法继续构建；请选择「重新构建」",
+                    expected
+                ));
+            }
+        }
+        last_index = shards.last().map(|(_, meta)| meta.shard_index).unwrap_or(0);
+        group_id = id;
+        shard_entries = shards;
+    }
+
+    // A .building file is only useful when it is the shard right after the
+    // last finalized one (or shard 1 when nothing was finalized yet).
+    buildings.sort_by_key(|(_, meta)| meta.shard_index);
+    let mut chosen_building: Option<(PathBuf, ShardMeta)> = None;
+    for (path, meta) in buildings {
+        if !group_id.is_empty() && meta.group_id != group_id {
+            continue;
+        }
+        if meta.shard_index == last_index + 1 {
+            chosen_building = Some((path, meta));
+            break;
+        }
+        if group_id.is_empty() && meta.shard_index == 1 {
+            chosen_building = Some((path, meta));
+            break;
+        }
+    }
+
+    if group_id.is_empty() && chosen_building.is_none() {
+        return Ok(None);
+    }
+
+    let mut shards = Vec::with_capacity(shard_entries.len());
+    let mut rel_paths: HashSet<String> = HashSet::new();
+    let mut hashes: HashSet<[u8; 32]> = HashSet::new();
+    let mut book_count = 0usize;
+    let mut dict: Option<Vec<u8>> = None;
+
+    for (path, meta) in &shard_entries {
+        let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        let books = read_adopted_shard_books(path)?;
+        for rel_path in &books.rel_paths {
+            rel_paths.insert(rel_path.clone());
+        }
+        for hash in &books.hashes {
+            hashes.insert(*hash);
+        }
+        book_count += books.book_count as usize;
+
+        let size_bytes = std::fs::metadata(path).map(|m| m.len() as i64).unwrap_or(0);
+        shards.push(ArchiveShardRecord {
+            id: format!("{}:{}", meta.group_id, meta.shard_index),
+            root_id,
+            group_id: meta.group_id.clone(),
+            shard_index: meta.shard_index,
+            shard_total: meta.shard_total,
+            file_path: path.to_string_lossy().to_string(),
+            file_name: file_name.to_string(),
+            book_count: books.book_count,
+            readable_books: books.readable_books,
+            size_bytes,
+            sha256: String::new(),
+            built_at: meta.built_at,
+        });
+
+        if dict.is_none() {
+            dict = read_archive_shard_dict(path).ok().flatten();
+        }
+    }
+
+    if group_id.is_empty() {
+        if let Some((_, meta)) = chosen_building.as_ref() {
+            group_id = meta.group_id.clone();
+        }
+    }
+
+    let mut building = None;
+    if let Some((path, meta)) = chosen_building {
+        match read_adopted_shard_books(&path) {
+            Ok(books) => {
+                let building_dict = read_archive_shard_dict(&path).ok().flatten();
+                for rel_path in &books.rel_paths {
+                    rel_paths.insert(rel_path.clone());
+                }
+                for hash in &books.hashes {
+                    hashes.insert(*hash);
+                }
+                book_count += books.book_count as usize;
+                if dict.is_none() {
+                    dict = building_dict.clone();
+                }
+                building = Some(AdoptedBuilding {
+                    path,
+                    shard_index: meta.shard_index,
+                    dict: building_dict.or_else(|| dict.clone()),
+                    rel_paths: books.rel_paths,
+                    hashes: books.hashes,
+                    book_count: books.book_count,
+                });
+            }
+            Err(err) => {
+                eprintln!(
+                    "[aurora] ignore unreadable archive building shard {}: {err}",
+                    path.display()
+                );
+            }
+        }
+    }
+
+    Ok(Some(AdoptedArchive {
+        group_id,
+        shards,
+        rel_paths,
+        hashes,
+        book_count,
+        dict,
+        building,
+    }))
+}
+
 /// Builds shuffled, ~1 GB `.podbooks.db` shards for a single ebook root.
-pub fn build_root_archive<F>(
+///
+/// When `options.resume` is true the builder adopts finalized shards and an
+/// interrupted `.building` shard from `output_dir`, skips the books they
+/// already contain, and keeps appending. Cancellation never deletes finished
+/// shards, so "continue" always has something to work with.
+pub fn build_root_archive<F, G>(
     options: &ArchiveBuildOptions,
     cancel: Arc<AtomicBool>,
     mut on_progress: F,
+    mut on_shards: G,
 ) -> Result<ArchiveBuildSummary>
 where
     F: FnMut(ArchiveBuildProgress),
+    G: FnMut(&str, &[ArchiveShardRecord]) -> Result<()>,
 {
     let started = Instant::now();
     let built_at = crate::models::now_ms();
     let prefix = sanitize_filename_prefix(&options.library_name);
-    let group_id = uuid::Uuid::new_v4().to_string();
 
-    if options.rebuild && options.output_dir.exists() {
+    if !options.resume && options.output_dir.exists() {
         if let Ok(entries) = std::fs::read_dir(&options.output_dir) {
+            let own_prefix = format!("{prefix}_");
             for ent in entries.flatten() {
                 let p = ent.path();
-                if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
-                    if name.ends_with(".podbooks.db") || name.ends_with(".podbooks.db.building") {
-                        let _ = std::fs::remove_file(&p);
-                    }
+                let Some(name) = p.file_name().and_then(|s| s.to_str()) else {
+                    continue;
+                };
+                if !name.ends_with(".podbooks.db") && !name.ends_with(".podbooks.db.building") {
+                    continue;
+                }
+                // Only remove shards that belong to this root. A custom output
+                // directory may be shared with other libraries, and rebuilding
+                // one root must not destroy the others.
+                let own_root = read_archive_shard_meta(&p)
+                    .map(|meta| shard_matches_root(&meta, options.root_id, &options.root_path))
+                    .unwrap_or(false);
+                let named_like_us = name.starts_with(&own_prefix);
+                if own_root || named_like_us {
+                    let _ = std::fs::remove_file(&p);
                 }
             }
         }
+    }
+
+    let mut adopted = if options.resume {
+        collect_adopted_archive(&options.output_dir, options.root_id, &options.root_path)?
+    } else {
+        None
+    };
+    let resumed = adopted.is_some();
+
+    let mut group_id = uuid::Uuid::new_v4().to_string();
+    let mut shards: Vec<ArchiveShardRecord> = Vec::new();
+    let mut seen_rel_paths: HashSet<String> = HashSet::new();
+    let mut seen_hashes: HashSet<[u8; 32]> = HashSet::new();
+    let mut adopted_books = 0usize;
+    let mut dict: Option<Vec<u8>> = None;
+    let mut adopted_building: Option<AdoptedBuilding> = None;
+
+    if let Some(state) = adopted.take() {
+        group_id = state.group_id;
+        shards = state.shards;
+        seen_rel_paths = state.rel_paths;
+        seen_hashes = state.hashes;
+        adopted_books = state.book_count;
+        dict = state.dict;
+        adopted_building = state.building;
     }
 
     on_progress(ArchiveBuildProgress {
@@ -1384,54 +1821,40 @@ where
         phase: "discover".to_string(),
         processed: 0,
         total: 0,
-        ok: 0,
+        ok: adopted_books,
         skipped: 0,
         failed: 0,
-        shard_index: 1,
+        shard_index: shards.iter().map(|s| s.shard_index).max().unwrap_or(0) as usize + 1,
         shard_bytes: 0,
-        current_file: String::new(),
+        current_file: if resumed {
+            format!("续建：已有 {} 本归档，正在扫描剩余书籍…", adopted_books)
+        } else {
+            String::new()
+        },
     });
 
+    // Persist adopted rows immediately: if this run dies before finalizing a
+    // new shard, the UI can still offer "继续构建".
+    if !shards.is_empty() {
+        on_shards(&group_id, &shards)?;
+    }
+
     let mut files = discover_ebook_files(&options.root_path);
-    if files.is_empty() {
+    if files.is_empty() && !resumed {
         return Err(anyhow!("该目录下没有找到 EPUB/MOBI/AZW3 电子书"));
     }
 
-    // Randomly shuffle books so each ~1 GB shard contains a representative mix.
-    {
-        let mut rng = rand::thread_rng();
-        files.shuffle(&mut rng);
+    if !seen_rel_paths.is_empty() {
+        files
+            .retain(|path| !seen_rel_paths.contains(&relative_book_path(&options.root_path, path)));
     }
     let total = files.len();
 
-    on_progress(ArchiveBuildProgress {
-        root_id: options.root_id,
-        root_name: options.library_name.clone(),
-        phase: "dictionary".to_string(),
-        processed: 0,
-        total,
-        ok: 0,
-        skipped: 0,
-        failed: 0,
-        shard_index: 1,
-        shard_bytes: 0,
-        current_file: format!("正在采样训练 Zstd 字典 ({} 本)…", total.min(DICT_SAMPLE_BOOKS)),
-    });
-
-    let dict = train_dictionary(&files, &cancel);
-    if cancel.load(Ordering::Relaxed) {
-        return Ok(ArchiveBuildSummary {
-            root_id: options.root_id,
-            root_name: options.library_name.clone(),
-            group_id,
-            cancelled: true,
-            shards: Vec::new(),
-            ok: 0,
-            skipped: 0,
-            failed: 0,
-            errors: Vec::new(),
-            duration_ms: started.elapsed().as_millis() as i64,
-        });
+    // Randomly shuffle only the books that are not archived yet so resumed
+    // runs still produce a representative mix in the new shards.
+    if total > 0 {
+        let mut rng = rand::thread_rng();
+        files.shuffle(&mut rng);
     }
 
     let soft_limit = options
@@ -1439,23 +1862,96 @@ where
         .saturating_sub(options.shard_size_bytes / 20) // ~5% margin for VACUUM/indexes
         .max(64 * 1024);
 
-    let mut shard_index: i64 = 1;
-    let mut writer = ShardWriter::open_new(
-        &options.output_dir,
-        &prefix,
-        shard_index,
-        &group_id,
-        options.root_id,
-        &options.root_path,
-        &options.library_name,
-        options.avif_max_px,
-        dict.as_deref(),
-    )?;
+    // Reuse the dictionary stored in the existing shards. Training a fresh
+    // one would still work, but matching the previous shards keeps decode
+    // behavior consistent and saves a full sampling pass.
+    if dict.is_none() && total > 0 {
+        on_progress(ArchiveBuildProgress {
+            root_id: options.root_id,
+            root_name: options.library_name.clone(),
+            phase: "dictionary".to_string(),
+            processed: 0,
+            total,
+            ok: adopted_books,
+            skipped: 0,
+            failed: 0,
+            shard_index: shards.iter().map(|s| s.shard_index).max().unwrap_or(0) as usize + 1,
+            shard_bytes: 0,
+            current_file: format!(
+                "正在采样训练 Zstd 字典 ({} 本)…",
+                total.min(DICT_SAMPLE_BOOKS)
+            ),
+        });
+        dict = train_dictionary(&files, &cancel);
+        if cancel.load(Ordering::Relaxed) {
+            let _ = on_shards(&group_id, &shards);
+            return Ok(ArchiveBuildSummary {
+                root_id: options.root_id,
+                root_name: options.library_name.clone(),
+                group_id,
+                cancelled: true,
+                resumed,
+                adopted_books,
+                shards,
+                ok: adopted_books,
+                skipped: 0,
+                failed: 0,
+                errors: Vec::new(),
+                duration_ms: started.elapsed().as_millis() as i64,
+            });
+        }
+    }
 
-    let mut seen_hashes: HashSet<[u8; 32]> = HashSet::new();
-    let mut shards: Vec<ArchiveShardRecord> = Vec::new();
+    let mut shard_index: i64 = shards.iter().map(|s| s.shard_index).max().unwrap_or(0) + 1;
+    let mut writer: Option<ShardWriter> = None;
+
+    if let Some(building) = adopted_building.take() {
+        shard_index = building.shard_index;
+        match ShardWriter::open_existing(
+            &building.path,
+            &group_id,
+            options.root_id,
+            &options.library_name,
+            options.avif_max_px,
+            building.dict.clone(),
+        ) {
+            Ok(reopened) => {
+                eprintln!(
+                    "[aurora] resuming archive shard {} ({} books)",
+                    building.path.display(),
+                    reopened.book_count
+                );
+                for rel_path in &building.rel_paths {
+                    seen_rel_paths.insert(rel_path.clone());
+                }
+                for hash in &building.hashes {
+                    seen_hashes.insert(*hash);
+                }
+                if dict.is_none() {
+                    dict = building.dict.clone();
+                }
+                writer = Some(reopened);
+            }
+            Err(err) => {
+                eprintln!(
+                    "[aurora] ignore unreadable archive building shard {}: {err}",
+                    building.path.display()
+                );
+                // Do not skip those books if the partial shard cannot be
+                // reopened; they must be packed again.
+                for rel_path in &building.rel_paths {
+                    seen_rel_paths.remove(rel_path);
+                }
+                for hash in &building.hashes {
+                    seen_hashes.remove(hash);
+                }
+                adopted_books = adopted_books.saturating_sub(building.book_count as usize);
+            }
+        }
+    }
+
     let mut processed = 0usize;
-    let mut ok = 0usize;
+    let mut ok = adopted_books;
     let mut skipped = 0usize;
     let mut failed = 0usize;
     let mut errors: Vec<ArchiveBookError> = Vec::new();
@@ -1463,22 +1959,40 @@ where
 
     for chunk in files.chunks(BATCH_SIZE) {
         if cancel.load(Ordering::Relaxed) {
-            writer.abort();
-            for s in &shards {
-                let _ = std::fs::remove_file(&s.file_path);
+            if let Some(w) = writer.take() {
+                if w.book_count == 0 {
+                    w.abort();
+                }
             }
+            let _ = on_shards(&group_id, &shards);
             return Ok(ArchiveBuildSummary {
                 root_id: options.root_id,
                 root_name: options.library_name.clone(),
                 group_id,
                 cancelled: true,
-                shards: Vec::new(),
+                resumed,
+                adopted_books,
+                shards,
                 ok,
                 skipped,
                 failed,
                 errors,
                 duration_ms: started.elapsed().as_millis() as i64,
             });
+        }
+
+        if writer.is_none() {
+            writer = Some(ShardWriter::open_new(
+                &options.output_dir,
+                &prefix,
+                shard_index,
+                &group_id,
+                options.root_id,
+                &options.root_path,
+                &options.library_name,
+                options.avif_max_px,
+                dict.as_deref(),
+            )?);
         }
 
         let results: Vec<(String, String, Result<Option<PreparedBook>>)> = chunk
@@ -1530,23 +2044,27 @@ where
         if !batch_to_write.is_empty() {
             // Split batch if adding it exceeds shard limit and current shard already has books
             for book in batch_to_write {
-                if writer.book_count > 0 && writer.current_size_bytes() >= soft_limit {
-                    let finalized = writer.finalize(built_at)?;
-                    shards.push(finalized);
-                    shard_index += 1;
-                    writer = ShardWriter::open_new(
-                        &options.output_dir,
-                        &prefix,
-                        shard_index,
-                        &group_id,
-                        options.root_id,
-                        &options.root_path,
-                        &options.library_name,
-                        options.avif_max_px,
-                        dict.as_deref(),
-                    )?;
+                {
+                    let current = writer.as_ref().unwrap();
+                    if current.book_count > 0 && current.current_size_bytes() >= soft_limit {
+                        let finalized = writer.take().unwrap().finalize(built_at)?;
+                        shards.push(finalized);
+                        on_shards(&group_id, &shards)?;
+                        shard_index += 1;
+                        writer = Some(ShardWriter::open_new(
+                            &options.output_dir,
+                            &prefix,
+                            shard_index,
+                            &group_id,
+                            options.root_id,
+                            &options.root_path,
+                            &options.library_name,
+                            options.avif_max_px,
+                            dict.as_deref(),
+                        )?);
+                    }
                 }
-                writer.write_batch(&[book])?;
+                writer.as_mut().unwrap().write_batch(&[book])?;
             }
         }
 
@@ -1561,8 +2079,11 @@ where
                 ok,
                 skipped,
                 failed,
-                shard_index: shard_index as usize,
-                shard_bytes: writer.current_size_bytes(),
+                shard_index: writer
+                    .as_ref()
+                    .map(|w| w.shard_index as usize)
+                    .unwrap_or(shard_index as usize),
+                shard_bytes: writer.as_ref().map(|w| w.current_size_bytes()).unwrap_or(0),
                 current_file: last_name,
             });
         }
@@ -1577,22 +2098,36 @@ where
         ok,
         skipped,
         failed,
-        shard_index: shard_index as usize,
-        shard_bytes: writer.current_size_bytes(),
-        current_file: String::new(),
+        shard_index: writer
+            .as_ref()
+            .map(|w| w.shard_index as usize)
+            .unwrap_or(shard_index as usize),
+        shard_bytes: writer.as_ref().map(|w| w.current_size_bytes()).unwrap_or(0),
+        current_file: if total == 0 && resumed {
+            "已跳过全部已归档书籍".to_string()
+        } else {
+            String::new()
+        },
     });
 
-    if writer.book_count > 0 {
-        shards.push(writer.finalize(built_at)?);
-    } else {
-        writer.abort();
+    if let Some(w) = writer.take() {
+        if w.book_count > 0 {
+            let finalized = w.finalize(built_at)?;
+            shards.push(finalized);
+            on_shards(&group_id, &shards)?;
+        } else {
+            w.abort();
+        }
     }
 
     let shard_total = shards.len() as i64;
-    if shard_total > 1 {
-        for s in &mut shards {
-            update_shard_total(s, shard_total)?;
+    for shard in &mut shards {
+        if shard.shard_total != shard_total {
+            update_shard_total(shard, shard_total)?;
         }
+    }
+    if !shards.is_empty() {
+        on_shards(&group_id, &shards)?;
     }
 
     Ok(ArchiveBuildSummary {
@@ -1600,6 +2135,8 @@ where
         root_name: options.library_name.clone(),
         group_id,
         cancelled: false,
+        resumed,
+        adopted_books,
         shards,
         ok,
         skipped,
@@ -1666,6 +2203,7 @@ struct ShardMeta {
     group_id: String,
     library_name: String,
     source_root_path: Option<String>,
+    root_key: Option<i64>,
     shard_index: i64,
     shard_total: i64,
     book_count: i64,
@@ -1744,6 +2282,7 @@ fn read_archive_shard_meta(path: &Path) -> Result<ShardMeta> {
             .get("source_root_path")
             .cloned()
             .filter(|s| !s.trim().is_empty()),
+        root_key: strings.get("root_key").and_then(|v| v.parse::<i64>().ok()),
         shard_index: strings
             .get("shard_index")
             .and_then(|v| v.parse::<i64>().ok())
@@ -1805,10 +2344,7 @@ pub fn scan_archive_dir(dir: &Path, max_depth: usize) -> Result<Vec<ArchiveLibra
             }
         };
 
-        let key = (
-            parent.to_string_lossy().to_string(),
-            meta.group_id.clone(),
-        );
+        let key = (parent.to_string_lossy().to_string(), meta.group_id.clone());
         let acc = grouped.entry(key).or_insert_with(|| LibraryAccumulator {
             library_name: meta.library_name.clone(),
             dir: parent.to_string_lossy().to_string(),
@@ -1929,7 +2465,9 @@ mod tests {
         )
         .unwrap();
 
-        let mut manifest = String::from(r#"<item id="cover-img" href="cover.png" media-type="image/png" properties="cover-image"/>"#);
+        let mut manifest = String::from(
+            r#"<item id="cover-img" href="cover.png" media-type="image/png" properties="cover-image"/>"#,
+        );
         let mut spine = String::new();
         for i in 0..chapters {
             manifest.push_str(&format!(
@@ -1974,7 +2512,10 @@ mod tests {
 
     #[test]
     fn builds_sharded_shuffled_archives_with_avif_covers_and_no_sidecars() {
-        let dir = std::env::temp_dir().join(format!("aurora_archive_test_{}", uuid::Uuid::new_v4()));
+        // Keep artifacts inside the project's gitignored tmp/ folder.
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tmp")
+            .join(format!("aurora_archive_test_{}", uuid::Uuid::new_v4()));
         let src = dir.join("books");
         let out = dir.join("out");
         std::fs::create_dir_all(src.join("sub")).unwrap();
@@ -2001,10 +2542,11 @@ mod tests {
                 shard_size_bytes: 90 * 1024,
                 avif_max_px: 400,
                 avif_quality: 60.0,
-                rebuild: true,
+                resume: false,
             },
             Arc::new(AtomicBool::new(false)),
             |_| {},
+            |_, _| Ok(()),
         )
         .unwrap();
 
@@ -2015,7 +2557,11 @@ mod tests {
         assert_eq!(summary.errors[0].file_name, "broken.epub");
         assert!(summary.errors[0].file_path.ends_with("broken.epub"));
         assert!(!summary.errors[0].message.is_empty());
-        assert!(summary.shards.len() >= 2, "expected >=2 shards, got {}", summary.shards.len());
+        assert!(
+            summary.shards.len() >= 2,
+            "expected >=2 shards, got {}",
+            summary.shards.len()
+        );
 
         let mut total_books = 0i64;
         let mut seen_hashes = HashSet::new();
@@ -2034,12 +2580,16 @@ mod tests {
             assert_eq!(magic, b"podbooks");
 
             let shard_idx: Vec<u8> = conn
-                .query_row("SELECT value FROM meta WHERE key='shard_index'", [], |r| r.get(0))
+                .query_row("SELECT value FROM meta WHERE key='shard_index'", [], |r| {
+                    r.get(0)
+                })
                 .unwrap();
             assert_eq!(shard_idx, (idx + 1).to_string().as_bytes());
 
             let shard_tot: Vec<u8> = conn
-                .query_row("SELECT value FROM meta WHERE key='shard_total'", [], |r| r.get(0))
+                .query_row("SELECT value FROM meta WHERE key='shard_total'", [], |r| {
+                    r.get(0)
+                })
                 .unwrap();
             assert_eq!(shard_tot, summary.shards.len().to_string().as_bytes());
 
@@ -2048,15 +2598,19 @@ mod tests {
                 .unwrap();
             let dict: Option<Vec<u8>> = if codec == b"zstd_dict" {
                 Some(
-                    conn.query_row("SELECT value FROM meta WHERE key='zstd_dict'", [], |r| r.get(0))
-                        .unwrap(),
+                    conn.query_row("SELECT value FROM meta WHERE key='zstd_dict'", [], |r| {
+                        r.get(0)
+                    })
+                    .unwrap(),
                 )
             } else {
                 None
             };
 
             // Verify covers are <= 400px AVIF
-            let mut cov_stmt = conn.prepare("SELECT width, height, data FROM covers").unwrap();
+            let mut cov_stmt = conn
+                .prepare("SELECT width, height, data FROM covers")
+                .unwrap();
             let mut cov_rows = cov_stmt.query([]).unwrap();
             while let Some(row) = cov_rows.next().unwrap() {
                 let w: i64 = row.get(0).unwrap();
@@ -2100,7 +2654,33 @@ mod tests {
             }
         }
         assert_eq!(total_books, 8);
-        let _ = std::fs::remove_dir_all(&dir);
+
+        // Resuming the same output directory must adopt the shards, skip every
+        // archived book, and not create an extra shard. The corrupt book is
+        // retried and reported again.
+        let resumed = build_root_archive(
+            &ArchiveBuildOptions {
+                root_id: 7,
+                library_name: "测试书库".into(),
+                root_path: src.clone(),
+                output_dir: out.clone(),
+                shard_size_bytes: 90 * 1024,
+                avif_max_px: 400,
+                avif_quality: 60.0,
+                resume: true,
+            },
+            Arc::new(AtomicBool::new(false)),
+            |_| {},
+            |_, _| Ok(()),
+        )
+        .unwrap();
+        assert!(resumed.resumed);
+        assert!(!resumed.cancelled);
+        assert_eq!(resumed.adopted_books, 8);
+        assert_eq!(resumed.ok, 8);
+        assert_eq!(resumed.shards.len(), summary.shards.len());
+        assert_eq!(resumed.failed, 1);
+        assert_eq!(resumed.errors[0].file_name, "broken.epub");
     }
 
     #[test]
@@ -2131,10 +2711,11 @@ mod tests {
                 shard_size_bytes: 120 * 1024,
                 avif_max_px: 400,
                 avif_quality: 60.0,
-                rebuild: true,
+                resume: false,
             },
             Arc::new(AtomicBool::new(false)),
             |_| {},
+            |_, _| Ok(()),
         )
         .unwrap();
         assert!(!summary.cancelled);
@@ -2181,7 +2762,9 @@ mod tests {
 
             crate::db::upsert_group_archives(&conn, root.id, &library.group_id, &records).unwrap();
             assert_eq!(
-                crate::db::list_archives(&conn, Some(root.id)).unwrap().len(),
+                crate::db::list_archives(&conn, Some(root.id))
+                    .unwrap()
+                    .len(),
                 records.len()
             );
 

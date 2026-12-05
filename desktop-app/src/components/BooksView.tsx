@@ -22,7 +22,12 @@ interface BooksViewProps {
   baseUrl: string;
   rootId: number | null;
   refreshKey: number;
-  onBuildArchive: (rootId: number, shardSizeMb: number, outputDir: string | null) => void;
+  onBuildArchive: (
+    rootId: number,
+    shardSizeMb: number,
+    outputDir: string | null,
+    resume: boolean,
+  ) => void;
   onCancelArchive: (rootId: number) => void;
   onDeleteArchive: (rootId: number) => void;
   onRevealArchive: (rootId: number) => void;
@@ -286,10 +291,34 @@ export function BooksView({
                     <>
                       <button
                         className="btn primary small"
-                        onClick={() => onBuildArchive(root.id, shardSizeMb, customOutputDir)}
+                        title={
+                          rootShards.length > 0
+                            ? "沿用现有分片，跳过已归档书籍，只打包剩余部分"
+                            : "构建离线压缩书库"
+                        }
+                        onClick={() =>
+                          onBuildArchive(root.id, shardSizeMb, customOutputDir, true)
+                        }
                       >
-                        {rootShards.length > 0 ? "重新构建" : "构建压缩库"}
+                        {rootShards.length > 0 ? "继续构建" : "构建压缩库"}
                       </button>
+                      {rootShards.length > 0 && (
+                        <button
+                          className="btn ghost small"
+                          title="清空现有分片，从第一本书重新开始"
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                `重新构建「${root.displayName}」会清空现有分片并从零开始，确定吗？`,
+                              )
+                            ) {
+                              onBuildArchive(root.id, shardSizeMb, customOutputDir, false);
+                            }
+                          }}
+                        >
+                          重新构建
+                        </button>
+                      )}
                       {rootShards.length > 0 && (
                         <>
                           <button

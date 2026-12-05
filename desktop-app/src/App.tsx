@@ -181,13 +181,23 @@ export default function App() {
         return next;
       });
       if (summary.cancelled) {
-        showToast(`${summary.rootName}：已取消压缩书库构建`);
+        showToast(
+          `${summary.rootName}：已暂停压缩书库构建，进度已保留，可再次「继续构建」`,
+        );
       } else {
         const totalSize = summary.shards.reduce((s, x) => s + x.sizeBytes, 0);
         const failedPart = summary.failed > 0 ? ` · 失败 ${summary.failed}` : "";
-        showToast(
-          `${summary.rootName}：压缩书库构建完成（${summary.shards.length} 片 · ${summary.ok} 本${failedPart} · ${formatBytes(totalSize)}）`,
-        );
+        if (summary.resumed) {
+          const added = Math.max(0, summary.ok - summary.adoptedBooks);
+          const addedPart = added > 0 ? ` · 新增 ${added} 本` : " · 无需新增";
+          showToast(
+            `${summary.rootName}：续建完成（${summary.shards.length} 片 · 共 ${summary.ok} 本${addedPart}${failedPart} · ${formatBytes(totalSize)}）`,
+          );
+        } else {
+          showToast(
+            `${summary.rootName}：压缩书库构建完成（${summary.shards.length} 片 · ${summary.ok} 本${failedPart} · ${formatBytes(totalSize)}）`,
+          );
+        }
       }
       refresh();
     }).then((unlisten) => {
@@ -310,7 +320,12 @@ export default function App() {
     }
   };
 
-  const buildArchive = async (rootId: number, shardSizeMb: number, outputDir: string | null) => {
+  const buildArchive = async (
+    rootId: number,
+    shardSizeMb: number,
+    outputDir: string | null,
+    resume: boolean,
+  ) => {
     setBuildingRoots((current) => ({ ...current, [rootId]: true }));
     setArchiveErrors((current) => {
       if (!(rootId in current)) return current;
@@ -320,7 +335,7 @@ export default function App() {
     });
     setError(null);
     try {
-      await api.startBuildEbookArchive(rootId, shardSizeMb, undefined, outputDir);
+      await api.startBuildEbookArchive(rootId, shardSizeMb, undefined, outputDir, resume);
     } catch (err) {
       setBuildingRoots((current) => {
         const next = { ...current };

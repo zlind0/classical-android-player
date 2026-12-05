@@ -255,6 +255,8 @@ export interface ArchiveBuildSummary {
   rootName: string;
   groupId: string;
   cancelled: boolean;
+  resumed: boolean;
+  adoptedBooks: number;
   shards: ArchiveShardRecord[];
   ok: number;
   skipped: number;
@@ -365,12 +367,14 @@ export const api = {
     shardSizeMb?: number,
     avifQuality?: number,
     outputDir?: string | null,
+    resume = true,
   ) =>
     invoke<ArchiveBuildSummary>("start_build_ebook_archive", {
       rootId,
       shardSizeMb: shardSizeMb ?? null,
       avifQuality: avifQuality ?? null,
       outputDir: outputDir ?? null,
+      resume,
     }),
   cancelBuildEbookArchive: (rootId: number) =>
     invoke<boolean>("cancel_build_ebook_archive", { rootId }),

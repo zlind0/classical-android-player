@@ -2261,6 +2261,79 @@ pub fn upsert_group_archives(
     Ok(())
 }
 
+/// Upserts one archive group while keeping the existing SHA-256 when the
+/// incoming record does not carry one. A resumed build adopts finalized
+/// shards from disk without re-hashing them, so the DB value must survive the
+/// per-shard persistence callbacks.
+pub fn upsert_group_archives_preserving_sha(
+    conn: &Connection,
+    root_id: i64,
+    group_id: &str,
+    shards: &[crate::ebook_archive::ArchiveShardRecord],
+) -> Result<()> {
+    let existing: std::collections::HashMap<String, String> = {
+        let mut stmt = conn.prepare(
+            "SELECT id, sha256 FROM ebook_archives WHERE root_id = ?1 AND group_id = ?2",
+        )?;
+        let mut rows = stmt.query(params![root_id, group_id])?;
+        let mut map = std::collections::HashMap::new();
+        while let Some(row) = rows.next()? {
+            map.insert(row.get::<_, String>(0)?, row.get::<_, String>(1)?);
+        }
+        map
+    };
+
+    let merged: Vec<crate::ebook_archive::ArchiveShardRecord> = shards
+        .iter()
+        .map(|shard| {
+            let mut record = shard.clone();
+            if record.sha256.is_empty() {
+                if let Some(sha) = existing.get(&record.id) {
+                    record.sha256 = sha.clone();
+                }
+            }
+            record
+        })
+        .collect();
+
+    upsert_group_archives(conn, root_id, group_id, &merged)
+}
+
+/// Same as `replace_root_archives`, but keeps existing SHA-256 values for
+/// records that do not carry one. Adopted shards are read from disk without
+/// being hashed again, so the final rewrite must not blank out checksums that
+/// are already stored.
+pub fn replace_root_archives_preserving_sha(
+    conn: &Connection,
+    root_id: i64,
+    shards: &[crate::ebook_archive::ArchiveShardRecord],
+) -> Result<()> {
+    let existing: std::collections::HashMap<String, String> = {
+        let mut stmt = conn.prepare("SELECT id, sha256 FROM ebook_archives WHERE root_id = ?1")?;
+        let mut rows = stmt.query(params![root_id])?;
+        let mut map = std::collections::HashMap::new();
+        while let Some(row) = rows.next()? {
+            map.insert(row.get::<_, String>(0)?, row.get::<_, String>(1)?);
+        }
+        map
+    };
+
+    let merged: Vec<crate::ebook_archive::ArchiveShardRecord> = shards
+        .iter()
+        .map(|shard| {
+            let mut record = shard.clone();
+            if record.sha256.is_empty() {
+                if let Some(sha) = existing.get(&record.id) {
+                    record.sha256 = sha.clone();
+                }
+            }
+            record
+        })
+        .collect();
+
+    replace_root_archives(conn, root_id, &merged)
+}
+
 /// Debug helper used by the scan pipeline to keep album cover keys stable.
 #[allow(dead_code)]
 pub fn album_art_key(root_id: i64, dir: &Path) -> String {
