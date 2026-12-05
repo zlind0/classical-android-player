@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -141,8 +143,21 @@ class RemoteDownloadManager(context: Context) {
     private val activeProgress = ConcurrentHashMap<String, Float>()
     private val activeChildren = ConcurrentHashMap<String, List<String>>()
 
+    /** 每个远端 URL 一把锁：同一物理文件被多个记录同时下载时只下载一次，也避免并发写同一个 blob。 */
+    private val urlLocks = ConcurrentHashMap<String, Mutex>()
+
+    /** 远端 URL -> 已下载的本地文件（跨记录共享：单曲/专辑/艺人/有声书章节）。 */
+    private val localByUrl = ConcurrentHashMap<String, String>()
+
     private val rootDir: File
         get() = File(appContext.filesDir, "remote_downloads").apply { if (!isDirectory) runCatching { mkdirs() } }
+
+    /**
+     * 物理文件共享层。同一个远端文件（例如 m4a/m4b 里的多个章节）无论被单曲、专辑、
+     * 艺人还是有声书章节引用，都只落盘一份；记录里的 localPath / chapterFiles 指向这里。
+     */
+    private val blobRoot: File
+        get() = File(rootDir, "blobs").apply { if (!isDirectory) runCatching { mkdirs() } }
 
     private val indexFile: File
         get() = File(rootDir, "index.json")
@@ -150,6 +165,7 @@ class RemoteDownloadManager(context: Context) {
     init {
         scope.launch {
             load()
+            rebuildLocalIndex()
             rebuildUi()
         }
     }
@@ -180,6 +196,8 @@ class RemoteDownloadManager(context: Context) {
         activeJobs.clear()
         activeProgress.clear()
         activeChildren.clear()
+        localByUrl.clear()
+        urlLocks.clear()
         _records.value = emptyList()
         persist()
         rebuildUi()
@@ -278,7 +296,11 @@ class RemoteDownloadManager(context: Context) {
                 })
             }
             add(
-                DownloadUnit(song.streamUrl, File(dir, "track.${audioExt(song)}"), 0L) { rec, path ->
+                DownloadUnit(
+                    song.streamUrl,
+                    blobFor(deviceId, song.streamUrl, audioExt(song)),
+                    0L,
+                ) { rec, path ->
                     rec.copy(tracks = rec.tracks.map { it.copy(localPath = path) })
                 },
             )
@@ -318,7 +340,7 @@ class RemoteDownloadManager(context: Context) {
                     )
                 })
             }
-            addAll(buildDeduplicatedTrackUnits(dir, "group", targets))
+            addAll(buildDeduplicatedTrackUnits(deviceId, targets))
         }
         enqueue(record, units, targets.map { stateKey(RemoteDownloadKind.TRACK, deviceId, it.id) })
     }
@@ -347,7 +369,7 @@ class RemoteDownloadManager(context: Context) {
                     )
                 })
             }
-            addAll(buildDeduplicatedTrackUnits(dir, "track", songs))
+            addAll(buildDeduplicatedTrackUnits(deviceId, songs))
         }
         enqueue(record, units, songs.map { stateKey(RemoteDownloadKind.TRACK, deviceId, it.id) })
     }
@@ -376,19 +398,18 @@ class RemoteDownloadManager(context: Context) {
                     )
                 })
             }
-            addAll(buildDeduplicatedTrackUnits(dir, "track", songs))
+            addAll(buildDeduplicatedTrackUnits(deviceId, songs))
         }
         enqueue(record, units, songs.map { stateKey(RemoteDownloadKind.TRACK, deviceId, it.id) })
     }
 
-    /** 同文件多章共用同一个 streamUrl：只下载一次物理文件，完成后回填所有关联章节的 localPath。 */
+    /** 同文件多章共用同一个 streamUrl：只下载一次物理文件（落到共享 blob），完成后回填所有关联章节的 localPath。 */
     private fun buildDeduplicatedTrackUnits(
-        dir: File,
-        prefix: String,
+        deviceId: String,
         songs: List<Song>,
-    ): List<DownloadUnit> = songs.distinctBy { it.streamUrl }.mapIndexed { i, song ->
+    ): List<DownloadUnit> = songs.distinctBy { it.streamUrl }.map { song ->
         val url = song.streamUrl
-        DownloadUnit(url, File(dir, "${prefix}_$i.${audioExt(song)}"), 0L) { rec, path ->
+        DownloadUnit(url, blobFor(deviceId, url, audioExt(song)), 0L) { rec, path ->
             rec.copy(
                 tracks = rec.tracks.map { t ->
                     if (t.remoteUrl == url) {
@@ -556,13 +577,12 @@ class RemoteDownloadManager(context: Context) {
                     ) { rec, path -> rec.copy(cover = fileUri(path)) },
                 )
             }
-            book.chapters.distinctBy { it.path }.forEachIndexed { i, ch ->
+            book.chapters.distinctBy { it.path }.forEach { ch ->
+                val url = RemoteUrls.audiobook(deviceId, ch.path)
                 add(
-                    DownloadUnit(
-                        RemoteUrls.audiobook(deviceId, ch.path),
-                        File(dir, "chapter_$i.${audioExt(ch.path)}"),
-                        ch.size,
-                    ) { rec, path -> rec.copy(chapterFiles = rec.chapterFiles + (ch.path to path)) },
+                    DownloadUnit(url, blobFor(deviceId, url, audioExt(ch.path)), ch.size) { rec, path ->
+                        rec.copy(chapterFiles = rec.chapterFiles + (ch.path to path))
+                    },
                 )
             }
         }
@@ -577,21 +597,21 @@ class RemoteDownloadManager(context: Context) {
         activeProgress.remove(activeKey)
         activeChildren.remove(activeKey)
 
+        val before = _records.value
         val updated = when (kind) {
             RemoteDownloadKind.TRACK -> deleteTrack(deviceId, key)
             RemoteDownloadKind.EBOOK -> deleteEbook(deviceId, key)
             RemoteDownloadKind.EBOOK_FOLDER -> deleteEbookFolder(deviceId, key)
-            else -> _records.value.filterNot {
+            else -> before.filterNot {
                 it.kind == kind && it.deviceId == deviceId && it.key == key
-            }.also {
-                _records.value.firstOrNull { r ->
-                    r.kind == kind && r.deviceId == deviceId && r.key == key
-                }?.let { r -> deleteRecordFiles(r) }
             }
         }
         _records.value = updated
         persist()
         rebuildUi()
+        rebuildLocalIndex()
+        // 物理文件是跨记录共享的：删记录只做引用计数回收，仍被别的记录引用的文件必须留着。
+        scope.launch(Dispatchers.IO) { collectGarbage(before, updated) }
     }
 
     private fun deleteTrack(deviceId: String, songId: String): List<RemoteDownloadRecord> {
@@ -602,19 +622,10 @@ class RemoteDownloadManager(context: Context) {
                 return@forEach
             }
             if (rec.kind == RemoteDownloadKind.TRACK && rec.key == songId) {
-                deleteRecordFiles(rec)
                 return@forEach
             }
             val kept = rec.tracks.filterNot { it.songId == songId }
-            val stillReferenced = kept.mapNotNull { it.localPath.takeIf { p -> p.isNotBlank() } }.toSet()
-            val removed = rec.tracks.filter { it.songId == songId }
-            removed.forEach { t ->
-                if (t.localPath.isNotBlank() && t.localPath !in stillReferenced) {
-                    runCatching { File(t.localPath).delete() }
-                }
-            }
             if (kept.isEmpty()) {
-                deleteRecordFiles(rec)
                 return@forEach
             }
             out += rec.copy(tracks = kept)
@@ -637,7 +648,6 @@ class RemoteDownloadManager(context: Context) {
                 return@forEach
             }
             if (rec.kind == RemoteDownloadKind.EBOOK && rec.key == path) {
-                deleteRecordFiles(rec)
                 return@forEach
             }
             val contained = rec.ebooks.any { it.path == path } || rec.ebookFiles.containsKey(path)
@@ -645,10 +655,8 @@ class RemoteDownloadManager(context: Context) {
                 out += rec
                 return@forEach
             }
-            rec.ebookFiles[path]?.let { runCatching { File(it).delete() } }
             val keptBooks = rec.ebooks.filterNot { it.path == path }
             if (keptBooks.isEmpty()) {
-                deleteRecordFiles(rec)
                 return@forEach
             }
             out += rec.copy(
@@ -674,7 +682,6 @@ class RemoteDownloadManager(context: Context) {
             it.deviceId == deviceId && it.kind == RemoteDownloadKind.EBOOK_FOLDER &&
                 (it.key == key || it.key.startsWith("$rootKey|$folderPrefix"))
         }
-        folderRecords.forEach { deleteRecordFiles(it) }
         var records = _records.value.filterNot { it in folderRecords }
 
         val bookPaths = records.asSequence()
@@ -690,9 +697,69 @@ class RemoteDownloadManager(context: Context) {
         return records
     }
 
-    private fun deleteRecordFiles(rec: RemoteDownloadRecord) {
-        rec.files.forEach { p -> runCatching { File(p).delete() } }
-        runCatching { recordDir(rec).deleteRecursively() }
+    /**
+     * 引用计数回收：删除记录后，只删已不再被任何记录引用的本地文件。
+     *
+     * 同一个 m4a/m4b 可能同时被单曲、专辑、艺人以及多个章节记录引用，物理文件统一放在
+     * [blobRoot]；老版本按记录分目录保存的文件也照样参与计数，不需要迁移，只有最后一个
+     * 引用消失时才真正删盘。
+     */
+    private fun collectGarbage(before: List<RemoteDownloadRecord>, after: List<RemoteDownloadRecord>) {
+        val keep = referencedFiles(after)
+        val candidates = referencedFiles(before)
+        candidates.filter { it.isNotBlank() && it !in keep }.forEach { path ->
+            runCatching { File(path).delete() }
+        }
+        pruneEmptyDirs()
+    }
+
+    private fun referencedFiles(records: List<RemoteDownloadRecord>): Set<String> {
+        val out = HashSet<String>()
+        records.forEach { rec ->
+            fun add(raw: String) {
+                ownedFile(raw)?.let { out += it }
+            }
+            // 只认记录里的语义字段（tracks/chapterFiles/ebooks/封面），不认 files：
+            // 删单章时 files 会留下旧路径，用它做引用计数会把已删除的文件永远留住。
+            rec.tracks.forEach {
+                add(it.localPath)
+                add(it.artworkUrl)
+            }
+            rec.chapterFiles.values.forEach(::add)
+            add(rec.ebookLocalPath)
+            rec.ebookFiles.values.forEach(::add)
+            add(rec.cover)
+            rec.ebookCovers.values.forEach(::add)
+        }
+        return out
+    }
+
+    /**
+     * 只回收 [rootDir] 里的文件。封面缓存（remote_library/art）等外部目录虽然也可能以
+     * file:// 出现在记录里，但它们不归下载管理器所有，不能跟着记录一起删。
+     */
+    private fun ownedFile(uriOrPath: String): String? {
+        if (uriOrPath.isBlank()) return null
+        val path = if (uriOrPath.startsWith("file:")) {
+            runCatching { Uri.parse(uriOrPath).path }.getOrNull()
+        } else {
+            uriOrPath
+        }
+        if (path.isNullOrBlank()) return null
+        val root = rootDir.absolutePath + File.separator
+        return path.takeIf { File(it).absolutePath.startsWith(root) }
+    }
+
+    /** 清掉回收后变空的目录，但保留根目录。 */
+    private fun pruneEmptyDirs() {
+        runCatching {
+            rootDir.walkBottomUp().forEach { f ->
+                if (f != rootDir && f.isDirectory) {
+                    val empty = runCatching { f.list()?.isEmpty() == true }.getOrDefault(false)
+                    if (empty) runCatching { f.delete() }
+                }
+            }
+        }
     }
 
     // ---- 下载执行 ----
@@ -723,13 +790,20 @@ class RemoteDownloadManager(context: Context) {
                             val frac = if (total > 0L) (read.toFloat() / total).coerceIn(0f, 1f) else 0f
                             publishProgress(k, childKeys, ((baseDone + frac) / units.size).coerceIn(0f, 1f))
                         }
-                        val local = unit.dest
-                        val ok = if (local.isFile && local.length() > 0L) {
-                            true
-                        } else {
-                            fetch(unit.url, local, unit.expectedBytes, progressed)
-                        }
-                        if (!ok) error("download failed: ${unit.url}")
+                        // 同一个远端文件可能被多个记录同时请求（例如快速连续下载同一 m4b 的两章）：
+                        // 按 URL 串行化，先到的下载到共享 blob，后面的直接复用，既省流量也不会写坏同一文件。
+                        val mutex = urlLocks.getOrPut(unit.url) { Mutex() }
+                        val local = mutex.withLock {
+                            val ready = unit.dest.takeIf { it.isFile && it.length() > 0L }
+                                ?: existingLocalPath(record.deviceId, unit.url)?.let(::File)
+                            if (ready != null) {
+                                ready
+                            } else if (fetch(unit.url, unit.dest, unit.expectedBytes, progressed)) {
+                                unit.dest
+                            } else {
+                                null
+                            }
+                        } ?: error("download failed: ${unit.url}")
                         rec = unit.apply(rec, local.absolutePath)
                         if (local.absolutePath !in rec.files) rec = rec.copy(files = rec.files + local.absolutePath)
                         baseDone += 1f
@@ -739,6 +813,7 @@ class RemoteDownloadManager(context: Context) {
                 _records.value = (_records.value.filterNot {
                     it.kind == rec.kind && it.deviceId == rec.deviceId && it.key == rec.key
                 } + rec).sortedBy { it.createdAt }
+                indexRecord(rec, force = true)
                 persist()
             } catch (t: Throwable) {
                 if (t !is kotlinx.coroutines.CancellationException) {
@@ -1047,6 +1122,37 @@ class RemoteDownloadManager(context: Context) {
         if (!dir.isDirectory) runCatching { dir.mkdirs() }
         return dir
     }
+
+    /** 一个远端 URL 对应的共享物理文件；同一文件的多个章节/多个记录都用这一个路径。 */
+    private fun blobFor(deviceId: String, url: String, ext: String): File =
+        File(File(blobRoot, sha1(deviceId)), "${sha1(url)}.$ext")
+
+    private fun urlKey(deviceId: String, url: String): String = "$deviceId\u0000$url"
+
+    /** 重建“远端 URL -> 本地文件”索引。索引可能因外部删文件而过期，使用时再校验文件是否还在。 */
+    private fun rebuildLocalIndex() {
+        localByUrl.clear()
+        _records.value.forEach { indexRecord(it) }
+    }
+
+    private fun indexRecord(rec: RemoteDownloadRecord, force: Boolean = false) {
+        fun put(key: String, path: String) {
+            if (key.isBlank() || path.isBlank()) return
+            if (force) localByUrl[key] = path else localByUrl.putIfAbsent(key, path)
+        }
+        rec.tracks.forEach { t ->
+            if (t.remoteUrl.isNotBlank()) put(urlKey(rec.deviceId, t.remoteUrl), t.localPath)
+        }
+        rec.chapterFiles.forEach { (path, local) ->
+            put(urlKey(rec.deviceId, RemoteUrls.audiobook(rec.deviceId, path)), local)
+        }
+    }
+
+    /** 这个远端文件是否已经被别的记录下载到本地；返回可直接复用的路径。 */
+    private fun existingLocalPath(deviceId: String, url: String): String? =
+        localByUrl[urlKey(deviceId, url)]?.takeIf { path ->
+            runCatching { File(path).isFile && File(path).length() > 0L }.getOrDefault(false)
+        }
 
     private fun audioExt(song: Song): String = extensionOf(song.path, song.streamUrl, "mp3")
     private fun audioExt(path: String): String = extensionOf(path, path, "mp3")
