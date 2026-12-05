@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.TextUnit
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 private const val CHARS_PER_SEC = 2f
@@ -108,7 +109,11 @@ fun MarqueeText(
             softWrap = false,
             overflow = TextOverflow.Visible,
             textAlign = textAlign,
-            modifier = Modifier.fillMaxWidth().graphicsLayer { translationX = -offset.value },
+            modifier = Modifier.fillMaxWidth().graphicsLayer {
+                // 整数像素位移：亚像素滚动会让每个字形每帧换一次 subpixel 变体，
+                // 白送一轮重新栅格化 + 纹理上传（播放页静止时实测 1 次/帧）。
+                translationX = -offset.value.roundToInt().toFloat()
+            },
         )
     }
 }

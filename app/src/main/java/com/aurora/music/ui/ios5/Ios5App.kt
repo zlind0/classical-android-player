@@ -65,6 +65,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -875,6 +876,15 @@ fun Ios5App() {
                         rotationY = faceFlip * 180f
                         cameraDistance = 8 * flipDensity.density
                         alpha = if (faceFlip < 0.5f) 1f else 0f
+                        // 翻转期间把整页渲进离屏图层：内容只栅格化一次，逐帧只变换图层纹理。
+                        // 否则透视矩阵下 Skia 每帧都要重栅格化整屏文字（实测 400+ 次纹理上传/帧，
+                        // 帧耗时 55~110ms，主线程同步等渲染线程 → 掉帧）。
+                        // 只在翻转中启用，静止时保持 Auto，避免平时多一次全屏离屏渲染。
+                        compositingStrategy = if (faceFlip > 0f && faceFlip < 1f) {
+                            CompositingStrategy.Offscreen
+                        } else {
+                            CompositingStrategy.Auto
+                        }
                     }
                     .background(Ios5Colors.linenBrush),
             ) {
@@ -2090,6 +2100,12 @@ fun Ios5App() {
                         rotationY = flip * 180f - 180f
                         cameraDistance = 8 * flipDensity.density
                         alpha = if (flip >= 0.5f) 1f else 0f
+                        // 同 ContentFace：翻转中改用离屏图层，避免逐帧重栅格化整页文字。
+                        compositingStrategy = if (flip > 0f && flip < 1f) {
+                            CompositingStrategy.Offscreen
+                        } else {
+                            CompositingStrategy.Auto
+                        }
                     },
             ) {
                 if (receiveActive) {
