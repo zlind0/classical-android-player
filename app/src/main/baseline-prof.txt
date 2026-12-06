@@ -1,0 +1,26 @@
+# Hand-authored startup baseline profile for nostalgiaPod.
+#
+# Class rules describe startup class loading. HS method rules cover the
+# lifecycle entry points and Compose roots on the launcher cold-start path.
+Lcom/aurora/music/AuroraApplication;
+Lcom/aurora/music/MainActivity;
+Lcom/aurora/music/data/AppContainer;
+Lcom/aurora/music/data/SettingsStore;
+Lcom/aurora/music/data/UiStateStore;
+Lcom/aurora/music/data/LocalLibrary;
+Lcom/aurora/music/data/LibrarySource;
+Lcom/aurora/music/ui/AuroraAppKt;
+Lcom/aurora/music/ui/theme/ThemeKt;
+Lcom/aurora/music/ui/ios5/Ios5AppKt;
+Lcom/aurora/music/ui/ios5/Ios5ThemeKt;
+Lcom/aurora/music/ui/ios5/Ios5ChromeKt;
+Lcom/aurora/music/ui/components/MarqueeTextKt;
+Lcom/aurora/music/viewmodel/PlayerViewModel;
+HSLcom/aurora/music/AuroraApplication;->attachBaseContext(Landroid/content/Context;)V
+HSLcom/aurora/music/AuroraApplication;->onCreate()V
+HSLcom/aurora/music/MainActivity;->attachBaseContext(Landroid/content/Context;)V
+HSLcom/aurora/music/MainActivity;->onCreate(Landroid/os/Bundle;)V
+HSLcom/aurora/music/data/AppContainer;-><init>(Landroid/content/Context;)V
+HSLcom/aurora/music/ui/AuroraAppKt;->AuroraApp(Landroidx/compose/runtime/Composer;I)V
+HSLcom/aurora/music/ui/theme/ThemeKt;->AuroraTheme(Lcom/aurora/music/data/UiPrefs;Lkotlin/jvm/functions/Function2;Landroidx/compose/runtime/Composer;II)V
+HSLcom/aurora/music/ui/ios5/Ios5AppKt;->Ios5App(Landroidx/compose/runtime/Composer;I)V
