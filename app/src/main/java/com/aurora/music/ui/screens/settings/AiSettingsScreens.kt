@@ -788,7 +788,7 @@ fun AiTaskSettingsScreen(
                                             remoteBulkPlan(
                                                 label = remote.deviceName,
                                                 library = remote,
-                                                rowsOf = { album -> container.remoteLibrary.albumRowsFor(album) },
+                                                rowsOf = { album -> container.remoteLibrary.albumRowsFor(remote.deviceId, album) },
                                             )
                                         }
                                         container.songTranslation.startBulk(plan)

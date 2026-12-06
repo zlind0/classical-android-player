@@ -54,18 +54,23 @@ fun localBulkPlan(label: String, stacks: List<BulkTranslationStack>): BulkTextPl
  * 一台在线曲库的计划：专辑用发送端的合并表（[rowsOf]），不在任何专辑里的曲目退回整标题。
  * 与本地一样，只收集文本，去重后交给控制器。
  */
-fun remoteBulkPlan(
+suspend fun remoteBulkPlan(
     label: String,
     library: RemoteDeviceLibrary,
-    rowsOf: (RemoteAlbumGroup) -> List<AlbumRow>,
+    rowsOf: suspend (RemoteAlbumGroup) -> List<AlbumRow>,
 ): BulkTextPlan {
     val acc = BulkAccumulator()
     library.songs.forEach { acc.addSong(it) }
     val covered = HashSet<String>()
     library.albums.forEach { album ->
         album.songs.forEach { covered += it.id }
-        val rows = runCatching { rowsOf(album) }.getOrNull()
-            ?: album.songs.mapIndexed { index, song -> AlbumRow.Single(song, index) }
+        val rows = try {
+            rowsOf(album)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            album.songs.mapIndexed { index, song -> AlbumRow.Single(song, index) }
+        }
         acc.addRows(rows)
     }
     library.songs.filter { it.id !in covered }.forEach { acc.add(it.title) }

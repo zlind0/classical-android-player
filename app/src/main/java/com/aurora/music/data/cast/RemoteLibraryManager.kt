@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.util.Base64
 import com.aurora.music.data.AlbumRow
+import com.aurora.music.data.albumMergeRows
 import com.aurora.music.data.albumTrackComparator
 import com.aurora.music.data.audiobook.AudiobookBook
 import com.aurora.music.data.audiobook.AudiobookChapter
@@ -13,9 +14,8 @@ import com.aurora.music.data.relay.CachedBookMeta
 import com.aurora.music.data.relay.RelayFileId
 import com.aurora.music.model.Song
 import com.aurora.music.util.accentFor
-import com.aurora.titlemerge.MergeInput
+import com.aurora.titlemerge.MERGE_NOISE_MAX_DEFAULT
 import com.aurora.titlemerge.MergedRow
-import com.aurora.titlemerge.mergeTracks
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import java.io.File
@@ -214,8 +214,21 @@ class RemoteLibraryManager(
     /** 所有远程歌曲（音乐 + 有声书章节）按播放用 id 索引，缓存维护用。 */
     private val songsById = ConcurrentHashMap<String, Song>()
 
-    /** 远程专辑的曲名合成结果（只对发送端开启合并的专辑计算）。 */
-    private val mergeRowsCache = ConcurrentHashMap<String, List<MergedRow>>()
+    private data class MusicProjection(
+        val songs: List<Song>,
+        val albums: List<RemoteAlbumGroup>,
+        val artists: List<RemoteArtistGroup>,
+    )
+
+    private data class CachedMusicProjection(
+        val tracks: List<RemoteTrackWire>,
+        val baseUrl: String,
+        val pathOrder: Boolean,
+        val cacheIds: Set<String>?,
+        val music: MusicProjection,
+    )
+
+    private val musicProjections = ConcurrentHashMap<String, CachedMusicProjection>()
 
     /** 快速扫描书库已经按需解析过的书；避免同一次运行反复请求。 */
     private val ebookDetailRequested = java.util.Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
@@ -555,6 +568,7 @@ class RemoteLibraryManager(
             .forEach { key -> artPrefetchJobs.remove(key)?.cancel() }
         val job = scope.launch {
             val failed = prefetchArtwork(snapshot)
+            musicProjections.remove(snapshot.deviceId)
             // 封面落盘后重建一次，artworkUrl 从远端 URL 换成 file://。
             rebuildLibraries()
             // 有图没拉下来就允许下一轮再试（已成功的会按文件是否存在跳过）。
@@ -576,15 +590,13 @@ class RemoteLibraryManager(
         val payload = if (cacheIds != null) filterWireForCache(cached.payload, cacheIds) else cached.payload
         val entries = LinkedHashSet<Pair<String, String>>()
         // 专辑封面 = 该专辑第一首的内嵌图；按 UI 的分组方式取一次即可。
-        payload.music
-            .filter { it.hasArt && it.id.isNotBlank() }
-            .groupBy { artGroupKey(it) }
-            .values
-            .forEach { tracks ->
-                tracks.firstOrNull()?.let { t ->
-                    entries += "songart|${t.id}" to "$base/media/songart?id=${enc(t.id)}"
-                }
+        val seenAlbums = HashSet<String>()
+        payload.music.forEach { track ->
+            if (track.hasArt && track.id.isNotBlank() && seenAlbums.add(artGroupKey(track))) {
+                val key = track.mediaKey
+                entries += "songart|$key" to "$base/media/songart?id=${enc(key)}"
             }
+        }
         payload.ebooks.filter { it.hasCover }.forEach {
             entries += "ebook|${it.path}" to "$base/media/cover?kind=ebook&key=${enc(it.path)}"
         }
@@ -674,6 +686,7 @@ class RemoteLibraryManager(
             }
         }
         RemoteArtCache.clearAll(appContext)
+        musicProjections.clear()
         runCatching { File(appContext.filesDir, "relay_cache").deleteRecursively() }
         persistLanEndpoints()
         rebuildLibraries()
@@ -681,6 +694,7 @@ class RemoteLibraryManager(
 
     private fun evictDeviceCache(deviceId: String) {
         payloads.remove(deviceId)
+        musicProjections.remove(deviceId)
         ebookExtras.remove(deviceId)
         offlineStrikes.remove(deviceId)
         lastSeenPersistedAt.remove(deviceId)
@@ -730,7 +744,26 @@ class RemoteLibraryManager(
                 }
                 else -> cached.payload
             }
-            val base = cached.copy(payload = payload).toLibrary(appContext, cacheOnly = cacheIds != null)
+            val baseUrl = "http://${cached.host}:${cached.port}"
+            val cachedMusic = musicProjections[cached.deviceId]
+            val music = if (cachedMusic != null && cachedMusic.tracks === cached.payload.music &&
+                cachedMusic.baseUrl == baseUrl && cachedMusic.pathOrder == payload.musicPathOrder &&
+                cachedMusic.cacheIds == cacheIds
+            ) {
+                cachedMusic.music
+            } else {
+                projectMusic(cached.deviceId, baseUrl, payload.music, payload.musicPathOrder).also {
+                    musicProjections[cached.deviceId] =
+                        CachedMusicProjection(cached.payload.music, baseUrl, payload.musicPathOrder, cacheIds, it)
+                }
+            }
+            val base = RemoteDeviceLibrary(
+                deviceId = cached.deviceId, deviceName = cached.deviceName, host = cached.host, port = cached.port,
+                online = cached.online, fetchedAt = cached.fetchedAt,
+                songs = music.songs, albums = music.albums, artists = music.artists,
+                ebookRoots = payload.ebookRoots, ebooks = payload.ebooks, audiobooks = payload.audiobooks,
+                videoRoots = payload.videoRoots, relay = cached.relay, cacheOnly = cacheIds != null,
+            )
             // 快速扫描书库的“按需条目”全部来自 NAS 实时接口，NAS 离线时不能出现。
             val extras = if (cacheIds != null) emptyList() else ebookExtras[cached.deviceId]?.values.orEmpty()
             val baseWithExtras = if (extras.isEmpty()) {
@@ -772,15 +805,22 @@ class RemoteLibraryManager(
         }
         val out = displayMerged.values.sortedBy { it.deviceName.lowercase() }
         _cachedLibraries.value = fullMerged.values.sortedBy { it.deviceName.lowercase() }
-        val allSongs = ConcurrentHashMap<String, Song>()
-        out.forEach { lib -> lib.songs.forEach { allSongs[it.id] = it } }
-        songsById.putAll(allSongs)
-        // 清掉已不存在设备的条目（保留正在播放的章节，避免缓存维护丢失映射）
-        val live = out.flatMap { it.songs }.map { it.id }.toSet()
-        songsById.keys.filter { it !in live && !it.startsWith("audiobook:remote:") }.forEach { songsById.remove(it) }
+        val old = _libraries.value
+        if (old.size != out.size || old.zip(out).any { (before, after) ->
+                before.deviceId != after.deviceId || before.songs !== after.songs
+            }
+        ) {
+            val live = HashSet<String>()
+            out.forEach { lib ->
+                lib.songs.forEach { song ->
+                    live.add(song.id)
+                    songsById[song.id] = song
+                }
+            }
+            songsById.keys.removeAll { it !in live && !it.startsWith("audiobook:remote:") }
+            lastQueueSignature = ""
+        }
         _libraries.value = out
-        mergeRowsCache.clear()
-        lastQueueSignature = ""
         // 远程有声书在听列表：以设备快照为元信息，播放记录为进度
         rebuildAbookRecents()
     }
@@ -797,40 +837,29 @@ class RemoteLibraryManager(
         recs: List<RemoteDownloadRecord>,
         includeBase: Boolean,
     ): RemoteDeviceLibrary {
-        val baseAlbums = if (includeBase) base.albums else emptyList()
         val baseEbooks = if (includeBase) base.ebooks else emptyList()
         val baseRoots = if (includeBase) base.ebookRoots else emptyList()
         val baseAudiobooks = if (includeBase) base.audiobooks else emptyList()
-        val baseArtistImages = if (includeBase) base.artists.associate { it.name to it.imageUrl } else emptyMap()
 
-        val albumsById = LinkedHashMap<String, RemoteAlbumGroup>()
-        baseAlbums.forEach { albumsById[it.id] = it }
-        downloads.downloadedAlbums(base.deviceId).forEach { group ->
-            val old = albumsById[group.id]
-            albumsById[group.id] = if (old == null) {
-                group
-            } else {
-                old.copy(
+        val downloadedAlbums = downloads.downloadedAlbums(base.deviceId)
+        val downloadedArtistCovers = downloads.artistCovers(base.deviceId)
+        val music = if (includeBase && downloadedAlbums.isEmpty() && downloadedArtistCovers.isEmpty()) {
+            MusicProjection(base.songs, base.albums, base.artists)
+        } else {
+            val albumsById = LinkedHashMap<String, RemoteAlbumGroup>()
+            if (includeBase) base.albums.forEach { albumsById[it.id] = it }
+            downloadedAlbums.forEach { group ->
+                val old = albumsById[group.id]
+                albumsById[group.id] = if (old == null) group else old.copy(
                     songs = mergeSongs(old.songs, group.songs),
                     artworkUrl = old.artworkUrl.ifBlank { group.artworkUrl },
                 )
             }
+            val albums = albumsById.values.sortedBy { it.title.lowercase() }
+            val songs = albums.flatMap { it.songs }
+            val baseImages = if (includeBase) base.artists.associate { it.name to it.imageUrl } else emptyMap()
+            MusicProjection(songs, albums, projectArtists(songs, downloadedArtistCovers, baseImages))
         }
-        val albums = albumsById.values.sortedBy { it.title.lowercase() }
-        val songs = albums.flatMap { it.songs }
-
-        val downloadedArtistCovers = downloads.artistCovers(base.deviceId)
-        val artists = songs.groupBy { it.artist.ifBlank { "未知艺人" } }
-            .map { (name, list) ->
-                RemoteArtistGroup(
-                    name = name,
-                    songs = list,
-                    imageUrl = downloadedArtistCovers[name]?.takeIf { it.isNotBlank() }
-                        ?: baseArtistImages[name].orEmpty()
-                        .ifBlank { list.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl.orEmpty() },
-                )
-            }
-            .sortedBy { it.name.lowercase() }
 
         val ebooksByPath = LinkedHashMap<String, RemoteEbookWire>()
         baseEbooks.forEach { ebooksByPath[it.path] = it }
@@ -859,9 +888,9 @@ class RemoteLibraryManager(
         downloads.downloadedAudiobooks(base.deviceId).forEach { audiobooksById.putIfAbsent(it.id, it) }
 
         return base.copy(
-            songs = songs,
-            albums = albums,
-            artists = artists,
+            songs = music.songs,
+            albums = music.albums,
+            artists = music.artists,
             ebookRoots = rootsByKey.values.toList(),
             ebooks = ebooks,
             audiobooks = audiobooksById.values.toList(),
@@ -889,38 +918,73 @@ class RemoteLibraryManager(
 
     // ---- 曲名合成（与本地专辑同一套 lib-titlemerge 规则） ----
 
-    private fun mergedLibRows(album: RemoteAlbumGroup): List<MergedRow> =
-        mergeRowsCache.getOrPut(album.id) {
-            mergeTracks(album.songs.map { MergeInput(it.id, it.title) })
+    data class AlbumDetail(val album: RemoteAlbumGroup, val rows: List<AlbumRow>)
+
+    suspend fun albumDetail(lib: RemoteDeviceLibrary, album: RemoteAlbumGroup): AlbumDetail =
+        withContext(Dispatchers.IO) {
+            val key = album.id.removePrefix("remote-album:${lib.deviceId}:")
+            val snapshot = payloads[lib.deviceId]
+            // Cache-only and downloaded views may overlay or omit tracks from the stored snapshot.
+            val scopedAlbum = if (!lib.cacheOnly && !lib.hasDownloads && snapshot?.fetchedAt == lib.fetchedAt) {
+                val tracks = runCatching { RemoteLibraryDb.albumTracks(storeDir, lib.deviceId, key, lib.fetchedAt) }.getOrDefault(emptyList())
+                projectAlbums(lib.deviceId, lib.baseUrl, tracks, snapshot.payload.musicPathOrder).singleOrNull()
+                    ?.takeIf { it.id == album.id }
+            } else null
+            val selected = scopedAlbum ?: album
+            AlbumDetail(selected, albumRowsFor(lib.deviceId, selected))
         }
 
-    /** 专辑详情 UI 用：开启合并时返回可展开的分组行，否则逐曲单行。 */
-    fun albumRowsFor(album: RemoteAlbumGroup): List<AlbumRow> {
-        if (!album.mergeTitles) {
-            return album.songs.mapIndexed { i, s -> AlbumRow.Single(s, i) }
+    suspend fun albumRowsFor(deviceId: String, album: RemoteAlbumGroup): List<AlbumRow> {
+        val key = album.id.removePrefix("remote-album:$deviceId:")
+        return mapMergeRows(mergeRows(deviceId, key, album), album.songs)
+    }
+
+    suspend fun artistAlbums(lib: RemoteDeviceLibrary, artist: RemoteArtistGroup): List<RemoteAlbumGroup> =
+        withContext(Dispatchers.IO) {
+            val keys = if (!lib.cacheOnly && !lib.hasDownloads) {
+                runCatching { RemoteLibraryDb.artistAlbumKeys(storeDir, lib.deviceId, artist.name, lib.fetchedAt) }.getOrDefault(emptyList())
+            } else emptyList()
+            val prefix = "remote-album:${lib.deviceId}:"
+            if (keys.isNotEmpty()) {
+                val ids = keys.mapTo(HashSet()) { prefix + it }
+                lib.albums.filter { it.id in ids }
+            } else {
+                val trackIds = artist.songs.mapTo(HashSet()) { it.id }
+                lib.albums.filter { album -> album.songs.any { it.id in trackIds } }
+            }
         }
-        return mapMergeRows(mergedLibRows(album), album.songs)
+
+    private suspend fun mergeRows(deviceId: String, key: String, album: RemoteAlbumGroup): List<MergedRow>? {
+        if (!album.mergeTitles) return null
+        val previous = runCatching { RemoteLibraryDb.albumMerge(storeDir, deviceId, key) }.getOrNull()
+        return albumMergeRows(previous, album.songs, MERGE_NOISE_MAX_DEFAULT) { updated ->
+            runCatching { RemoteLibraryDb.saveAlbumMerge(storeDir, deviceId, key, previous, updated) }
+        }
     }
 
-    /** 正在播放页：远程歌曲也要显示“大标题 + 小标题”。 */
-    fun mergedTitleForSong(songId: String): Pair<String, String>? {
+    private fun albumForSong(songId: String): Pair<RemoteDeviceLibrary, RemoteAlbumGroup>? {
         if (!songId.startsWith("remote:")) return null
-        val album = _libraries.value.asSequence()
-            .flatMap { it.albums.asSequence() }
-            .firstOrNull { a -> a.mergeTitles && a.songs.any { it.id == songId } }
+        val song = songsById[songId] ?: return null
+        val device = songId.removePrefix("remote:").substringBeforeLast(':')
+        val lib = _libraries.value.firstOrNull { it.deviceId == device } ?: return null
+        val albumId = "remote-album:$device:" + remoteAlbumKey(song.albumId, song.artist, song.album)
+        val album = lib.albums.firstOrNull { it.id == albumId && it.mergeTitles && it.songs.any { song -> song.id == songId } }
+            ?: lib.albums.firstOrNull { it.mergeTitles && it.songs.any { song -> song.id == songId } }
             ?: return null
-        return libLookupMergedTitle(mergedLibRows(album), album.songs, songId)
+        return lib to album
     }
 
-    /** 歌曲介绍用：查远程曲目所在的整部大作品分组（未合并返回 null）。 */
-    fun majorGroupForSong(songId: String): com.aurora.music.data.MajorGroup? {
-        if (!songId.startsWith("remote:")) return null
-        val album = _libraries.value.asSequence()
-            .flatMap { it.albums.asSequence() }
-            .firstOrNull { a -> a.mergeTitles && a.songs.any { it.id == songId } }
-            ?: return null
-        val song = album.songs.firstOrNull { it.id == songId } ?: return null
-        return com.aurora.music.data.findMajorGroup(mergedLibRows(album), album.songs, song)
+    suspend fun mergedTitleForSong(songId: String): Pair<String, String>? = withContext(Dispatchers.IO) {
+        val (lib, album) = albumForSong(songId) ?: return@withContext null
+        val key = album.id.removePrefix("remote-album:${lib.deviceId}:")
+        libLookupMergedTitle(mergeRows(lib.deviceId, key, album), album.songs, songId)
+    }
+
+    suspend fun majorGroupForSong(songId: String): com.aurora.music.data.MajorGroup? = withContext(Dispatchers.IO) {
+        val (lib, album) = albumForSong(songId) ?: return@withContext null
+        val song = songsById[songId] ?: return@withContext null
+        val key = album.id.removePrefix("remote-album:${lib.deviceId}:")
+        com.aurora.music.data.findMajorGroup(mergeRows(lib.deviceId, key, album), album.songs, song)
     }
 
     // ---- 电子书 ----
@@ -2073,19 +2137,7 @@ class RemoteLibraryManager(
         }
     }
 
-    /** 把磁盘快照转成 UI 可直接用的只读资料库（转换逻辑复用旧 [CachedPayload]）。 */
-    private fun RemoteLibrarySnapshot.toLibrary(context: Context, cacheOnly: Boolean = false): RemoteDeviceLibrary =
-        CachedPayload(
-            deviceId = deviceId,
-            deviceName = deviceName,
-            host = host,
-            port = port,
-            fetchedAt = fetchedAt,
-            lastSeenAt = lastSeenAt,
-            payload = payload,
-            online = online,
-            relay = relay,
-        ).toLibrary(context, cacheOnly)
+
 
     private fun loadRecents() {
         runCatching {
@@ -2285,94 +2337,95 @@ class RemoteLibraryManager(
         val payload: RemoteLibraryWire = RemoteLibraryWire(),
         val online: Boolean = false,
         val relay: Boolean = false,
-    ) {
-        fun toLibrary(context: Context, cacheOnly: Boolean = false): RemoteDeviceLibrary {
-            val sid = deviceId
-            val base = "http://$host:$port"
-            val mergeById = HashMap<String, Boolean>()
-            // 专辑封面用「该专辑第一首有封面的曲目」同一个文件：同一张专辑的所有曲目
-            // 共享一个封面缓存键，切网后整张专辑都不用重新下载，预取也只需取一次。
-            val artIdByGroup = HashMap<String, String>()
-            payload.music.filter { it.hasArt && it.id.isNotBlank() }.forEach { t ->
-                artIdByGroup.getOrPut(artGroupKey(t)) { t.mediaKey }
+    )
+
+    private fun projectMusic(sid: String, base: String, tracks: List<RemoteTrackWire>, pathOrder: Boolean): MusicProjection {
+        val albums = projectAlbums(sid, base, tracks, pathOrder)
+        val songs = albums.flatMap { it.songs }
+        return MusicProjection(songs, albums, projectArtists(songs))
+    }
+
+    private fun projectArtists(
+        songs: List<Song>,
+        downloadedCovers: Map<String, String> = emptyMap(),
+        baseImages: Map<String, String> = emptyMap(),
+    ): List<RemoteArtistGroup> =
+        songs.groupBy { remoteArtistName(it.artist) }.map { (name, tracks) ->
+            RemoteArtistGroup(
+                name = name,
+                songs = tracks,
+                imageUrl = downloadedCovers[name]?.takeIf { it.isNotBlank() }
+                    ?: baseImages[name].orEmpty()
+                        .ifBlank { tracks.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl.orEmpty() },
+            )
+        }.sortedBy { it.name.lowercase() }
+
+    private fun projectAlbums(
+        sid: String, base: String, tracks: List<RemoteTrackWire>, pathOrder: Boolean,
+    ): List<RemoteAlbumGroup> {
+        val mergeById = HashMap<String, Boolean>()
+        // 专辑封面用「该专辑第一首有封面的曲目」同一个文件：同一张专辑的所有曲目
+        // 共享一个封面缓存键，切网后整张专辑都不用重新下载，预取也只需取一次。
+        val artByGroup = HashMap<String, String>()
+        tracks.forEach { track ->
+            if (track.hasArt && track.id.isNotBlank()) {
+                artByGroup.getOrPut(artGroupKey(track)) {
+                    val mediaKey = track.mediaKey
+                    val url = "$base/media/songart?id=${URLEncoder.encode(mediaKey, "UTF-8")}"
+                    RemoteArtCache.cachedOrRemote(appContext, sid, "songart|$mediaKey", url)
+                }
             }
-            // path 只参与本地同款排序，构造完播放用 Song 后会清空，避免被当成真实文件路径。
-            val rawSongs = payload.music.filter { it.id.isNotBlank() }.map { t ->
-                val id = "remote:$sid:" + Base64.encodeToString(
-                    t.id.toByteArray(Charsets.UTF_8),
-                    Base64.URL_SAFE or Base64.NO_WRAP,
-                )
-                mergeById[id] = t.mergeTitles
-                val artId = artIdByGroup[artGroupKey(t)]
-                val remoteArt = if (artId != null) {
-                    "$base/media/songart?id=${URLEncoder.encode(artId, "UTF-8")}"
-                } else {
-                    ""
-                }
-                Song(
-                    id = id,
-                    title = t.title.ifBlank { t.id },
-                    artist = t.artist,
-                    album = t.album,
-                    artworkUrl = if (artId == null) {
-                        ""
-                    } else {
-                        RemoteArtCache.cachedOrRemote(context, sid, "songart|$artId", remoteArt)
-                    },
-                    durationSec = t.durationSec,
-                    // 虚拟 URL：使用共享 mediaKey，同文件多章与局域网/中继切换共用一份缓存。
-                    streamUrl = RemoteUrls.music(sid, t.mediaKey),
-                    albumId = t.albumId,
-                    artistId = t.artistId,
-                    trackNumber = t.trackNumber,
-                    discNumber = t.discNumber,
-                    path = t.path,
-                    accent = accentFor(id),
-                    clipStartMs = t.startMs,
-                    clipEndMs = t.endMs,
-                )
-            }
-            val comparator = albumTrackComparator(payload.musicPathOrder)
-            val albums = rawSongs.groupBy { it.albumId.ifBlank { "${it.artist}|${it.album}" } }
-                .map { (key, list) ->
-                    val ordered = list.sortedWith(comparator).map { it.copy(path = "") }
-                    RemoteAlbumGroup(
-                        id = "remote-album:$sid:$key",
-                        title = ordered.first().album.ifBlank { "未知专辑" },
-                        artist = ordered.first().artist,
-                        artworkUrl = ordered.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl.orEmpty(),
-                        songs = ordered,
-                        mergeTitles = ordered.all { mergeById[it.id] != false },
-                    )
-                }
-                .sortedBy { it.title.lowercase() }
-            val songs = albums.flatMap { it.songs }
-            val artists = songs.groupBy { it.artist.ifBlank { "未知艺人" } }
-                .map { (name, list) ->
-                    RemoteArtistGroup(
-                        name = name,
-                        songs = list,
-                        imageUrl = list.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl.orEmpty(),
-                    )
-                }
-                .sortedBy { it.name.lowercase() }
-            return RemoteDeviceLibrary(
-                deviceId = sid, deviceName = deviceName, host = host, port = port,
-                online = online, fetchedAt = fetchedAt,
-                songs = songs, artists = artists, albums = albums,
-                ebookRoots = payload.ebookRoots,
-                ebooks = payload.ebooks, audiobooks = payload.audiobooks,
-                videoRoots = payload.videoRoots,
-                relay = relay,
-                cacheOnly = cacheOnly,
+        }
+        // path 只参与本地同款排序，构造完播放用 Song 后会清空，避免被当成真实文件路径。
+        val rawSongs = tracks.filter { it.id.isNotBlank() }.map { t ->
+            val id = "remote:$sid:" + Base64.encodeToString(
+                t.id.toByteArray(Charsets.UTF_8),
+                Base64.URL_SAFE or Base64.NO_WRAP,
+            )
+            mergeById[id] = t.mergeTitles
+            Song(
+                id = id,
+                title = t.title.ifBlank { t.id },
+                artist = t.artist,
+                album = t.album,
+                artworkUrl = artByGroup[artGroupKey(t)].orEmpty(),
+                durationSec = t.durationSec,
+                // 虚拟 URL：使用共享 mediaKey，同文件多章与局域网/中继切换共用一份缓存。
+                streamUrl = RemoteUrls.music(sid, t.mediaKey),
+                albumId = t.albumId,
+                artistId = t.artistId,
+                trackNumber = t.trackNumber,
+                discNumber = t.discNumber,
+                path = t.path,
+                accent = accentFor(id),
+                clipStartMs = t.startMs,
+                clipEndMs = t.endMs,
             )
         }
+        val comparator = albumTrackComparator(pathOrder)
+        return rawSongs.groupBy { remoteAlbumKey(it.albumId, it.artist, it.album) }
+            .map { (key, list) ->
+                val ordered = list.sortedWith(comparator).map { it.copy(path = "") }
+                RemoteAlbumGroup(
+                    id = "remote-album:$sid:$key",
+                    title = ordered.first().album.ifBlank { "未知专辑" },
+                    artist = ordered.first().artist,
+                    artworkUrl = ordered.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl.orEmpty(),
+                    songs = ordered,
+                    mergeTitles = ordered.all { mergeById[it.id] != false },
+                )
+            }
+            .sortedBy { it.title.lowercase() }
     }
 }
 
-/** 远程专辑的分组键：与 UI 的专辑聚合规则保持一致。 */
-private fun artGroupKey(t: RemoteTrackWire): String =
-    t.albumId.ifBlank { "${t.artist}|${t.album}" }
+internal fun remoteAlbumKey(albumId: String, artist: String, album: String): String =
+    albumId.ifBlank { "$artist|$album" }
+
+internal fun artGroupKey(track: RemoteTrackWire): String =
+    remoteAlbumKey(track.albumId, track.artist, track.album)
+
+internal fun remoteArtistName(artist: String): String = artist.ifBlank { "未知艺人" }
 
 /** NAS 离线时合并出来的虚拟电子书根目录。 */
 private const val CACHED_EBOOK_ROOT_KEY = "cached"

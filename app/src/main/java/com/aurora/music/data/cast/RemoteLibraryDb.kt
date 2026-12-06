@@ -1,6 +1,7 @@
 package com.aurora.music.data.cast
 
 import android.content.ContentValues
+import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import java.io.File
 import java.security.MessageDigest
@@ -29,13 +30,13 @@ internal data class RemoteLibrarySnapshot(
  * - 每台设备一个 `.db` 文件（`filesDir/remote_library/<sha1(deviceId).take(20)>.db`）；
  * - 表按数据类型拆开（曲目/电子书/有声书/章节），列表顺序用 `ord` 保留；
  * - 版本没变时只更新 meta 表，不重写曲目表；
- * - 过期清理只需要关掉连接后删文件，没有额外索引要维护。
- *
- * 数据库只当缓存用，schema 变化时直接重建，不做迁移。
+ * - 音乐浏览键和标题合并结果与远端快照存放在同一设备数据库中。
  */
 internal object RemoteLibraryDb {
 
-    private const val SCHEMA_VERSION = 9
+    private const val SCHEMA_VERSION = 10
+    private const val TRACK_COLUMNS = "id, title, artist, album, albumId, artistId, durationSec, " +
+        "trackNumber, discNumber, hasArt, mergeTitles, path, startMs, endMs, mediaId"
     private const val DB_EXT = ".db"
 
     fun file(dir: File, deviceId: String): File = File(dir, safeId(deviceId) + DB_EXT)
@@ -56,32 +57,8 @@ internal object RemoteLibraryDb {
             val deviceId = meta["deviceId"].orEmpty()
             if (deviceId.isBlank()) return@use null
 
-            val music = ArrayList<RemoteTrackWire>()
-            it.rawQuery(
-                "SELECT id, title, artist, album, albumId, artistId, durationSec, trackNumber, " +
-                    "discNumber, hasArt, mergeTitles, path, startMs, endMs, mediaId FROM tracks ORDER BY ord",
-                null,
-            ).use { c ->
-                while (c.moveToNext()) {
-                    music += RemoteTrackWire(
-                        id = c.getString(0),
-                        title = c.getString(1),
-                        artist = c.getString(2),
-                        album = c.getString(3),
-                        albumId = c.getString(4),
-                        artistId = c.getString(5),
-                        durationSec = c.getInt(6),
-                        trackNumber = c.getInt(7),
-                        discNumber = c.getInt(8),
-                        hasArt = c.getInt(9) != 0,
-                        mergeTitles = c.getInt(10) != 0,
-                        path = c.getString(11),
-                        startMs = c.getLong(12),
-                        endMs = c.getLong(13),
-                        mediaId = c.getString(14),
-                    )
-                }
-            }
+            val music = it.rawQuery("SELECT $TRACK_COLUMNS FROM tracks ORDER BY ord", null)
+                .use { cursor -> cursor.readTracks() }
 
             val archivesByRoot = HashMap<Long, MutableList<RemoteEbookArchiveWire>>()
             it.rawQuery(
@@ -215,6 +192,61 @@ internal object RemoteLibraryDb {
         }
     }
 
+    fun albumTracks(dir: File, deviceId: String, albumKey: String, fetchedAt: Long): List<RemoteTrackWire> =
+        readExisting(dir, deviceId, emptyList()) { db ->
+            db.rawQuery("SELECT $TRACK_COLUMNS FROM tracks WHERE browseAlbumKey = ? AND (SELECT v FROM meta WHERE k = 'fetchedAt') = ? ORDER BY ord",
+                arrayOf(albumKey, fetchedAt.toString()))
+                .use { it.readTracks() }
+        }
+
+    fun artistAlbumKeys(dir: File, deviceId: String, artist: String, fetchedAt: Long): List<String> =
+        readExisting(dir, deviceId, emptyList()) { db ->
+            db.rawQuery(
+                "SELECT DISTINCT browseAlbumKey FROM tracks WHERE browseArtist = ? AND id != '' AND (SELECT v FROM meta WHERE k = 'fetchedAt') = ?",
+                arrayOf(artist, fetchedAt.toString()),
+            ).use { cursor ->
+                buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
+            }
+        }
+
+    fun albumMerge(dir: File, deviceId: String, albumKey: String): String? =
+        readExisting(dir, deviceId, null) { db ->
+            db.rawQuery("SELECT rowsJson FROM album_merges WHERE albumKey = ?", arrayOf(albumKey))
+                .use { if (it.moveToFirst()) it.getString(0) else null }
+        }
+
+    fun saveAlbumMerge(dir: File, deviceId: String, albumKey: String, previous: String?, updated: String) {
+        readExisting(dir, deviceId, Unit) { db ->
+            val values = ContentValues().apply { put("rowsJson", updated) }
+            if (previous == null) {
+                values.put("albumKey", albumKey)
+                db.insertWithOnConflict("album_merges", null, values, SQLiteDatabase.CONFLICT_IGNORE)
+            } else {
+                db.update("album_merges", values, "albumKey = ? AND rowsJson = ?", arrayOf(albumKey, previous))
+            }
+        }
+    }
+
+    private fun <T> readExisting(dir: File, deviceId: String, fallback: T, block: (SQLiteDatabase) -> T): T {
+        val file = file(dir, deviceId)
+        if (!file.isFile) return fallback
+        return SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            if (db.version == SCHEMA_VERSION) block(db) else fallback
+        }
+    }
+
+    private fun Cursor.readTracks(): List<RemoteTrackWire> = buildList {
+        while (moveToNext()) {
+            add(RemoteTrackWire(
+                id = getString(0), title = getString(1), artist = getString(2), album = getString(3),
+                albumId = getString(4), artistId = getString(5), durationSec = getInt(6),
+                trackNumber = getInt(7), discNumber = getInt(8), hasArt = getInt(9) != 0,
+                mergeTitles = getInt(10) != 0, path = getString(11), startMs = getLong(12),
+                endMs = getLong(13), mediaId = getString(14),
+            ))
+        }
+    }
+
     /** 全量写一份快照：一个事务里清空并重建所有表。 */
     fun write(dir: File, snapshot: RemoteLibrarySnapshot) {
         val db = open(file(dir, snapshot.deviceId))
@@ -268,9 +300,12 @@ internal object RemoteLibraryDb {
                     track.put("startMs", t.startMs)
                     track.put("endMs", t.endMs)
                     track.put("mediaId", t.mediaId)
+                    track.put("browseAlbumKey", artGroupKey(t))
+                    track.put("browseArtist", remoteArtistName(t.artist))
                     it.insert("tracks", null, track)
                 }
 
+                it.execSQL("DELETE FROM album_merges WHERE albumKey NOT IN (SELECT browseAlbumKey FROM tracks)")
                 val root = ContentValues()
                 val archive = ContentValues()
                 snapshot.payload.ebookRoots.forEachIndexed { ord, r ->
@@ -406,6 +441,32 @@ internal object RemoteLibraryDb {
         if (db.version != SCHEMA_VERSION) {
             db.beginTransaction()
             try {
+                when (db.version) {
+                    SCHEMA_VERSION -> {
+                        db.setTransactionSuccessful()
+                        return db
+                    }
+                    9 -> {
+                        db.execSQL("ALTER TABLE tracks ADD COLUMN browseAlbumKey TEXT NOT NULL DEFAULT ''")
+                        db.execSQL("ALTER TABLE tracks ADD COLUMN browseArtist TEXT NOT NULL DEFAULT ''")
+                        db.compileStatement("UPDATE tracks SET browseAlbumKey = ?, browseArtist = ? WHERE ord = ?").use { update ->
+                            db.rawQuery("SELECT ord, albumId, artist, album FROM tracks ORDER BY ord", null).use { rows ->
+                                while (rows.moveToNext()) {
+                                    val artist = rows.getString(2)
+                                    update.bindString(1, remoteAlbumKey(rows.getString(1), artist, rows.getString(3)))
+                                    update.bindString(2, remoteArtistName(artist))
+                                    update.bindLong(3, rows.getLong(0))
+                                    update.executeUpdateDelete()
+                                }
+                            }
+                        }
+                        createMusicBrowseIndexes(db)
+                        db.version = SCHEMA_VERSION
+                        db.setTransactionSuccessful()
+                        return db
+                    }
+                }
+                db.execSQL("DROP TABLE IF EXISTS album_merges")
                 db.execSQL("DROP TABLE IF EXISTS meta")
                 db.execSQL("DROP TABLE IF EXISTS tracks")
                 db.execSQL("DROP TABLE IF EXISTS ebook_roots")
@@ -422,7 +483,7 @@ internal object RemoteLibraryDb {
                         "artistId TEXT NOT NULL, durationSec INTEGER NOT NULL, trackNumber INTEGER NOT NULL, " +
                         "discNumber INTEGER NOT NULL, hasArt INTEGER NOT NULL, mergeTitles INTEGER NOT NULL, " +
                         "path TEXT NOT NULL, startMs INTEGER NOT NULL, endMs INTEGER NOT NULL, " +
-                        "mediaId TEXT NOT NULL)",
+                        "mediaId TEXT NOT NULL, browseAlbumKey TEXT NOT NULL, browseArtist TEXT NOT NULL)",
                 )
                 db.execSQL(
                     "CREATE TABLE ebook_roots (" +
@@ -461,6 +522,7 @@ internal object RemoteLibraryDb {
                         "ord INTEGER PRIMARY KEY NOT NULL, key TEXT NOT NULL, rootPath TEXT NOT NULL, " +
                         "displayName TEXT NOT NULL, videoCount INTEGER NOT NULL)",
                 )
+                createMusicBrowseIndexes(db)
                 db.version = SCHEMA_VERSION
                 db.setTransactionSuccessful()
             } finally {
@@ -468,6 +530,12 @@ internal object RemoteLibraryDb {
             }
         }
         return db
+    }
+
+    private fun createMusicBrowseIndexes(db: SQLiteDatabase) {
+        db.execSQL("CREATE INDEX tracks_browse_album ON tracks(browseAlbumKey, ord)")
+        db.execSQL("CREATE INDEX tracks_browse_artist_album ON tracks(browseArtist, browseAlbumKey)")
+        db.execSQL("CREATE TABLE album_merges (albumKey TEXT PRIMARY KEY NOT NULL, rowsJson TEXT NOT NULL)")
     }
 
     private fun safeId(s: String): String = sha1(s).take(20)

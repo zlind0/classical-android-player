@@ -137,7 +137,7 @@ class TranslationBulkPlanTest {
             songs = listOf(i, ii, single, loose),
             albums = listOf(mergedAlbum, singleAlbum),
         )
-        val plan = remoteBulkPlan("客厅 NAS", library) { album ->
+        val plan = kotlinx.coroutines.runBlocking { remoteBulkPlan("客厅 NAS", library) { album ->
             when (album.id) {
                 "ra" -> listOf(
                     AlbumRow.Group(
@@ -147,7 +147,7 @@ class TranslationBulkPlanTest {
                 )
                 else -> album.songs.mapIndexed { index, s -> AlbumRow.Single(s, index) }
             }
-        }
+        } }
 
         assertTrue(
             plan.texts.containsAll(

@@ -78,7 +78,8 @@ fun Ios5RemoteDetail(
     deviceName: String,
     songs: List<Song>,
     albums: List<RemoteAlbumGroup>,
-    singleAlbum: RemoteAlbumGroup? = null,
+    albumDetail: com.aurora.music.data.cast.RemoteLibraryManager.AlbumDetail? = null,
+    artistSongCount: Int = 0,
     /** 远端当前是否在线；离线时缓存内容变灰不可点（已下载条目除外）。 */
     available: Boolean = true,
     player: PlayerUiState,
@@ -92,23 +93,20 @@ fun Ios5RemoteDetail(
 ) {
     val downloads = (LocalContext.current.applicationContext as AuroraApplication).container.remoteDownloads
     // 从专辑列表直接进来时 singleAlbum 就是当前专辑；从艺人页点专辑会导航到新的 album 路由。
-    val album = singleAlbum
+    val album = albumDetail?.album
     val shownSongs = album?.songs ?: songs
     val shownTitle = album?.title ?: title
     val shownSubtitle = album?.artist?.ifBlank { subtitle } ?: subtitle
     val container = (LocalContext.current.applicationContext as AuroraApplication).container
     // 中继/局域网图标要订阅集合；直接调用 isRelayDevice() 不会触发重组。
     val relayDevices by container.remoteLibrary.relayDevices.collectAsStateWithLifecycle()
-    // 与本地专辑详情一致：发送端库开启曲名合成时，按 lib-titlemerge 结果分组显示。
-    val mergedRows = remember(album) {
-        if (album != null && album.mergeTitles) container.remoteLibrary.albumRowsFor(album)
-        else emptyList()
-    }
+    val mergedRows = albumDetail?.rows.orEmpty()
+    val songCount = if (album == null && !isArtistSongs) artistSongCount else shownSongs.size
     var expanded by com.aurora.music.ui.rememberEntryExpandedState("remote_merge")
 
     // 长列表/折叠组不依赖滚动：整张远程专辑一次入队。
     // 合并组只翻 major/minor，完整标题由控制器合成后落库。
-    prefetchAlbumSongs(shownSongs, mergedRows)
+    if (album != null || isArtistSongs) prefetchAlbumSongs(shownSongs, mergedRows)
 
     // 滚动位置按设备 + 实际对象区分，避免不同设备上的同名专辑/艺人互相串位置。
     val listStateKey = "remote_detail:$deviceId:" + when {
@@ -118,7 +116,7 @@ fun Ios5RemoteDetail(
     }
     Column(Modifier.fillMaxSize()) {
         Ios5NavBar(title = translatedText(shownTitle), onBack = onBack, onSearch = onSearch)
-        if (shownSongs.isEmpty()) {
+        if (songCount == 0) {
             Ios5Empty("这里没有歌曲")
         } else {
             LazyColumn(
@@ -179,7 +177,7 @@ fun Ios5RemoteDetail(
                                     )
                                 }
                                 Text(
-                                    "${shownSongs.size} 首",
+                                    "$songCount 首",
                                     fontSize = 13.sp,
                                     color = Ios5Colors.TextSecondary,
                                 )
@@ -211,11 +209,11 @@ fun Ios5RemoteDetail(
                                 headerRow()
                             }
                         }
-                        if (headerArtist != null && shownSongs.isNotEmpty()) {
+                        if (headerArtist != null && songCount > 0) {
                             Ios5CellDivider()
                             Ios5MusicCell(
                                 title = "所有歌曲",
-                                count = "${shownSongs.size}",
+                                count = "$songCount",
                                 onClick = onOpenArtistSongs,
                             )
                         }
