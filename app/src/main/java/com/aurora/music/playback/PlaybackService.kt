@@ -134,9 +134,6 @@ class PlaybackService : MediaLibraryService() {
     @Volatile private var sleepFadeActive = false
     private var sleepFadeStartMs = 0L
     private var sleepFadeMs = 0
-    @Volatile private var wakeFadeActive = false
-    private var wakeFadeStartMs = 0L
-    private var wakeFadeMs = 0
     private val nowPlaying by lazy { NowPlayingStore(this) }
 
     private var xfadeActive = false
@@ -237,25 +234,14 @@ class PlaybackService : MediaLibraryService() {
                         .build()
                     return com.decent.usbaudio.media3.UsbAudioSink(delegate, context).also {
                         usbSink = it
-                        it.pcmTap = com.decent.usbaudio.media3.UsbAudioSink.PcmTap { buf, enc, ch, sr ->
-                            container.visualizer.pushPcm(buf, enc, ch, sr)
-                        }
-                        // native libflac decodes in c++ and never reaches handleBuffer
-                        val sink = it
-                        container.visualizer.monoSource = object : VisualizerController.MonoSource {
-                            override fun read(out: FloatArray) = sink.readNativePcm(out)
-                            override fun sampleRate() = sink.nativeEngineSampleRate
-                            override fun active() = sink.nativeEngineActive
-                        }
                     }
                 }
-                val base = DefaultAudioSink.Builder(context)
+                return DefaultAudioSink.Builder(context)
                     .setAudioProcessors(arrayOf(monoProcessor, correctionConv, auroraDsp, convolver))
                     .setEnableFloatOutput(useFloat)
                     // float bypasses sonic so use hardware playback params for speed
                     .setEnableAudioTrackPlaybackParams(useFloat || enableAudioTrackPlaybackParams)
                     .build()
-                return TappingAudioSink(base, container.visualizer)
             }
         }
         // prefer ffmpeg decoder so non-flac content decodes to float32
@@ -590,7 +576,7 @@ class PlaybackService : MediaLibraryService() {
         scope.launch {
             while (isActive) {
                 // ramp finely while a fade is in flight idle replaygain tracking needs only a coarse tick
-                delay(if (xfadeActive || sleepFadeActive || wakeFadeActive) 25L else 100L)
+                delay(if (xfadeActive || sleepFadeActive) 25L else 100L)
                 tickAudio()
             }
         }
@@ -838,7 +824,6 @@ class PlaybackService : MediaLibraryService() {
         abookPlayingNow = abookActive && player.isPlaying
         syncEbookDuck()
         if (sleepFadeActive) { driveSleepFade(); return }
-        if (wakeFadeActive) { driveWakeFade(); return }
         if (xfadeActive) {
             // cancel if user navigated away from the track we crossfaded into
             if (player.currentMediaItem?.mediaId != xfadeExpectedId) { endXfade() } else { driveXfade() }
@@ -1111,13 +1096,6 @@ class PlaybackService : MediaLibraryService() {
             player.pause()
             player.volume = volBase()
         }
-    }
-
-    private fun driveWakeFade() {
-        val ms = wakeFadeMs.coerceAtLeast(1)
-        val t = ((android.os.SystemClock.elapsedRealtime() - wakeFadeStartMs).toFloat() / ms).coerceIn(0f, 1f)
-        player.volume = (t * volBase()).coerceIn(0f, 1f)
-        if (t >= 1f) { wakeFadeActive = false; player.volume = volBase() }
     }
 
     private fun shouldPauseForAlwaysOnIntro(): Boolean =
@@ -2033,7 +2011,6 @@ class PlaybackService : MediaLibraryService() {
             // 小部件/磁贴/通知直发 intent：双播时同样统一路由（暂停双停、上/下曲只动书），
             // App 内按钮直接调控制器，不走这里，独立性不变。
             ACTION_PLAY_PAUSE -> {
-                wakeFadeActive = false
                 val n = neo
                 if (n != null) {
                     if (n.isAnyPlaying()) n.pause() else n.play()
@@ -2041,8 +2018,6 @@ class PlaybackService : MediaLibraryService() {
             }
             ACTION_NEXT -> neo?.next()
             ACTION_PREV -> neo?.previous()
-            ACTION_ALARM -> startAlarmPlayback()
-            ACTION_ALARM_DISMISS -> dismissAlarm()
             // 标准投屏抢占：暂停音乐 + 停听书，不自动恢复（用户回来自己按播放）。
             // 投屏接管只让出本地音乐输出；听书继续朗读，由统一控制层决定两路的关系。
             ACTION_CAST_TAKEOVER -> {
@@ -2096,60 +2071,6 @@ class PlaybackService : MediaLibraryService() {
         ServiceCompat.startForeground(
             this, BOOK_NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
         )
-    }
-
-    private fun dismissAlarm() {
-        wakeFadeActive = false
-        runCatching { player.pause(); player.stop(); player.clearMediaItems() }
-        runCatching { getSystemService(NotificationManager::class.java)?.cancel(ALARM_NOTIF_ID) }
-    }
-
-    private fun postAlarmNotification() {
-        val nm = getSystemService(NotificationManager::class.java) ?: return
-        if (android.os.Build.VERSION.SDK_INT >= 26) {
-            nm.createNotificationChannel(
-                NotificationChannel("aurora_alarm", getString(R.string.alarm_title), NotificationManager.IMPORTANCE_HIGH)
-            )
-        }
-        val piFlags = android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT
-        val fsIntent = android.content.Intent(this, AlarmActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-        val fsPending = android.app.PendingIntent.getActivity(this, 1, fsIntent, piFlags)
-        val dismissPending = android.app.PendingIntent.getService(
-            this, 2, android.content.Intent(this, PlaybackService::class.java).setAction(ACTION_ALARM_DISMISS), piFlags,
-        )
-        val notif = androidx.core.app.NotificationCompat.Builder(this, "aurora_alarm")
-            .setSmallIcon(com.aurora.music.R.drawable.ic_launcher_monochrome)
-            .setContentTitle(getString(R.string.alarm_notif_title))
-            .setContentText(getString(R.string.alarm_dismiss_action))
-            .setPriority(androidx.core.app.NotificationCompat.PRIORITY_MAX)
-            .setCategory(androidx.core.app.NotificationCompat.CATEGORY_ALARM)
-            .setOngoing(true)
-            .setAutoCancel(true)
-            .setContentIntent(fsPending)
-            .setFullScreenIntent(fsPending, true)
-            .addAction(0, getString(R.string.alarm_dismiss), dismissPending)
-            .build()
-        nm.notify(ALARM_NOTIF_ID, notif)
-    }
-
-    private fun startAlarmPlayback() {
-        scope.launch {
-            val repo = container.repository
-            val songs = runCatching { repo.starredSongs() }.getOrNull()?.takeIf { it.isNotEmpty() }
-                ?: runCatching { repo.downloadedSongs() }.getOrNull()?.takeIf { it.isNotEmpty() }
-                ?: return@launch
-            val ordered = songs.shuffled()
-            player.setMediaItems(ordered.map { songItem(it) }, 0, 0L)
-            player.repeatMode = Player.REPEAT_MODE_ALL
-            player.prepare()
-            player.volume = 0f
-            wakeFadeMs = 30_000
-            wakeFadeStartMs = android.os.SystemClock.elapsedRealtime()
-            wakeFadeActive = true
-            player.play()
-            publishNowPlaying()
-            postAlarmNotification()
-        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = mediaSession
@@ -2234,11 +2155,8 @@ class PlaybackService : MediaLibraryService() {
         const val ACTION_PLAY_PAUSE = "com.aurora.music.action.PLAY_PAUSE"
         const val ACTION_NEXT = "com.aurora.music.action.NEXT"
         const val ACTION_PREV = "com.aurora.music.action.PREV"
-        const val ACTION_ALARM = "com.aurora.music.action.ALARM"
-        const val ACTION_ALARM_DISMISS = "com.aurora.music.action.ALARM_DISMISS"
         const val ACTION_SLEEP_PAUSE = "com.aurora.music.action.SLEEP_PAUSE"
         const val ACTION_CAST_TAKEOVER = "com.aurora.music.action.CAST_TAKEOVER"
-        private const val ALARM_NOTIF_ID = 0xA1A
         /** 耳机双击识别窗口：略大于常见 300~400ms。 */
         private const val CAST_CLICK_WINDOW_MS = 450L
 

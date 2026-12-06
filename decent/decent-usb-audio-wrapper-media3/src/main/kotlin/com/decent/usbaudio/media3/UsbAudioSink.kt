@@ -124,12 +124,6 @@ class UsbAudioSink(
     private var nativeEngine: NativeAudioEngine? = null
     private val engineLock = Any()
 
-    /** Optional consumer of the decoded PCM passing through this sink (e.g. an audio visualizer).
-     *  Invoked for every buffer regardless of DAC state. The native libFLAC engine path decodes in
-     *  C++ and feeds the tap separately via [nativePcmTap]. */
-    fun interface PcmTap { fun onPcm(buffer: ByteBuffer, encoding: Int, channelCount: Int, sampleRate: Int) }
-    @Volatile var pcmTap: PcmTap? = null
-
     /** Varispeed ratio (1.0 = untouched bit-perfect). Applied to the native FLAC engine; remembered so a
      *  freshly-created engine for the next track inherits it. The non-FLAC streaming path is unaffected
      *  (those rare bit-perfect streams keep playing at 1.0). */
@@ -184,21 +178,6 @@ class UsbAudioSink(
         }
     }
 
-    /** Pull the latest mono samples from the native FLAC engine for the visualizer (bit-perfect
-     *  local files decode in C++ and never reach handleBuffer, so they're polled instead). */
-    fun readNativePcm(out: FloatArray): Int {
-        val e = nativeEngine
-        return if (e != null && e.isRunning) e.readVisualizer(out) else 0
-    }
-    val nativeEngineActive: Boolean get() = nativeEngine?.isRunning == true
-    val nativeEngineSampleRate: Int get() = currentSampleRate
-
-    // Decoded-stream format, captured in configure() regardless of DAC state so the tap works
-    // whether or not a USB device is connected.
-    private var tapEncoding: Int = C.ENCODING_PCM_16BIT
-    private var tapSampleRate: Int = 0
-    private var tapChannelCount: Int = 0
-
     private var currentEncoding: Int = C.ENCODING_PCM_16BIT
     private var currentSampleRate: Int = 0
     private var currentChannelCount: Int = 0
@@ -249,11 +228,6 @@ class UsbAudioSink(
     override fun configure(inputFormat: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
         val enc = inputFormat.pcmEncoding
         if (enc != Format.NO_VALUE) currentEncoding = enc
-        // Capture the decoded format for the visualizer tap, independent of the bit-perfect path.
-        if (enc != Format.NO_VALUE) tapEncoding = enc
-        if (inputFormat.sampleRate != Format.NO_VALUE) tapSampleRate = inputFormat.sampleRate
-        if (inputFormat.channelCount != Format.NO_VALUE) tapChannelCount = inputFormat.channelCount
-
         // If native engine is still playing the SAME track AND the rate didn't change,
         // don't touch it. This happens when ExoPlayer pre-buffers the next track ~10s
         // before EOF. But if the track or rate changed, destroy and reconfigure.
@@ -326,10 +300,6 @@ class UsbAudioSink(
         presentationTimeUs: Long,
         encodedAccessUnitCount: Int
     ): Boolean {
-        // Feed the visualizer on every decoded buffer, whether or not a DAC is attached. Absolute
-        // indexing inside the tap leaves the buffer position untouched for the real sink below.
-        pcmTap?.onPcm(buffer, tapEncoding, tapChannelCount, tapSampleRate)
-
         val stream = usbAudioStream
         if (config.bitPerfectEnabled && stream?.isAlive == true) {
             muteDelegateIfNeeded()

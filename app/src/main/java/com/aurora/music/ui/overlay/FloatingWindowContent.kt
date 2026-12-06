@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aurora.music.data.SongIntroState
 import com.aurora.music.ui.components.Artwork
+import com.aurora.music.ui.components.ArtworkCorner
 import com.aurora.music.ui.components.MarqueeText
 import com.aurora.music.ui.ios5.Ios5Sans
 import com.aurora.music.ui.player.SongIntroButton
@@ -97,7 +98,7 @@ fun FloatingWindowContent(
     val displayTitle = translatedText(state.title)
     val displayArtist = translatedText(state.artist)
     Box(
-        Modifier.size(sizeDp).clip(RoundedCornerShape(18.dp)).background(Color.Black)
+        Modifier.size(sizeDp).clip(RoundedCornerShape(ArtworkCorner)).background(Color.Black)
             .overlayGestures(
                 pinchEnabled = pinchEnabled,
                 onTap = onReturnToApp,
@@ -111,7 +112,6 @@ fun FloatingWindowContent(
             url = state.artUri,
             accent = Color.Transparent,
             modifier = Modifier.fillMaxSize(),
-            corner = 0.dp,
             fullQuality = true,
         )
         Column(Modifier.fillMaxSize()) {

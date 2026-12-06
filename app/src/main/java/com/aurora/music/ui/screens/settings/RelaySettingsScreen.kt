@@ -6,9 +6,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -26,6 +24,8 @@ import com.aurora.music.data.relay.RelayService
 import com.aurora.music.data.relay.RelaySettings
 import com.aurora.music.ui.components.QrScannerDialog
 import com.aurora.music.ui.ios5.Ios5ActionRow
+import com.aurora.music.ui.ios5.Ios5ConfirmDialog
+import com.aurora.music.ui.ios5.Ios5Dialog
 import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5SettingsPage
 import com.aurora.music.ui.ios5.Ios5SwitchRow
@@ -206,38 +206,28 @@ fun RelaySettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
                 Ios5ActionRow("保存手动配置") { saveManual() }
             }
         }
+    }
 
-        item {
-            if (confirmDelete) {
-                AlertDialog(
-                    onDismissRequest = { confirmDelete = false },
-                    title = { Text("删除中继配置？") },
-                    text = {
-                        Text("将清除本机保存的证书、密钥和快照。删除后需要在电脑端重新生成配对码并扫码加入。")
-                    },
-                    confirmButton = {
-                        TextButton(
-                            onClick = {
-                                confirmDelete = false
-                                service.clearConfig()
-                                enabled = false
-                                addr = ""
-                                fingerprint = ""
-                                certPem = ""
-                                keyPem = ""
-                                mediaKey = ""
-                                pairText = ""
-                                message = "已删除中继配置"
-                            },
-                        ) {
-                            Text("删除", color = Color(0xFFD63A3A))
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { confirmDelete = false }) { Text("取消") }
-                    },
-                )
-            }
+    if (confirmDelete) {
+        Ios5Dialog(onDismiss = { confirmDelete = false }) {
+            Ios5ConfirmDialog(
+                title = "删除中继配置？",
+                message = "将清除本机保存的证书、密钥和快照。删除后需要在电脑端重新生成配对码并扫码加入。",
+                confirmText = "删除",
+                onConfirm = {
+                    confirmDelete = false
+                    service.clearConfig()
+                    enabled = false
+                    addr = ""
+                    fingerprint = ""
+                    certPem = ""
+                    keyPem = ""
+                    mediaKey = ""
+                    pairText = ""
+                    message = "已删除中继配置"
+                },
+                onCancel = { confirmDelete = false },
+            )
         }
     }
 }

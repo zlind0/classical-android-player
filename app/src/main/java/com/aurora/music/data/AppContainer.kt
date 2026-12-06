@@ -534,12 +534,11 @@ class AppContainer(context: Context) {
         songIntro.titleTranslator = { text -> songTranslation.peek(text) }
     }
 
-    val visualizer = com.aurora.music.playback.VisualizerController(scope)
 
     // 标准投屏接收（AirPlay）：状态、mDNS、RTSP、DSP 播放链都收在 Hub 里。
     // 应用一启动就监听，不依赖任何页面；镜像视频走 MediaCodec + Surface。
     private val castAudioChain = com.aurora.music.playback.DspAudioChain(
-        appContext, settingsStore, audioSessionId, visualizer, scope,
+        appContext, settingsStore, audioSessionId, scope,
     )
     private val airPlayDeviceId: String = runCatching {
         val hex = castIdentity.id.replace("-", "").lowercase().padEnd(12, '0').take(12)
@@ -711,17 +710,12 @@ class AppContainer(context: Context) {
     private val _noNetwork = MutableStateFlow(false)
     val noNetwork: StateFlow<Boolean> = _noNetwork.asStateFlow()
 
-    @Volatile private var smartPlaylistsValue: List<SmartPlaylist> = emptyList()
-    val smartEngine = SmartPlaylistEngine(playHistory, downloadManager)
-
     val repository = MusicRepository(
         appContext,
         backendProvider = { backend },
         downloadManager = downloadManager,
         offlineProvider = { false },
         currentServerIdProvider = { "" },
-        smartPlaylistsProvider = { smartPlaylistsValue },
-        smartEngine = smartEngine,
     )
 
     // 后台方形悬浮窗（app 作用域，切后台才挂 WindowManager）
@@ -803,13 +797,7 @@ class AppContainer(context: Context) {
             settingsStore.haptics.collect { hapticsEnabled = it }
         }
         scope.launch {
-            settingsStore.smartPlaylists.collect { smartPlaylistsValue = it }
-        }
-        scope.launch {
             settingsStore.acoustIdKey.collect { acoustIdKeyValue = it }
-        }
-        scope.launch {
-            settingsStore.alarmPrefs.collect { com.aurora.music.playback.AlarmScheduler.apply(appContext, it) }
         }
         scope.launch {
             // 听书通知栏/耳机控制：开始朗读即拉起统一播放服务（单服务单会话，纯集成，不碰 TTS 合成与播放逻辑）。

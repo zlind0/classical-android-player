@@ -151,7 +151,6 @@ fun Ios5RemoteDetail(
                                 (album?.artworkUrl ?: albums.firstOrNull()?.artworkUrl).orEmpty(),
                                 accentFor(shownTitle),
                                 Modifier.size(84.dp),
-                                corner = 8.dp,
                             )
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
@@ -238,7 +237,7 @@ fun Ios5RemoteDetail(
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Ios5RemoteStatusIcon()
                                         Spacer(Modifier.width(8.dp))
-                                        Artwork(a.artworkUrl, accentFor(a.id), Modifier.size(44.dp), corner = 6.dp)
+                                        Artwork(a.artworkUrl, accentFor(a.id), Modifier.size(44.dp))
                                     }
                                 },
                             )

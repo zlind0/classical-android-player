@@ -15,12 +15,8 @@
   → AudioTrack
 ```
 
-两个直接后果：
-
-1. **EQ 和动态处理发生在变速/跳静音之前**。0.8× 播放时，压缩器看到的是原始时间尺度
-   的信号；跳静音也不会跳掉应该被压缩的段落。
-2. **可视化取的是 EQ 之前的原始 PCM**（`TappingAudioSink` 在委托 sink 之前抓 buffer），
-   所以频谱显示的是"文件里有什么"，不是"你听到什么"。
+**EQ 和动态处理发生在变速/跳静音之前**。0.8× 播放时，压缩器看到的是原始时间尺度
+的信号；跳静音也不会跳掉应该被压缩的段落。
 
 同一条链在三个地方各建一份（处理器有状态，不能共享）：
 
@@ -179,7 +175,7 @@ Media3 在 float 管线里只挂内置的格式转换处理器，不加载 `audi
 
 ## 关键文件
 
-`playback/{AuroraDspProcessor,DspCoeffBuilder,DspChain,DspAudioChain,ConvolutionProcessor,CorrectionCompiler,Fft,MonoAudioProcessor,TappingAudioSink}.kt`；
+`playback/{AuroraDspProcessor,DspCoeffBuilder,DspChain,DspAudioChain,ConvolutionProcessor,CorrectionCompiler,Fft,MonoAudioProcessor}.kt`；
 `data/{AutoEqController,AutoEqRepository,CorrectionProfiles,EqTextImport,ReplayGainScanner}.kt`；
 `ui/screens/settings/{EqualizerScreen,PlaybackSettingsScreen}.kt`；
 `decent/decent-usb-audio-wrapper-media3/.../UsbAudioSink.kt`。

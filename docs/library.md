@@ -144,18 +144,7 @@ UI / ViewModel
   ±4 秒的时长做**贪心链式聚类**（不是两两比较）。它只出报告，不提供删除操作；
   删除是用户的决定，不做自动化清理。
 
-## 7. 智能歌单
-
-规则模型是"字段 + 操作符 + 值"的纯字符串结构，存 DataStore 的 JSON。字符串而不是
-枚举，是为了持久化 JSON 在字段改名后仍能解析；未知字段按"匹配"处理（开放世界）。
-
-- 输入集合是**整个库**，在内存里过滤；每次打开都重新求值，不缓存结果。
-- 可用字段：标题/艺人/专辑/流派/格式/时长/码率/播放次数/距上次播放天数/喜欢/已下载。
-- 支持 AND/OR、排序字段、降序、条数上限。
-- 播放次数来自最近 3000 条播放历史，所以"最常播放"会随时间漂移。
-- `downloaded` 目前查的是旧的下载索引，远程下载的曲目可能不满足——已知不一致。
-
-## 8. 队列与界面状态
+## 7. 队列与界面状态
 
 ### 队列：`filesDir/queue_state.json`
 
@@ -180,7 +169,7 @@ UI / ViewModel
 它不一定被调用。`resumeOnLaunch` 是一次性标志：划掉时正在播，下次启动恢复一次，
 之后手动暂停不会被它重新拉起。
 
-## 9. 变更传播
+## 8. 变更传播
 
 `AppContainer.libraryReload` 是一个自增的 `StateFlow<Int>`，任何库变更
 （扫描完、改标签、切源）都只是 +1。各 ViewModel 监听它并重新查询自己那一小片数据。
@@ -188,7 +177,7 @@ UI / ViewModel
 用计数器而不是 diff 事件：读操作基本是内存 O(1) 或一次过滤，重查比维护增量事件
 更简单，也不会漏事件。
 
-## 10. 已知缺口
+## 9. 已知缺口
 
 - 换源后喜欢/歌单/历史不通用；没有跨源 ID 迁移。
 - 根目录 id 用 `System.currentTimeMillis()`，同一毫秒加两个根会撞。
@@ -202,5 +191,5 @@ UI / ViewModel
 `data/MediaBackend.kt`、`MusicRepository.kt`、`LocalBackend.kt`、`FileBackend.kt`、
 `LocalLibrary.kt`、`MusicRootsStore.kt`、`RootScanner.kt`、`ScanCheckpoints.kt`、
 `LibraryScanManager.kt`、`db/FilesDb.kt`、`db/MediastoreDb.kt`、`TitleMerge.kt`、
-`TrackArtworkCache.kt`、`DuplicateFinder.kt`、`SmartPlaylists.kt`、`QueueStore.kt`、
+`TrackArtworkCache.kt`、`DuplicateFinder.kt`、`QueueStore.kt`、
 `UiStateStore.kt`、`PlayHistoryStore.kt`。

@@ -64,81 +64,6 @@ data class PlaybackPrefs(
     val independentOutput: Boolean = false, // dont grab audio focus other apps keep playing through the speaker
 )
 
-object VisualizerStyle {
-    const val BARS = 0
-    const val MIRROR_BARS = 1
-    const val WAVEFORM = 2
-    const val FILLED_WAVE = 3
-    const val RADIAL_BARS = 4
-    const val RADIAL_WAVE = 5
-    const val PARTICLES = 6
-    const val FLUID = 7
-    const val COMBO = 8
-    const val SMOOTH_CURVE = 9
-    const val DOT_GRID = 10
-    const val RINGS = 11
-    const val ORB = 12
-    const val LADDER = 13
-    const val HORIZON = 14
-    const val CONSTELLATION = 15
-    const val PEAK_DOTS = 16
-    const val SPECTRUM_LINE = 17
-    const val AURORA = 18
-    const val SPECTRAL_RIVER = 19
-    const val SPECTRAL_TERRAIN = 20
-    const val CURL_FLOW = 21
-    const val STRANGE_ATTRACTOR = 22
-    const val CYMATIC = 23
-    const val SUPERFORMULA_BLOOM = 24
-    const val WORMHOLE = 25
-    // ambient/textural set tuned for shoegaze cloud rap etc not just energetic music
-    const val PLASMA = 26
-    const val SILK_VEIL = 27
-    const val NEBULA = 28
-    const val HARMONOGRAPH = 29
-    const val INK_BLOOM = 30
-    const val count = 31
-    fun label(v: Int) = when (v) {
-        BARS -> "Spectrum bars"; MIRROR_BARS -> "Mirror bars"; WAVEFORM -> "Waveform"
-        FILLED_WAVE -> "Filled wave"; RADIAL_BARS -> "Radial spectrum"; RADIAL_WAVE -> "Radial wave"
-        PARTICLES -> "Particles"; FLUID -> "Fluid blob"; COMBO -> "Combo"
-        SMOOTH_CURVE -> "Spectrum curve"; DOT_GRID -> "Dot matrix"; RINGS -> "Pulse rings"
-        ORB -> "Orb"; LADDER -> "LED ladder"; HORIZON -> "Horizon"; CONSTELLATION -> "Constellation"
-        PEAK_DOTS -> "Peak dots"; SPECTRUM_LINE -> "Neon line"; AURORA -> "Aurora"
-        SPECTRAL_RIVER -> "Spectral river"; SPECTRAL_TERRAIN -> "Terrain flyover"; CURL_FLOW -> "Curl flow"
-        STRANGE_ATTRACTOR -> "Strange attractor"; CYMATIC -> "Cymatics"; SUPERFORMULA_BLOOM -> "Bloom"
-        WORMHOLE -> "Wormhole"
-        PLASMA -> "Liquid chrome"; SILK_VEIL -> "Silk veil"; NEBULA -> "Nebula drift"
-        HARMONOGRAPH -> "Harmonograph"; INK_BLOOM -> "Ink bloom"
-        else -> "Spectrum bars"
-    }
-}
-
-object VizColor { const val ACCENT = 0; const val CUSTOM = 1; const val GRADIENT = 2; const val ALBUM_ART = 3 }
-
-object VizBackground { const val BLACK = 0; const val GRADIENT = 1; const val ALBUM_BLUR = 2 }
-
-data class VisualizerPrefs(
-    val style: Int = VisualizerStyle.BARS,
-    val colorSource: Int = VizColor.ACCENT,
-    val primaryColor: Int = 0xFF7C4DFF.toInt(),
-    val secondaryColor: Int = 0xFF00E5FF.toInt(),
-    val background: Int = VizBackground.GRADIENT,
-    val barCount: Int = 64,
-    val smoothing: Float = 0.78f,
-    val sensitivity: Float = 1.0f,
-    val minHz: Int = 30,
-    val maxHz: Int = 16000,
-    val peakHold: Boolean = true,
-    val mirror: Boolean = false,
-    val fftSize: Int = 2048,
-    val fpsCap: Int = 60,
-    val rotate: Boolean = false,
-    val particleCount: Int = 140,
-    val showAlbumArt: Boolean = true,
-    val showTrackInfo: Boolean = true,
-)
-
 // matches autoeq PK/LSC/HSC
 object BandType { const val PEAK = 0; const val LOW_SHELF = 1; const val HIGH_SHELF = 2 }
 
@@ -224,50 +149,9 @@ data class AudioPrefs(
     val dspCorrLastId: String = "",          // last non-flat correction id for the header switch restore
 )
 
-object ThemeMode { const val SYSTEM = 0; const val LIGHT = 1; const val DARK = 2; const val AMOLED = 3 }
-
-object ThemeStyle {
-    const val AURORA = 0
-    const val RETRO = 1
-    const val AERO = 2
-    const val GLASS = 3
-}
-
-object AccentMode { const val PRESET = 0; const val CUSTOM = 1; const val MATERIAL_YOU = 2 }
-
-object CornerStyle { const val SHARP = 0; const val DEFAULT = 1; const val ROUNDED = 2; const val PILL = 3 }
-
-object SeekStyle { const val WAVEFORM = 0; const val BAR = 1 }
-
-object MiniStyle { const val STANDARD = 0; const val COMPACT = 1; const val PROMINENT = 2 }
-
-object MiniProgress { const val LINE = 0; const val BAR = 1; const val NONE = 2 }
-
-object HomeSection {
-    const val HERO = "hero"; const val RECENT = "recent"; const val PLAYLISTS = "playlists"
-    const val FAVOURITE = "favourite"; const val MOST = "most"; const val ARTISTS = "artists"; const val NEW = "new"
-}
-
 data class UiPrefs(
-    val themeMode: Int = ThemeMode.DARK,
-    // Individual DataStore preference, not a Gson-serialized field.
-    val themeStyle: Int = ThemeStyle.AURORA,
-    val accentMode: Int = AccentMode.PRESET,
-    val accentPreset: Int = 0,
-    val accentColor: Long = 0xFFFF2E7EL,
-    val fontScale: Float = 1f,
     // 只放大列表内容与正在播放元数据，100% = 关闭
     val largeFontScale: Float = 1f,
-    val cornerStyle: Int = CornerStyle.DEFAULT,
-    val playerSeekStyle: Int = SeekStyle.WAVEFORM,
-    val playerWaveBars: Int = 60,
-    val playerArtSize: Float = 0.86f,
-    val playerGradient: Float = 1f,
-    val playerShowUtilities: Boolean = true,
-    val miniStyle: Int = MiniStyle.STANDARD,
-    val miniProgress: Int = MiniProgress.LINE,
-    val libraryColumns: Int = 2,
-    val hiddenHomeSections: Set<String> = emptySet(),
     // 横屏隐藏系统状态栏（默认开，可在外观里关掉）
     val hideStatusBarLandscape: Boolean = true,
 )
@@ -290,12 +174,6 @@ data class EqBinding(
     val bands: List<ParamBand> = emptyList(),
     // v0.5+: CorrectionProfile id; when set, the binding applies it instead of raw bands
     val correctionId: String = "",
-)
-
-data class AlarmPrefs(
-    val enabled: Boolean = false,
-    val hour: Int = 7,
-    val minute: Int = 0,
 )
 
 data class GesturePrefs(
@@ -342,24 +220,6 @@ class SettingsStore(private val context: Context) {
         val PREFER_HIRES = booleanPreferencesKey("prefer_hires")
         val BIT_PERFECT_USB = booleanPreferencesKey("bit_perfect_usb")
         val INDEPENDENT_OUTPUT = booleanPreferencesKey("independent_output")
-        val VIZ_STYLE = intPreferencesKey("viz_style")
-        val VIZ_COLOR_SOURCE = intPreferencesKey("viz_color_source")
-        val VIZ_PRIMARY = intPreferencesKey("viz_primary")
-        val VIZ_SECONDARY = intPreferencesKey("viz_secondary")
-        val VIZ_BACKGROUND = intPreferencesKey("viz_background")
-        val VIZ_BAR_COUNT = intPreferencesKey("viz_bar_count")
-        val VIZ_SMOOTHING = floatPreferencesKey("viz_smoothing")
-        val VIZ_SENSITIVITY = floatPreferencesKey("viz_sensitivity")
-        val VIZ_MIN_HZ = intPreferencesKey("viz_min_hz")
-        val VIZ_MAX_HZ = intPreferencesKey("viz_max_hz")
-        val VIZ_PEAK_HOLD = booleanPreferencesKey("viz_peak_hold")
-        val VIZ_MIRROR = booleanPreferencesKey("viz_mirror")
-        val VIZ_FFT_SIZE = intPreferencesKey("viz_fft_size")
-        val VIZ_FPS = intPreferencesKey("viz_fps")
-        val VIZ_ROTATE = booleanPreferencesKey("viz_rotate")
-        val VIZ_PARTICLES = intPreferencesKey("viz_particles")
-        val VIZ_ALBUM_ART = booleanPreferencesKey("viz_album_art")
-        val VIZ_TRACK_INFO = booleanPreferencesKey("viz_track_info")
         val SONIC_AUTO_ANALYZE = booleanPreferencesKey("sonic_auto_analyze")
         val AUTOPLAY_RADIO = booleanPreferencesKey("autoplay_radio")
         val LRCLIB = booleanPreferencesKey("lrclib_enabled")
@@ -376,11 +236,7 @@ class SettingsStore(private val context: Context) {
         val GESTURE_SWIPE_DISMISS = booleanPreferencesKey("gesture_swipe_dismiss")
         val GESTURE_DOUBLE_TAP = booleanPreferencesKey("gesture_double_tap")
         val HAPTICS = booleanPreferencesKey("haptics")
-        val ALARM_ENABLED = booleanPreferencesKey("alarm_enabled")
-        val ALARM_HOUR = intPreferencesKey("alarm_hour")
-        val ALARM_MINUTE = intPreferencesKey("alarm_minute")
         val PINS = stringPreferencesKey("library_pins")   // not cleared on logout
-        val SMART_PLAYLISTS = stringPreferencesKey("smart_playlists")  // not cleared on logout
         val ARTIST_ENRICHMENT = booleanPreferencesKey("artist_enrichment")
         val RECENT_SEARCHES = stringPreferencesKey("recent_searches")
         val ACOUSTID_KEY = stringPreferencesKey("acoustid_key")           // survives logout
@@ -452,23 +308,7 @@ class SettingsStore(private val context: Context) {
         val DSP_DRIVE_LAST = intPreferencesKey("dsp_drive_last")
         val RG_LAST = intPreferencesKey("rg_last")
         val DSP_CORR_LAST = stringPreferencesKey("dsp_corr_last")
-        val UI_THEME_MODE = intPreferencesKey("ui_theme_mode")
-        val UI_THEME_STYLE = intPreferencesKey("ui_theme_style")
-        val UI_ACCENT_MODE = intPreferencesKey("ui_accent_mode")
-        val UI_ACCENT_PRESET = intPreferencesKey("ui_accent_preset")
-        val UI_ACCENT_COLOR = longPreferencesKey("ui_accent_color")
-        val UI_FONT_SCALE = floatPreferencesKey("ui_font_scale")
         val UI_LARGE_FONT_SCALE = floatPreferencesKey("ui_large_font_scale")
-        val UI_CORNER_STYLE = intPreferencesKey("ui_corner_style")
-        val UI_PLAYER_SEEK = intPreferencesKey("ui_player_seek")
-        val UI_PLAYER_WAVE_BARS = intPreferencesKey("ui_player_wave_bars")
-        val UI_PLAYER_ART = floatPreferencesKey("ui_player_art")
-        val UI_PLAYER_GRADIENT = floatPreferencesKey("ui_player_gradient")
-        val UI_PLAYER_UTILITIES = booleanPreferencesKey("ui_player_utilities")
-        val UI_MINI_STYLE = intPreferencesKey("ui_mini_style")
-        val UI_MINI_PROGRESS = intPreferencesKey("ui_mini_progress")
-        val UI_LIBRARY_COLUMNS = intPreferencesKey("ui_library_columns")
-        val UI_HIDDEN_HOME = stringSetPreferencesKey("ui_hidden_home")
         val UI_HIDE_STATUS_LANDSCAPE = booleanPreferencesKey("ui_hide_status_landscape")
         val FLOAT_ENABLED = booleanPreferencesKey("float_enabled")
         val FLOAT_PINCH = booleanPreferencesKey("float_pinch")
@@ -551,23 +391,7 @@ class SettingsStore(private val context: Context) {
 
     val uiPrefs: Flow<UiPrefs> = context.dataStore.data.map { p ->
         UiPrefs(
-            themeMode = p[Keys.UI_THEME_MODE] ?: ThemeMode.DARK,
-            themeStyle = (p[Keys.UI_THEME_STYLE] ?: ThemeStyle.AURORA).coerceIn(ThemeStyle.AURORA, ThemeStyle.GLASS),
-            accentMode = p[Keys.UI_ACCENT_MODE] ?: AccentMode.PRESET,
-            accentPreset = p[Keys.UI_ACCENT_PRESET] ?: 0,
-            accentColor = p[Keys.UI_ACCENT_COLOR] ?: 0xFFFF2E7EL,
-            fontScale = p[Keys.UI_FONT_SCALE] ?: 1f,
             largeFontScale = (p[Keys.UI_LARGE_FONT_SCALE] ?: 1f).coerceIn(1f, 2f),
-            cornerStyle = p[Keys.UI_CORNER_STYLE] ?: CornerStyle.DEFAULT,
-            playerSeekStyle = p[Keys.UI_PLAYER_SEEK] ?: SeekStyle.WAVEFORM,
-            playerWaveBars = p[Keys.UI_PLAYER_WAVE_BARS] ?: 60,
-            playerArtSize = p[Keys.UI_PLAYER_ART] ?: 0.86f,
-            playerGradient = p[Keys.UI_PLAYER_GRADIENT] ?: 1f,
-            playerShowUtilities = p[Keys.UI_PLAYER_UTILITIES] ?: true,
-            miniStyle = p[Keys.UI_MINI_STYLE] ?: MiniStyle.STANDARD,
-            miniProgress = p[Keys.UI_MINI_PROGRESS] ?: MiniProgress.LINE,
-            libraryColumns = p[Keys.UI_LIBRARY_COLUMNS] ?: 2,
-            hiddenHomeSections = p[Keys.UI_HIDDEN_HOME] ?: emptySet(),
             hideStatusBarLandscape = p[Keys.UI_HIDE_STATUS_LANDSCAPE] ?: true,
         )
     }
@@ -686,14 +510,6 @@ class SettingsStore(private val context: Context) {
     }
     val haptics: Flow<Boolean> = context.dataStore.data.map { it[Keys.HAPTICS] ?: false }
 
-    val alarmPrefs: Flow<AlarmPrefs> = context.dataStore.data.map { p ->
-        AlarmPrefs(
-            enabled = p[Keys.ALARM_ENABLED] ?: false,
-            hour = p[Keys.ALARM_HOUR] ?: 7,
-            minute = p[Keys.ALARM_MINUTE] ?: 0,
-        )
-    }
-
     val acoustIdKey: Flow<String> = context.dataStore.data.map { it[Keys.ACOUSTID_KEY] ?: "" }
 
     // distinctUntilChanged so a settings write doesnt re-fire and wipe a just-applied correction
@@ -788,23 +604,6 @@ class SettingsStore(private val context: Context) {
         else gson.fromJson<List<Pin>>(json, object : TypeToken<List<Pin>>() {}.type) ?: emptyList()
     }.getOrDefault(emptyList())
 
-    val smartPlaylists: Flow<List<SmartPlaylist>> = context.dataStore.data.map { p -> parseSmart(p[Keys.SMART_PLAYLISTS]) }
-
-    private fun parseSmart(json: String?): List<SmartPlaylist> = runCatching {
-        if (json.isNullOrBlank()) emptyList()
-        else gson.fromJson<List<SmartPlaylist>>(json, object : TypeToken<List<SmartPlaylist>>() {}.type) ?: emptyList()
-    }.getOrDefault(emptyList())
-
-    suspend fun saveSmartPlaylist(sp: SmartPlaylist) = context.dataStore.edit { p ->
-        val cur = parseSmart(p[Keys.SMART_PLAYLISTS])
-        val next = if (cur.any { it.id == sp.id }) cur.map { if (it.id == sp.id) sp else it } else cur + sp
-        p[Keys.SMART_PLAYLISTS] = gson.toJson(next)
-    }
-
-    suspend fun deleteSmartPlaylist(id: String) = context.dataStore.edit { p ->
-        p[Keys.SMART_PLAYLISTS] = gson.toJson(parseSmart(p[Keys.SMART_PLAYLISTS]).filterNot { it.id == id })
-    }
-
     // persisted locally because subsonic has no playlist-star
     val likedPlaylists: Flow<Set<String>> = context.dataStore.data.map { it[Keys.LIKED_PLAYLISTS] ?: emptySet() }
 
@@ -832,30 +631,6 @@ class SettingsStore(private val context: Context) {
             autoplayRadio = p[Keys.AUTOPLAY_RADIO] ?: false,
             bitPerfectUsb = p[Keys.BIT_PERFECT_USB] ?: false,
             independentOutput = p[Keys.INDEPENDENT_OUTPUT] ?: false,
-        )
-    }
-
-    val visualizerPrefs: Flow<VisualizerPrefs> = context.dataStore.data.map { p ->
-        val d = VisualizerPrefs()
-        VisualizerPrefs(
-            style = p[Keys.VIZ_STYLE] ?: d.style,
-            colorSource = p[Keys.VIZ_COLOR_SOURCE] ?: d.colorSource,
-            primaryColor = p[Keys.VIZ_PRIMARY] ?: d.primaryColor,
-            secondaryColor = p[Keys.VIZ_SECONDARY] ?: d.secondaryColor,
-            background = p[Keys.VIZ_BACKGROUND] ?: d.background,
-            barCount = p[Keys.VIZ_BAR_COUNT] ?: d.barCount,
-            smoothing = p[Keys.VIZ_SMOOTHING] ?: d.smoothing,
-            sensitivity = p[Keys.VIZ_SENSITIVITY] ?: d.sensitivity,
-            minHz = p[Keys.VIZ_MIN_HZ] ?: d.minHz,
-            maxHz = p[Keys.VIZ_MAX_HZ] ?: d.maxHz,
-            peakHold = p[Keys.VIZ_PEAK_HOLD] ?: d.peakHold,
-            mirror = p[Keys.VIZ_MIRROR] ?: d.mirror,
-            fftSize = p[Keys.VIZ_FFT_SIZE] ?: d.fftSize,
-            fpsCap = p[Keys.VIZ_FPS] ?: d.fpsCap,
-            rotate = p[Keys.VIZ_ROTATE] ?: d.rotate,
-            particleCount = p[Keys.VIZ_PARTICLES] ?: d.particleCount,
-            showAlbumArt = p[Keys.VIZ_ALBUM_ART] ?: d.showAlbumArt,
-            showTrackInfo = p[Keys.VIZ_TRACK_INFO] ?: d.showTrackInfo,
         )
     }
 
@@ -902,27 +677,6 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun clearRecentSearches() = context.dataStore.edit { it.remove(Keys.RECENT_SEARCHES) }
-
-    suspend fun setVisualizer(v: VisualizerPrefs) = context.dataStore.edit { p ->
-        p[Keys.VIZ_STYLE] = v.style
-        p[Keys.VIZ_COLOR_SOURCE] = v.colorSource
-        p[Keys.VIZ_PRIMARY] = v.primaryColor
-        p[Keys.VIZ_SECONDARY] = v.secondaryColor
-        p[Keys.VIZ_BACKGROUND] = v.background
-        p[Keys.VIZ_BAR_COUNT] = v.barCount
-        p[Keys.VIZ_SMOOTHING] = v.smoothing
-        p[Keys.VIZ_SENSITIVITY] = v.sensitivity
-        p[Keys.VIZ_MIN_HZ] = v.minHz
-        p[Keys.VIZ_MAX_HZ] = v.maxHz
-        p[Keys.VIZ_PEAK_HOLD] = v.peakHold
-        p[Keys.VIZ_MIRROR] = v.mirror
-        p[Keys.VIZ_FFT_SIZE] = v.fftSize
-        p[Keys.VIZ_FPS] = v.fpsCap
-        p[Keys.VIZ_ROTATE] = v.rotate
-        p[Keys.VIZ_PARTICLES] = v.particleCount
-        p[Keys.VIZ_ALBUM_ART] = v.showAlbumArt
-        p[Keys.VIZ_TRACK_INFO] = v.showTrackInfo
-    }
 
     suspend fun saveSession(session: Session) {
         context.dataStore.edit { p ->
@@ -971,9 +725,6 @@ class SettingsStore(private val context: Context) {
     suspend fun setGestureSwipeDismiss(v: Boolean) = context.dataStore.edit { it[Keys.GESTURE_SWIPE_DISMISS] = v }
     suspend fun setGestureDoubleTap(v: Boolean) = context.dataStore.edit { it[Keys.GESTURE_DOUBLE_TAP] = v }
     suspend fun setHaptics(v: Boolean) = context.dataStore.edit { it[Keys.HAPTICS] = v }
-    suspend fun setAlarm(enabled: Boolean, hour: Int, minute: Int) = context.dataStore.edit {
-        it[Keys.ALARM_ENABLED] = enabled; it[Keys.ALARM_HOUR] = hour; it[Keys.ALARM_MINUTE] = minute
-    }
     suspend fun setAcoustIdKey(v: String) = context.dataStore.edit { it[Keys.ACOUSTID_KEY] = v.trim() }
     suspend fun setAutoEqAutoSwitch(v: Boolean) = context.dataStore.edit { it[Keys.AUTOEQ_SWITCH] = v }
     suspend fun setActiveEqProfile(name: String) = context.dataStore.edit { it[Keys.AUTOEQ_PROFILE] = name }
@@ -1078,28 +829,8 @@ class SettingsStore(private val context: Context) {
     suspend fun setReplayGainLast(v: Int) = context.dataStore.edit { it[Keys.RG_LAST] = v }
     suspend fun setDspCorrLastId(v: String) = context.dataStore.edit { it[Keys.DSP_CORR_LAST] = v }
 
-    suspend fun setThemeMode(v: Int) = context.dataStore.edit { it[Keys.UI_THEME_MODE] = v }
-    suspend fun setThemeStyle(v: Int) = context.dataStore.edit { it[Keys.UI_THEME_STYLE] = v.coerceIn(ThemeStyle.AURORA, ThemeStyle.GLASS) }
-    suspend fun setAccentMode(v: Int) = context.dataStore.edit { it[Keys.UI_ACCENT_MODE] = v }
-    suspend fun setAccentPreset(v: Int) = context.dataStore.edit { it[Keys.UI_ACCENT_PRESET] = v }
-    suspend fun setAccentColor(v: Long) = context.dataStore.edit { it[Keys.UI_ACCENT_COLOR] = v }
-    suspend fun setFontScale(v: Float) = context.dataStore.edit { it[Keys.UI_FONT_SCALE] = v }
     suspend fun setLargeFontScale(v: Float) = context.dataStore.edit { it[Keys.UI_LARGE_FONT_SCALE] = v.coerceIn(1f, 2f) }
-    suspend fun setCornerStyle(v: Int) = context.dataStore.edit { it[Keys.UI_CORNER_STYLE] = v }
-    suspend fun setPlayerSeekStyle(v: Int) = context.dataStore.edit { it[Keys.UI_PLAYER_SEEK] = v }
-    suspend fun setPlayerWaveBars(v: Int) = context.dataStore.edit { it[Keys.UI_PLAYER_WAVE_BARS] = v }
-    suspend fun setPlayerArtSize(v: Float) = context.dataStore.edit { it[Keys.UI_PLAYER_ART] = v }
-    suspend fun setPlayerGradient(v: Float) = context.dataStore.edit { it[Keys.UI_PLAYER_GRADIENT] = v }
-    suspend fun setPlayerShowUtilities(v: Boolean) = context.dataStore.edit { it[Keys.UI_PLAYER_UTILITIES] = v }
-    suspend fun setMiniStyle(v: Int) = context.dataStore.edit { it[Keys.UI_MINI_STYLE] = v }
-    suspend fun setMiniProgress(v: Int) = context.dataStore.edit { it[Keys.UI_MINI_PROGRESS] = v }
-    suspend fun setLibraryColumns(v: Int) = context.dataStore.edit { it[Keys.UI_LIBRARY_COLUMNS] = v }
     suspend fun setHideStatusBarLandscape(v: Boolean) = context.dataStore.edit { it[Keys.UI_HIDE_STATUS_LANDSCAPE] = v }
-    suspend fun setHomeSectionHidden(id: String, hidden: Boolean) = context.dataStore.edit { p ->
-        val set = (p[Keys.UI_HIDDEN_HOME] ?: emptySet()).toMutableSet()
-        if (hidden) set.add(id) else set.remove(id)
-        p[Keys.UI_HIDDEN_HOME] = set
-    }
 
     val floatingPrefs: Flow<FloatingPrefs> = context.dataStore.data.map { p ->
         FloatingPrefs(

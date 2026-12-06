@@ -13,11 +13,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aurora.music.AuroraApplication
 import com.aurora.music.R
-import com.aurora.music.data.AlarmPrefs
 import com.aurora.music.data.PlaybackPrefs
 import com.aurora.music.ui.ios5.Ios5CellDivider
 import com.aurora.music.ui.ios5.Ios5Group
-import com.aurora.music.ui.ios5.Ios5NavRow
 import com.aurora.music.ui.ios5.Ios5SettingsPage
 import com.aurora.music.ui.ios5.Ios5SliderRow
 import com.aurora.music.ui.ios5.Ios5StaticText
@@ -32,7 +30,6 @@ fun PlaybackSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
     val container = remember { (context.applicationContext as AuroraApplication).container }
     val store = container.settingsStore
     val prefs by store.playbackPrefs.collectAsStateWithLifecycle(initialValue = PlaybackPrefs())
-    val alarm by store.alarmPrefs.collectAsStateWithLifecycle(initialValue = AlarmPrefs())
     val scope = rememberCoroutineScope()
 
     // Hoisted: stringResource is @Composable-only and illegal in LazyColumn DSL / plain lambdas.
@@ -42,10 +39,6 @@ fun PlaybackSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
     val strCrossfade = stringResource(R.string.playback_crossfade)
     val strSpeedSection = stringResource(R.string.playback_section_speed)
     val strSpeedLabel = stringResource(R.string.playback_speed_label)
-    val strAlarmSection = stringResource(R.string.playback_alarm_section)
-    val strAlarmTitle = stringResource(R.string.playback_alarm_title)
-    val strAlarmSub = stringResource(R.string.playback_alarm_sub, formatTime(alarm.hour, alarm.minute))
-    val strAlarmTime = stringResource(R.string.playback_alarm_time)
 
     Ios5SettingsPage(strTitle, onBack) {
         ios5Section(strOutputSection) {
@@ -93,30 +86,7 @@ fun PlaybackSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
                 scope.launch { store.setDefaultSpeed(v) }
             }
         }
-
-        ios5Section(strAlarmSection) {
-            Ios5SwitchRow(
-                strAlarmTitle,
-                strAlarmSub,
-                alarm.enabled,
-            ) { v -> scope.launch { store.setAlarm(v, alarm.hour, alarm.minute) } }
-            Ios5CellDivider()
-            Ios5NavRow(
-                strAlarmTime, value = formatTime(alarm.hour, alarm.minute),
-            ) {
-                android.app.TimePickerDialog(
-                    context, { _, h, m -> scope.launch { store.setAlarm(alarm.enabled, h, m) } },
-                    alarm.hour, alarm.minute, false,
-                ).show()
-            }
-        }
     }
-}
-
-private fun formatTime(hour: Int, minute: Int): String {
-    val h12 = when { hour % 12 == 0 -> 12; else -> hour % 12 }
-    val ampm = if (hour < 12) "AM" else "PM"
-    return "%d:%02d %s".format(h12, minute, ampm)
 }
 
 @Composable

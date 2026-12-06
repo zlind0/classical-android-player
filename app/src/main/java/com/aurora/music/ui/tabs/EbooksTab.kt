@@ -306,7 +306,6 @@ internal fun EbookRow(
                 url = coverPath,
                 accent = accentFor(accentKey),
                 modifier = Modifier.size(44.dp, 60.dp),
-                corner = 4.dp,
                 placeholderRes = R.drawable.book,
             )
             Spacer(Modifier.width(10.dp))

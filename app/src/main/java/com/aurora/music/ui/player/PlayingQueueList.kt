@@ -46,7 +46,7 @@ import com.aurora.music.ui.songtranslation.translatedText
 import com.aurora.music.ui.components.formatTime
 import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.ScaledListText
-import com.aurora.music.ui.theme.LocalListTextScale
+import com.aurora.music.ui.ios5.LocalListTextScale
 import com.aurora.titlemerge.MergeInput
 import com.aurora.titlemerge.MergedRow
 import com.aurora.titlemerge.mergeTracks

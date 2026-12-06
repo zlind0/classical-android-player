@@ -61,7 +61,7 @@ import com.aurora.music.ui.ios5.ios5Rows
 import com.aurora.music.ui.ios5.Ios5NavBar
 import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.ScaledListText
-import com.aurora.music.ui.theme.LocalListTextScale
+import com.aurora.music.ui.ios5.LocalListTextScale
 import com.aurora.music.ui.songtranslation.prefetchSongs
 import kotlin.math.roundToInt
 
@@ -128,7 +128,7 @@ fun QueueScreen(
                                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                TrackArtwork(current, Modifier.size(52.dp), corner = 8.dp)
+                                TrackArtwork(current, Modifier.size(52.dp))
                                 Spacer(Modifier.width(10.dp))
                                 Column(Modifier.weight(1f)) {
                                     Text(translatedText(current.title), color = Ios5Colors.IosBlue, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -252,7 +252,7 @@ private fun QueueTrackRow(
                 Text("$index", color = Ios5Colors.TextSecondary, fontSize = 13.sp, modifier = Modifier.width(26.dp))
                 Spacer(Modifier.width(8.dp))
             }
-            Artwork(song.artworkUrl, song.accent, Modifier.size(44.dp), corner = 6.dp)
+            Artwork(song.artworkUrl, song.accent, Modifier.size(44.dp))
             Spacer(Modifier.width(10.dp))
             val alpha = if (dimmed) 0.6f else 1f
             Column(Modifier.weight(1f)) {

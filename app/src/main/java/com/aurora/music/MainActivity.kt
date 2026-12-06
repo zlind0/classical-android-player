@@ -11,6 +11,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -19,8 +22,12 @@ import com.aurora.music.data.ebook.EbookDebugLog
 import com.aurora.music.data.ebook.archive.isArchiveFile
 import com.aurora.music.data.ebook.isEbookFile
 import com.aurora.music.ui.AuroraApp
-import com.aurora.music.ui.theme.AuroraTheme
+import com.aurora.music.ui.ios5.Ios5Colors
+import com.aurora.music.ui.ios5.Ios5Typography
+import com.aurora.music.ui.ios5.LocalListTextScale
 import kotlinx.coroutines.launch
+
+private val MaterialControlColors = darkColorScheme(primary = Ios5Colors.IosBlueBright)
 
 class MainActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: Context) {
@@ -32,12 +39,10 @@ class MainActivity : ComponentActivity() {
             "ACT onCreate hasState=${savedInstanceState != null} " +
                 "task=${taskId} instance=${System.identityHashCode(this)}",
         )
-        // 导航条永远透明：iOS5 底部 chrome（tab 渐变）直接铺到屏幕最底边。
-        // 不显式指定时 activity 1.9.x 默认浅色外观是 90% 白遮罩，会盖住深色 tab 条，
-        // 让底部三个键下面整条发白、和上面的渐变断开。
+        // 应用默认使用浅色系统栏图标，阅读页和投屏页可以按各自背景覆盖。
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.isNavigationBarContrastEnforced = false
@@ -48,8 +53,13 @@ class MainActivity : ComponentActivity() {
         handleEbookIntent(intent)
         setContent {
             val uiPrefs by container.settingsStore.uiPrefs.collectAsStateWithLifecycle(initialValue = UiPrefs())
-            AuroraTheme(uiPrefs = uiPrefs) {
-                AuroraApp()
+            CompositionLocalProvider(LocalListTextScale provides uiPrefs.largeFontScale) {
+                MaterialTheme(
+                    colorScheme = MaterialControlColors,
+                    typography = Ios5Typography,
+                ) {
+                    AuroraApp()
+                }
             }
         }
     }

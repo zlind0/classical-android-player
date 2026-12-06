@@ -127,7 +127,7 @@ fun Ios5SearchPage(
                         title = a.title,
                         subtitle = a.artist,
                         onClick = { vm.commit(); onOpenDetail("album", a.id, a.title) },
-                        leading = { Artwork(a.artworkUrl, accentFor(a.id), Modifier.size(44.dp), corner = 6.dp) },
+                        leading = { Artwork(a.artworkUrl, accentFor(a.id), Modifier.size(44.dp)) },
                     )
                 }
             }
@@ -137,7 +137,7 @@ fun Ios5SearchPage(
                     Ios5MusicCell(
                         title = a.name,
                         onClick = { vm.commit(); onOpenDetail("artist", a.id, a.name) },
-                        leading = { Artwork(a.imageUrl, accentFor(a.id), Modifier.size(40.dp), corner = 20.dp) },
+                        leading = { Artwork(a.imageUrl, accentFor(a.id), Modifier.size(40.dp), avatarCorner = 20.dp) },
                     )
                 }
             }
@@ -148,7 +148,7 @@ fun Ios5SearchPage(
                         title = p.title,
                         subtitle = p.subtitle,
                         onClick = { vm.commit(); onOpenDetail("playlist", p.id, p.title) },
-                        leading = { Artwork(p.coverUrl, p.accent, Modifier.size(40.dp), corner = 6.dp) },
+                        leading = { Artwork(p.coverUrl, p.accent, Modifier.size(40.dp)) },
                     )
                 }
             }

@@ -59,7 +59,7 @@ These **81 screenshots** were captured on **6 September 2026** from the release 
 
 <details>
 
-<summary><strong>Albums, artists and playlists</strong> (10 screenshots)</summary>
+<summary><strong>Albums, artists and playlists</strong> (9 screenshots)</summary>
 
 <table>
   <tr>
@@ -73,14 +73,9 @@ These **81 screenshots** were captured on **6 September 2026** from the release 
     <td align="center" width="33%"><a href="docs/screenshots/create-playlist.webp"><img src="docs/screenshots/thumbnails/create-playlist.webp" alt="Create or import a playlist" width="240"></a><br><sub>Create or import a playlist</sub></td>
   </tr>
   <tr>
-    <td align="center" width="33%"><a href="docs/screenshots/smart-playlist.webp"><img src="docs/screenshots/thumbnails/smart-playlist.webp" alt="Smart playlist rules" width="240"></a><br><sub>Smart playlist rules</sub></td>
     <td align="center" width="33%"><a href="docs/screenshots/duplicates.webp"><img src="docs/screenshots/thumbnails/duplicates.webp" alt="Duplicate finder" width="240"></a><br><sub>Duplicate finder</sub></td>
     <td align="center" width="33%"><a href="docs/screenshots/playlist.webp"><img src="docs/screenshots/thumbnails/playlist.webp" alt="Playlist details" width="240"></a><br><sub>Playlist details</sub></td>
-  </tr>
-  <tr>
     <td align="center" width="33%"><a href="docs/screenshots/folder-browse.webp"><img src="docs/screenshots/thumbnails/folder-browse.webp" alt="Folder browsing" width="240"></a><br><sub>Folder browsing</sub></td>
-    <td></td>
-    <td></td>
   </tr>
 </table>
 
@@ -88,7 +83,7 @@ These **81 screenshots** were captured on **6 September 2026** from the release 
 
 <details>
 
-<summary><strong>Player and audio controls</strong> (7 screenshots)</summary>
+<summary><strong>Player and audio controls</strong> (6 screenshots)</summary>
 
 <table>
   <tr>
@@ -100,11 +95,6 @@ These **81 screenshots** were captured on **6 September 2026** from the release 
     <td align="center" width="33%"><a href="docs/screenshots/audio-output.webp"><img src="docs/screenshots/thumbnails/audio-output.webp" alt="Audio output" width="240"></a><br><sub>Audio output</sub></td>
     <td align="center" width="33%"><a href="docs/screenshots/player-menu.webp"><img src="docs/screenshots/thumbnails/player-menu.webp" alt="Player actions" width="240"></a><br><sub>Player actions</sub></td>
     <td align="center" width="33%"><a href="docs/screenshots/sleep-timer.webp"><img src="docs/screenshots/thumbnails/sleep-timer.webp" alt="Sleep timer" width="240"></a><br><sub>Sleep timer</sub></td>
-  </tr>
-  <tr>
-    <td align="center" width="33%"><a href="docs/screenshots/visualizer.webp"><img src="docs/screenshots/thumbnails/visualizer.webp" alt="Radial visualizer and mode picker" width="240"></a><br><sub>Radial visualizer and mode picker</sub></td>
-    <td></td>
-    <td></td>
   </tr>
 </table>
 
@@ -129,40 +119,6 @@ These **81 screenshots** were captured on **6 September 2026** from the release 
     <td align="center" width="33%"><a href="docs/screenshots/podcasts.webp"><img src="docs/screenshots/thumbnails/podcasts.webp" alt="Podcasts" width="240"></a><br><sub>Podcasts</sub></td>
     <td align="center" width="33%"><a href="docs/screenshots/podcast-search.webp"><img src="docs/screenshots/thumbnails/podcast-search.webp" alt="Discover podcasts" width="240"></a><br><sub>Discover podcasts</sub></td>
     <td align="center" width="33%"><a href="docs/screenshots/podcast-details.webp"><img src="docs/screenshots/thumbnails/podcast-details.webp" alt="Podcast episodes" width="240"></a><br><sub>Podcast episodes</sub></td>
-  </tr>
-</table>
-
-</details>
-
-<details>
-
-<summary><strong>Appearance and visualizers</strong> (15 screenshots)</summary>
-
-<table>
-  <tr>
-    <td align="center" width="33%"><a href="docs/screenshots/appearance.webp"><img src="docs/screenshots/thumbnails/appearance.webp" alt="Appearance and interface styles" width="240"></a><br><sub>Appearance and interface styles</sub></td>
-    <td align="center" width="33%"><a href="docs/screenshots/theme-retro-home.webp"><img src="docs/screenshots/thumbnails/theme-retro-home.webp" alt="Retro hi-fi home" width="240"></a><br><sub>Retro hi-fi home</sub></td>
-    <td align="center" width="33%"><a href="docs/screenshots/theme-retro-player.webp"><img src="docs/screenshots/thumbnails/theme-retro-player.webp" alt="Retro hi-fi player" width="240"></a><br><sub>Retro hi-fi player</sub></td>
-  </tr>
-  <tr>
-    <td align="center" width="33%"><a href="docs/screenshots/theme-aero-home.webp"><img src="docs/screenshots/thumbnails/theme-aero-home.webp" alt="Aero home" width="240"></a><br><sub>Aero home</sub></td>
-    <td align="center" width="33%"><a href="docs/screenshots/theme-aero-player.webp"><img src="docs/screenshots/thumbnails/theme-aero-player.webp" alt="Aero player" width="240"></a><br><sub>Aero player</sub></td>
-    <td align="center" width="33%"><a href="docs/screenshots/theme-glass-home.webp"><img src="docs/screenshots/thumbnails/theme-glass-home.webp" alt="Liquid glass home" width="240"></a><br><sub>Liquid glass home</sub></td>
-  </tr>
-  <tr>
-    <td align="center" width="33%"><a href="docs/screenshots/theme-glass-player.webp"><img src="docs/screenshots/thumbnails/theme-glass-player.webp" alt="Liquid glass player" width="240"></a><br><sub>Liquid glass player</sub></td>
-    <td align="center" width="33%"><a href="docs/screenshots/appearance-display.webp"><img src="docs/screenshots/thumbnails/appearance-display.webp" alt="Accent and display controls" width="240"></a><br><sub>Accent and display controls</sub></td>
-    <td align="center" width="33%"><a href="docs/screenshots/appearance-player.webp"><img src="docs/screenshots/thumbnails/appearance-player.webp" alt="Player appearance" width="240"></a><br><sub>Player appearance</sub></td>
-  </tr>
-  <tr>
-    <td align="center" width="33%"><a href="docs/screenshots/appearance-library.webp"><img src="docs/screenshots/thumbnails/appearance-library.webp" alt="Mini player and library layout" width="240"></a><br><sub>Mini player and library layout</sub></td>
-    <td align="center" width="33%"><a href="docs/screenshots/appearance-home.webp"><img src="docs/screenshots/thumbnails/appearance-home.webp" alt="Home section visibility" width="240"></a><br><sub>Home section visibility</sub></td>
-    <td align="center" width="33%"><a href="docs/screenshots/visualizer-settings.webp"><img src="docs/screenshots/thumbnails/visualizer-settings.webp" alt="Visualizer style and colour" width="240"></a><br><sub>Visualizer style and colour</sub></td>
-  </tr>
-  <tr>
-    <td align="center" width="33%"><a href="docs/screenshots/visualizer-spectrum.webp"><img src="docs/screenshots/thumbnails/visualizer-spectrum.webp" alt="Spectrum response" width="240"></a><br><sub>Spectrum response</sub></td>
-    <td align="center" width="33%"><a href="docs/screenshots/visualizer-motion.webp"><img src="docs/screenshots/thumbnails/visualizer-motion.webp" alt="Visualizer motion and overlay" width="240"></a><br><sub>Visualizer motion and overlay</sub></td>
-    <td align="center" width="33%"><a href="docs/screenshots/visualizer-overlay.webp"><img src="docs/screenshots/thumbnails/visualizer-overlay.webp" alt="Artwork and visualizer overlay" width="240"></a><br><sub>Artwork and visualizer overlay</sub></td>
   </tr>
 </table>
 
@@ -270,7 +226,6 @@ Multiple logins can be saved and switched between, including a jump to the local
 
 ### Library & metadata
 - Folder / file-tree browsing across local and server backends.
-- **Smart playlists**: a rule engine over the library (title, artist, album, format, duration, bitrate, play count, last-played, liked, downloaded) with AND/OR matching, sort, and limit; re-evaluated lazily on open.
 - **Duplicate finder**: fuzzy match on normalized artist/title with duration clustering, so live/extended cuts aren't lumped together.
 - **M3U / M3U8 import & export** across all backends.
 - **In-app tag editor**: local files via JAudiotagger (with the Android 11+ MediaStore write-consent flow), and Jellyfin items via the server's metadata API. Auto-fills from a **MusicBrainz** match (with **Cover Art Archive** art) or identifies a track by acoustic fingerprint via **AcoustID** (Chromaprint, native).
@@ -285,7 +240,6 @@ Multiple logins can be saved and switched between, including a jump to the local
 - Home-screen **widget** (Glance) and a **Quick Settings tile**, plus a monochrome themed launcher icon.
 - **Chromecast**: convenience mode only. Cast hands the stream URL to the receiver, so the DSP / bit-perfect path doesn't travel. The UI notes this.
 - **Sleep timer** (with end-of-track and fade-out) and a **wake-to-music alarm**.
-- Runtime theming: light/dark/AMOLED/system, accent presets / custom / Material You, and per-surface tweaks.
 
 ## Bit-perfect USB output (experimental)
 

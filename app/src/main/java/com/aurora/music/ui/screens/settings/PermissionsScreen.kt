@@ -1,8 +1,6 @@
 package com.aurora.music.ui.screens.settings
 
 import android.Manifest
-import android.app.AlarmManager
-import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -69,8 +67,6 @@ fun PermissionsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
     val notifOk = if (Build.VERSION.SDK_INT >= 33) NotificationManagerCompat.from(ctx).areNotificationsEnabled() else true
     val audioOk = ContextCompat.checkSelfPermission(ctx, audioPerm) == PackageManager.PERMISSION_GRANTED
     val batteryOk = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(ctx.packageName)
-    val exactOk = if (Build.VERSION.SDK_INT >= 31) (ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager).canScheduleExactAlarms() else true
-    val fsOk = if (Build.VERSION.SDK_INT >= 34) (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).canUseFullScreenIntent() else true
     val overlayOk = remember(refresh) { canDrawOverlays(ctx) }
 
     val usbDev = remember(refresh) { com.decent.usbaudio.UsbAudioDevice.getInstance(ctx) }
@@ -120,14 +116,6 @@ fun PermissionsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
             Ios5CellDivider()
             PermRow(stringResource(R.string.perms_battery), stringResource(R.string.perms_battery_sub), batteryOk) {
                 open(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, withPackage = true)
-            }
-            Ios5CellDivider()
-            PermRow(stringResource(R.string.perms_alarm), stringResource(R.string.perms_alarm_sub), exactOk) {
-                if (Build.VERSION.SDK_INT >= 31) open(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
-            }
-            Ios5CellDivider()
-            PermRow(stringResource(R.string.perms_fs_alarm), stringResource(R.string.perms_fs_alarm_sub), fsOk) {
-                if (Build.VERSION.SDK_INT >= 34) open(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, withPackage = true)
             }
             Ios5CellDivider()
             PermRow(stringResource(R.string.perms_overlay), stringResource(R.string.perms_overlay_sub), overlayOk) {

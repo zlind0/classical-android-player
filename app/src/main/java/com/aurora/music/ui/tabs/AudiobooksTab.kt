@@ -226,7 +226,6 @@ internal fun AudiobookRow(
                 url = coverPath,
                 accent = accentFor(accentKey),
                 modifier = Modifier.size(44.dp),
-                corner = 6.dp,
                 placeholderRes = R.drawable.audiobook,
             )
             Spacer(Modifier.width(10.dp))

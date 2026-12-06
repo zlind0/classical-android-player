@@ -191,7 +191,7 @@ private fun RankRowIos5(rank: Int, item: RankedItem, circle: Boolean, unknown: S
     ScaledListText {
         Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("$rank", color = Ios5Colors.TextSecondary, fontSize = 16.sp, fontWeight = FontWeight.Black, modifier = Modifier.width(28.dp))
-            Artwork(item.artworkUrl, accentFor(item.id.ifBlank { item.name }), Modifier.size(44.dp), corner = if (circle) 44.dp else 6.dp)
+            Artwork(item.artworkUrl, accentFor(item.id.ifBlank { item.name }), Modifier.size(44.dp), avatarCorner = if (circle) 44.dp else null)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(translatedText(item.name.ifBlank { unknown }), color = Ios5Colors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -60,8 +60,6 @@ class MusicRepository(
     private val downloadManager: DownloadManager,
     private val offlineProvider: () -> Boolean = { false },
     private val currentServerIdProvider: () -> String = { "" },
-    private val smartPlaylistsProvider: () -> List<SmartPlaylist> = { emptyList() },
-    private val smartEngine: SmartPlaylistEngine? = null,
 ) {
     private val backend: MediaBackend? get() = backendProvider()
     private val offline: Boolean get() = offlineProvider()
@@ -230,15 +228,6 @@ class MusicRepository(
         backend?.setStarred(id, starred, kind) ?: false
 
     suspend fun detail(kind: String, id: String): DetailData? {
-        if (kind == "smart") {
-            val sp = smartPlaylistsProvider().firstOrNull { it.id == id } ?: return null
-            val tracks = smartEngine?.evaluate(sp, librarySongs()).orEmpty()
-            val fallback = context.getString(com.aurora.music.R.string.smart_default_name)
-            return DetailData(
-                DetailInfo(sp.name ?: fallback, context.getString(com.aurora.music.R.string.lib_smart_rules_fmt, tracks.size), tracks.firstOrNull()?.artworkUrl ?: "", accentFor(id), false, tracks.size, fallback),
-                tracks,
-            )
-        }
         if (offline) {
             val dls = downloadedSongs()
             return when (kind) {

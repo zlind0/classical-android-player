@@ -28,7 +28,7 @@ import java.util.concurrent.FutureTask
  * buffer is full, which gives us pacing for free and keeps the DSP chain
  * byte-for-byte identical to the music path.
  *
- * The sink must come from [DspAudioChain.createSink] (processors + visualizer tap).
+ * The sink must come from [DspAudioChain.createSink].
  */
 @UnstableApi
 class PcmStreamPlayer(

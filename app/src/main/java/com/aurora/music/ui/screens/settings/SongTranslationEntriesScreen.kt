@@ -7,11 +7,11 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -27,6 +27,11 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aurora.music.AuroraApplication
 import com.aurora.music.data.llm.SongTranslationDb
+import com.aurora.music.ui.ios5.Ios5TextRow
+import com.aurora.music.ui.ios5.Ios5Dialog
+import com.aurora.music.ui.ios5.Ios5AlertDialog
+import com.aurora.music.ui.ios5.Ios5ActionRow
+import com.aurora.music.ui.ios5.Ios5CellDivider
 import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5Empty
 import com.aurora.music.ui.ios5.Ios5Group
@@ -81,55 +86,49 @@ fun SongTranslationEntriesScreen(
 
     val current = editing
     if (current != null) {
-        AlertDialog(
-            onDismissRequest = { editing = null },
-            title = { Text("编辑译文") },
-            text = {
-                Column {
-                    Text(
-                        current.source,
-                        color = Ios5Colors.TextSecondary,
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = editText,
-                        onValueChange = { editText = it },
-                        label = { Text("译文") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val text = editText.trim()
-                        if (text.isNotEmpty()) {
-                            scope.launch {
-                                controller.updateTranslation(current.source, text)
-                                entries = controller.allEntries()
-                                editing = null
+        Ios5Dialog(onDismiss = { editing = null }) {
+            Ios5AlertDialog(
+                title = "编辑译文",
+                message = "",
+                confirmText = "保存",
+                onConfirm = {
+                    val text = editText.trim()
+                    if (text.isNotEmpty()) {
+                        scope.launch {
+                            controller.updateTranslation(current.source, text)
+                            entries = controller.allEntries()
+                            editing = null
+                        }
+                    }
+                },
+                dismissText = "取消",
+                onDismiss = { editing = null },
+                content = {
+                    Ios5Group {
+                        Column(Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
+                            Text(
+                                current.source,
+                                color = Ios5Colors.TextSecondary,
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp),
+                            )
+                            Ios5TextRow(title = "译文", value = editText, singleLine = false) {
+                                editText = it
                             }
                         }
-                    },
-                ) { Text("保存") }
-            },
-            dismissButton = {
-                Column {
-                    TextButton(
-                        onClick = {
+                        Ios5CellDivider()
+                        Ios5ActionRow("删除", danger = true) {
                             scope.launch {
-                                controller.deleteTranslation(current.source)
-                                entries = controller.allEntries()
-                                editing = null
-                            }
-                        },
-                    ) { Text("删除", color = Ios5Colors.BtnRedBottom) }
-                    TextButton(onClick = { editing = null }) { Text("取消") }
-                }
-            },
-        )
+                            controller.deleteTranslation(current.source)
+                            entries = controller.allEntries()
+                            editing = null
+                        }
+                        }
+                    }
+                },
+            )
+        }
     }
 }
 

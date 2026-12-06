@@ -12,12 +12,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,6 +37,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aurora.music.AuroraApplication
 import com.aurora.music.data.IntroKind
 import com.aurora.music.data.SongIntroCacheDb
+import com.aurora.music.ui.ios5.Ios5Dialog
+import com.aurora.music.ui.ios5.Ios5AlertDialog
 import com.aurora.music.ui.ios5.Ios5ActionRow
 import com.aurora.music.ui.ios5.Ios5CellDivider
 import com.aurora.music.ui.ios5.Ios5Colors
@@ -178,52 +180,42 @@ fun SongIntroCacheScreen(
 
     val current = editing
     if (current != null) {
-        AlertDialog(
-            onDismissRequest = { editing = null },
-            title = {
-                Text(
-                    if (current.kind == IntroKind.DETAILED) "编辑作品介绍" else "编辑乐章介绍",
-                )
-            },
-            text = {
-                Column {
-                    Text(
-                        current.title,
-                        color = Ios5Colors.TextSecondary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        lineHeight = 18.sp,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = editText,
-                        onValueChange = { editText = it },
-                        label = { Text("介绍内容") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val text = editText.trim()
-                        if (text.isNotEmpty()) {
-                            scope.launch(Dispatchers.IO) {
-                                db.update(current.title, current.kind, text)
-                                withContext(Dispatchers.Main) {
-                                    reload()
-                                    editing = null
-                                    confirm("已保存")
-                                }
+        Ios5Dialog(onDismiss = { editing = null }) {
+            Ios5AlertDialog(
+                title = if (current.kind == IntroKind.DETAILED) "编辑作品介绍" else "编辑乐章介绍",
+                message = "",
+                confirmText = "保存",
+                onConfirm = {
+                    val text = editText.trim()
+                    if (text.isNotEmpty()) {
+                        scope.launch(Dispatchers.IO) {
+                            db.update(current.title, current.kind, text)
+                            withContext(Dispatchers.Main) {
+                                reload()
+                                editing = null
+                                confirm("已保存")
                             }
                         }
-                    },
-                ) { Text("保存") }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(
-                        onClick = {
+                    }
+                },
+                dismissText = "取消",
+                onDismiss = { editing = null },
+                content = {
+                    Ios5Group {
+                        Column(Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState())) {
+                            Text(
+                                current.title,
+                                color = Ios5Colors.TextSecondary,
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp),
+                            )
+                            Ios5TextRow(title = "介绍内容", value = editText, singleLine = false) {
+                                editText = it
+                            }
+                        }
+                        Ios5CellDivider()
+                        Ios5ActionRow("删除", danger = true) {
                             scope.launch(Dispatchers.IO) {
                                 db.delete(current.title, current.kind)
                                 withContext(Dispatchers.Main) {
@@ -232,12 +224,11 @@ fun SongIntroCacheScreen(
                                     confirm("已删除")
                                 }
                             }
-                        },
-                    ) { Text("删除", color = Ios5Colors.BtnRedBottom) }
-                    TextButton(onClick = { editing = null }) { Text("取消") }
-                }
-            },
-        )
+                        }
+                    }
+                },
+            )
+        }
     }
 }
 

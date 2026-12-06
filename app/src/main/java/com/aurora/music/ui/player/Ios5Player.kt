@@ -113,7 +113,7 @@ import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5Sans
 import com.aurora.music.ui.ios5.Ios5Slider
 import com.aurora.music.ui.ios5.Ios5SliderRow
-import com.aurora.music.ui.theme.LocalListTextScale
+import com.aurora.music.ui.ios5.LocalListTextScale
 import com.aurora.music.viewmodel.PlayerUiState
 import com.aurora.music.viewmodel.RepeatMode
 import kotlin.math.roundToInt
@@ -153,7 +153,6 @@ fun Ios5MiniStrip(
         TrackArtwork(
             song,
             Modifier.size(38.dp),
-            corner = 8.dp,
             placeholderRes = if (state.abookId != null) R.drawable.audiobook else R.drawable.default_cover,
         )
         Spacer(Modifier.width(8.dp))
@@ -602,7 +601,6 @@ fun Ios5PlayerPage(
             TrackArtwork(
                 song,
                 Modifier.size(coverSide),
-                corner = 0.dp,
                 fullQuality = true,
             )
         }
@@ -1071,7 +1069,6 @@ fun Ios5LandscapeSidePlayer(
                     TrackArtwork(
                         song,
                         Modifier.size(coverSide),
-                        corner = 0.dp,
                         fullQuality = true,
                         placeholderRes = if (mode == NowPlayingMode.AUDIOBOOK) R.drawable.audiobook else R.drawable.default_cover,
                     )

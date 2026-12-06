@@ -4,7 +4,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
-import com.aurora.music.ui.theme.LocalListTextScale
+import androidx.compose.runtime.staticCompositionLocalOf
+
+internal val LocalListTextScale = staticCompositionLocalOf { 1f }
 
 /**
  * 只放大子树里的 sp 文本（含 lineHeight），不改变 dp 尺寸。

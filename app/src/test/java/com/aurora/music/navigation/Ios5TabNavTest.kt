@@ -52,8 +52,6 @@ class Ios5TabNavTest {
         assertEquals("默认书架", defaultTitleForRoute("ios5_ebook_lib?shelf=true&rootId=0&rpath=&dir=&title="))
         assertEquals("古典乐", defaultTitleForRoute("ios5_detail/album/a1/%E5%8F%A4%E5%85%B8%E4%B9%90"))
         assertEquals("喜欢的歌曲", defaultTitleForRoute("ios5_detail/liked/fav/"))
-        assertEquals("新建智能歌单", defaultTitleForRoute("smart_edit?id="))
-        assertEquals("编辑智能歌单", defaultTitleForRoute("smart_edit?id=s1"))
     }
 
     @Test

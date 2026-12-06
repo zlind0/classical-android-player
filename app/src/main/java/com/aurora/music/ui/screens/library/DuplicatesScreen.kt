@@ -110,7 +110,7 @@ private fun GroupRows(group: DuplicateGroup, currentSongId: String, onPlay: (Son
                 Modifier.fillMaxWidth().clickable { onPlay(s) }.padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Artwork(s.artworkUrl, s.accent, Modifier.size(40.dp), corner = 6.dp)
+                Artwork(s.artworkUrl, s.accent, Modifier.size(40.dp))
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(translatedText(s.album.ifBlank { unknownAlbum }), color = Ios5Colors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)

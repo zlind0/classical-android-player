@@ -191,7 +191,7 @@ fun Ios5AlbumsBrowse(
                         subtitle = listOf(a.artist, a.year.takeIf { it > 0 }?.toString() ?: "").filter { it.isNotBlank() }.joinToString(" · "),
                         count = "${a.songCount}",
                         onClick = { onOpenDetail("album", a.id, a.title) },
-                        leading = { Artwork(a.artworkUrl, accentFor(a.id), Modifier.size(44.dp), corner = 6.dp) },
+                        leading = { Artwork(a.artworkUrl, accentFor(a.id), Modifier.size(44.dp)) },
                     )
                 }
                 remoteWithAlbums.forEach { lib ->
@@ -215,7 +215,7 @@ fun Ios5AlbumsBrowse(
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         com.aurora.music.ui.components.Ios5RemoteStatusIcon()
                                         Spacer(Modifier.width(8.dp))
-                                        Artwork(a.artworkUrl, accentFor(a.id), Modifier.size(44.dp), corner = 6.dp)
+                                        Artwork(a.artworkUrl, accentFor(a.id), Modifier.size(44.dp))
                                     }
                                 },
                             )
@@ -454,7 +454,7 @@ fun Ios5Detail(
                                     Modifier.fillMaxSize().padding(12.dp),
                                     verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                                 ) {
-                                    Artwork(d.info.artUrl, d.info.accent, Modifier.size(84.dp), corner = 8.dp)
+                                    Artwork(d.info.artUrl, d.info.accent, Modifier.size(84.dp))
                                     Spacer(Modifier.width(12.dp))
                                     Column(Modifier.weight(1f)) {
                                         androidx.compose.material3.Text(
@@ -501,7 +501,7 @@ fun Ios5Detail(
                                 title = a.title,
                                 count = "${a.songCount}",
                                 onClick = { onOpenDetail("album", a.id, a.title) },
-                                leading = { Artwork(a.artworkUrl, accentFor(a.id), Modifier.size(44.dp), corner = 6.dp) },
+                                leading = { Artwork(a.artworkUrl, accentFor(a.id), Modifier.size(44.dp)) },
                                 titleMaxLines = 2,
                             )
                         }

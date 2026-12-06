@@ -1576,7 +1576,7 @@ fun Ios5SongRow(
                 Spacer(Modifier.width(8.dp))
             }
             if (showArtwork) {
-                Artwork(song.artworkUrl, song.accent, Modifier.size(42.dp), corner = 4.dp)
+                Artwork(song.artworkUrl, song.accent, Modifier.size(42.dp))
                 Spacer(Modifier.width(10.dp))
             }
             Column(Modifier.weight(1f)) {

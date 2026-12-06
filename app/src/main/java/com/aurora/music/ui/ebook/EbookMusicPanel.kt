@@ -74,7 +74,7 @@ import com.aurora.music.ui.songtranslation.NowPlayingTranslationScope
 import com.aurora.music.ui.songtranslation.translatedSong
 import com.aurora.music.ui.songtranslation.translatedText
 import com.aurora.music.ui.ios5.ScaledListText
-import com.aurora.music.ui.theme.LocalListTextScale
+import com.aurora.music.ui.ios5.LocalListTextScale
 import com.aurora.music.ui.components.TrackArtwork
 import com.aurora.music.ui.components.formatTime
 import com.aurora.music.ui.ios5.Ios5Colors
@@ -343,8 +343,6 @@ internal fun EbookMusicPanel(
                     } else {
                         Modifier.fillMaxWidth(0.68f).aspectRatio(1f)
                     },
-                    // 投屏气泡里的封面不做圆角：整块就是正方形。
-                    corner = if (squareCover) 0.dp else 8.dp,
                     fullQuality = true,
                 )
             }

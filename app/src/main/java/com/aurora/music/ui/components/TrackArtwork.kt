@@ -15,15 +15,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.aurora.music.R
-import com.aurora.music.data.ThemeStyle
 import com.aurora.music.data.TrackArtworkCache
 import com.aurora.music.model.Song
-import com.aurora.music.ui.theme.LocalUiPrefs
 import kotlinx.coroutines.isActive
 
 /**
@@ -38,7 +34,6 @@ import kotlinx.coroutines.isActive
 fun TrackArtwork(
     song: Song,
     modifier: Modifier = Modifier,
-    corner: Dp = 12.dp,
     contentScale: ContentScale = ContentScale.Crop,
     fullQuality: Boolean = false,
     placeholderRes: Int = R.drawable.default_cover,
@@ -59,25 +54,17 @@ fun TrackArtwork(
             top = song.id to url
         }
     }
-    // 圆角与 Artwork 保持一致，避免叠层边缘错位
-    val themeStyle = LocalUiPrefs.current.themeStyle
-    val artCorner = if (corner == 0.dp || corner >= 22.dp) corner else when (themeStyle) {
-        ThemeStyle.RETRO -> 2.dp
-        ThemeStyle.AERO -> 5.dp
-        ThemeStyle.GLASS -> 18.dp
-        else -> corner
-    }
     fun req(url: String) = ImageRequest.Builder(context).data(url)
         .apply { if (fullQuality) size(coil.size.Size.ORIGINAL) }
         .build()
-    Box(modifier) {
+    Box(modifier.clip(RoundedCornerShape(ArtworkCorner))) {
         if (bottomUrl.isNotBlank()) {
             val b = bottomUrl
             SubcomposeAsyncImage(
                 model = req(b),
                 contentDescription = null,
                 contentScale = contentScale,
-                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(artCorner)),
+                modifier = Modifier.fillMaxSize(),
                 // 底层换图（内存命中）瞬间完成；上层已同值时收掉上层
                 onSuccess = {
                     val (ctid, cturl) = top
@@ -88,7 +75,6 @@ fun TrackArtwork(
         } else {
             DefaultCover(
                 contentScale = contentScale,
-                corner = artCorner,
                 drawableRes = if (song.airplayPlaceholder) R.drawable.airplay_cover else placeholderRes,
             )
         }
@@ -100,7 +86,7 @@ fun TrackArtwork(
                 model = req(t),
                 contentDescription = null,
                 contentScale = contentScale,
-                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(artCorner)),
+                modifier = Modifier.fillMaxSize(),
                 onSuccess = { bottomUrl = t },
                 onError = { top = "" to ""; bottomUrl = "" },
             )
@@ -111,14 +97,13 @@ fun TrackArtwork(
 @Composable
 private fun DefaultCover(
     contentScale: ContentScale,
-    corner: Dp,
     drawableRes: Int = R.drawable.default_cover,
 ) {
     Image(
         painter = painterResource(drawableRes),
         contentDescription = null,
         contentScale = contentScale,
-        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(corner)),
+        modifier = Modifier.fillMaxSize(),
     )
 }
 

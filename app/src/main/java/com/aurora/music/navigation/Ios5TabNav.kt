@@ -120,7 +120,6 @@ fun defaultTitleForRoute(route: String): String {
         Ios5Routes.SETTINGS_AIRPLAY_DIAGNOSTICS -> "AirPlay 设置与诊断"
         Ios5Routes.SETTINGS_RELAY -> "公网中继"
         Ios5Routes.SETTINGS_ABOUT -> "关于"
-        Ios5Routes.SETTINGS_VISUALIZER -> "可视化"
         Ios5Routes.SETTINGS_SONIC -> "音色分析"
         Ios5Routes.SETTINGS_PERMISSIONS -> "权限"
         Ios5Routes.SETTINGS_BACKUP -> "备份"
@@ -149,7 +148,6 @@ fun defaultTitleForRoute(route: String): String {
         Ios5Routes.HISTORY -> "收听历史"
         Ios5Routes.STATS -> "收听统计"
         Ios5Routes.DUPLICATES -> "重复歌曲"
-        "smart_edit" -> if (parsed.query["id"].isNullOrBlank()) "新建智能歌单" else "编辑智能歌单"
         "tag_edit" -> "编辑标签"
         else -> ""
     }

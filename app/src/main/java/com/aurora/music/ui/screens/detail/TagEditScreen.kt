@@ -192,7 +192,7 @@ fun TagEditScreen(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Artwork(state.pickedCoverUrl.ifBlank { state.artUrl }, Ios5Colors.IosBlue, Modifier.size(56.dp), corner = 8.dp)
+                Artwork(state.pickedCoverUrl.ifBlank { state.artUrl }, Ios5Colors.IosBlue, Modifier.size(56.dp))
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(state.tags.title.ifBlank { strUntitled }, color = Ios5Colors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -277,7 +277,7 @@ private fun MatchRow(m: MetadataMatch, onApply: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (m.coverUrl.isNotBlank()) {
-            Artwork(m.coverUrl, Ios5Colors.IosBlue, Modifier.size(40.dp), corner = 8.dp)
+            Artwork(m.coverUrl, Ios5Colors.IosBlue, Modifier.size(40.dp))
             Spacer(Modifier.width(10.dp))
         }
         Column(Modifier.weight(1f)) {

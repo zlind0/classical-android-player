@@ -25,15 +25,13 @@ import kotlinx.coroutines.launch
  * One instance == one player: processors keep per-player state and must not be
  * shared. The chain mirrors [EbookTtsPlayer] exactly so AirPlay / legacy cast
  * audio goes through the same EQ, AutoEq FIR, user IR, compressor, limiter,
- * spatial processing, mono and balance as local music, and taps the same
- * [VisualizerController].
+ * spatial processing, mono and balance as local music.
  */
 @UnstableApi
 class DspAudioChain(
     private val appContext: Context,
     private val settingsStore: SettingsStore,
     private val sessionId: Int,
-    private val visualizer: VisualizerController,
     private val scope: CoroutineScope,
 ) {
     private val monoProcessor = MonoAudioProcessor()
@@ -83,11 +81,10 @@ class DspAudioChain(
 
     /** Raw PCM sink used by [PcmStreamPlayer] (AirPlay / RTP protocols). */
     fun createSink(): AudioSink {
-        val sink = DefaultAudioSink.Builder(appContext)
+        return DefaultAudioSink.Builder(appContext)
             .setAudioProcessors(arrayOf(monoProcessor, correctionConv, auroraDsp, convolver))
             .setEnableFloatOutput(false)
             .build()
-        return TappingAudioSink(sink, visualizer)
     }
 
     /** ExoPlayer with the same sink, used for URL-based cast media. */

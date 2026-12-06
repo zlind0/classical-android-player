@@ -1,61 +1,36 @@
 package com.aurora.music.ui.components
 
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.aurora.music.R
-import com.aurora.music.data.ThemeStyle
-import com.aurora.music.ui.theme.LocalUiPrefs
-import com.aurora.music.ui.theme.auroraBackdrop
+
+internal val ArtworkCorner = 8.dp
 
 @Composable
 fun Artwork(
     url: String,
     accent: Color,
     modifier: Modifier = Modifier,
-    corner: Dp = 12.dp,
+    avatarCorner: Dp? = null,
     contentScale: ContentScale = ContentScale.Crop,
     fullQuality: Boolean = false,
     placeholderRes: Int = R.drawable.default_cover,
 ) {
-    // Keep flush artwork and circular avatars intact; frame music covers to match the identity.
-    val artCorner = if (corner == 0.dp || corner >= 22.dp) corner else when (LocalUiPrefs.current.themeStyle) {
-        ThemeStyle.RETRO -> 2.dp
-        ThemeStyle.AERO -> 5.dp
-        ThemeStyle.GLASS -> 18.dp
-        else -> corner
-    }
+    val shape = RoundedCornerShape(avatarCorner ?: ArtworkCorner)
     // 无封面：统一默认图（打包的 webp），色块不再出现。
     // 曾经加载失败的 URI 会被记住，后面直接给默认图，不再发第二次请求。
     if (url.isBlank() || failedArtwork.contains(url)) {
@@ -63,12 +38,12 @@ fun Artwork(
             painter = painterResource(placeholderRes),
             contentDescription = null,
             contentScale = contentScale,
-            modifier = modifier.clip(RoundedCornerShape(artCorner)),
+            modifier = modifier.clip(shape),
         )
         return
     }
     Box(
-        modifier = modifier.clip(RoundedCornerShape(artCorner)),
+        modifier = modifier.clip(shape),
         contentAlignment = Alignment.Center,
     ) {
         val isArchiveCover = url.startsWith("archive-cover://")
@@ -108,103 +83,6 @@ fun Artwork(
 
 /** 解不出来的封面 URI 黑名单（进程内有效）：SD 卡短暂不可用时可能误伤，重启 App 恢复。 */
 private val failedArtwork: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
-
-@Composable
-fun SectionHeader(
-    title: String,
-    modifier: Modifier = Modifier,
-    action: String? = null,
-    onAction: (() -> Unit)? = null,
-) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier
-                .width(4.dp)
-                .height(22.dp)
-                .clip(RoundedCornerShape(50))
-                .background(
-                    Brush.verticalGradient(
-                        listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)
-                    )
-                ),
-        )
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text = title,
-            style = MaterialTheme.typography.headlineSmall,
-            modifier = Modifier.weight(1f),
-        )
-        if (action != null && onAction != null) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .clickable(onClick = onAction)
-                    .padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-            ) {
-                Text(
-                    text = action,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.width(3.dp))
-                Icon(
-                    Icons.AutoMirrored.Filled.ArrowForwardIos,
-                    null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(11.dp),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun Eyebrow(text: String, color: Color, modifier: Modifier = Modifier) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelSmall,
-        fontWeight = FontWeight.Black,
-        color = color,
-        letterSpacing = 1.5.sp,
-        modifier = modifier,
-    )
-}
-
-@Composable
-fun AmbientBackground(modifier: Modifier = Modifier) {
-    if (LocalUiPrefs.current.themeStyle != ThemeStyle.AURORA) {
-        Box(modifier.fillMaxSize().auroraBackdrop())
-        return
-    }
-    val base = MaterialTheme.colorScheme.background
-    val top = MaterialTheme.colorScheme.primary
-    val bottom = MaterialTheme.colorScheme.tertiary
-    Box(modifier.fillMaxSize().background(base)) {
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.radialGradient(
-                    colors = listOf(top.copy(alpha = 0.22f), Color.Transparent),
-                    center = Offset(120f, -80f),
-                    radius = 1100f,
-                )
-            )
-        )
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    colorStops = arrayOf(
-                        0.55f to Color.Transparent,
-                        1f to bottom.copy(alpha = 0.12f),
-                    )
-                )
-            )
-        )
-    }
-}
 
 fun formatTime(totalSec: Int): String {
     val safe = totalSec.coerceAtLeast(0)

@@ -6,7 +6,7 @@
 
 | 文档 | 内容 |
 |---|---|
-| [library.md](library.md) | 媒体库的组织与管理：双本地栈、扫描、身份、去重、智能歌单、状态持久化 |
+| [library.md](library.md) | 媒体库的组织与管理：双本地栈、扫描、身份、去重、状态持久化 |
 | [sharing-and-relay.md](sharing-and-relay.md) | 局域网共享 + PodRelay 中继：发现、HTTP 服务、TLS/加密分帧、缓存与省流量 |
 | [ebook.md](ebook.md) | 电子书：解析、分页、进度存储、随机阅读、搭配中继的流量策略 |
 | [cooperative-playback.md](cooperative-playback.md) | 电子书朗读 / 有声书 / 音乐 / 投屏的协同播放与状态保存 |

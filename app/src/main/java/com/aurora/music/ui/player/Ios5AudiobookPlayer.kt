@@ -90,7 +90,7 @@ import com.aurora.music.ui.ios5.Ios5Slider
 import com.aurora.music.ui.ios5.Ios5SliderRow
 import com.aurora.music.ui.ios5.Ios5Switch
 import com.aurora.music.ui.ios5.ScaledListText
-import com.aurora.music.ui.theme.LocalListTextScale
+import com.aurora.music.ui.ios5.LocalListTextScale
 import com.aurora.music.viewmodel.PlayerUiState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.roundToInt
@@ -636,7 +636,6 @@ fun Ios5AudiobookPlayerPage(
                         TrackArtwork(
                             song,
                             Modifier.fillMaxSize(),
-                            corner = 0.dp,
                             fullQuality = true,
                             placeholderRes = R.drawable.audiobook,
                         )

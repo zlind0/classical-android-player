@@ -115,7 +115,7 @@ import com.aurora.music.ui.search.Ios5SearchPage
 import com.aurora.music.ui.songtranslation.LocalSongTranslation
 import com.aurora.music.ui.songtranslation.NowPlayingTranslationScope
 import com.aurora.music.ui.songtranslation.translatedText
-import com.aurora.music.ui.theme.LocalListTextScale
+import com.aurora.music.ui.ios5.LocalListTextScale
 import com.aurora.music.ui.tabs.ArtistsTab
 import com.aurora.music.ui.tabs.AudiobooksTab
 import com.aurora.music.ui.tabs.EbooksTab
@@ -941,7 +941,6 @@ fun Ios5App() {
                                 Ios5Routes.PLAYLISTS -> {
                                     PlaylistsTab(
                                         playlists = browseState.playlists,
-                                        smartCount = 0,
                                         onOpenDetail = { k, i, t -> openDetail(k, i, t) },
                                         onCreatePlaylist = { name ->
                                             scope.launch {
@@ -1424,12 +1423,6 @@ fun Ios5App() {
                                         onBack = { tabNav.pop() },
                                     )
                                 }
-                                Ios5Routes.SETTINGS_VISUALIZER -> {
-                                    com.aurora.music.ui.screens.settings.VisualizerSettingsScreen(
-                                        contentPadding = PaddingValues(0.dp),
-                                        onBack = { tabNav.pop() },
-                                    )
-                                }
                                 Ios5Routes.SETTINGS_SONIC -> {
                                     com.aurora.music.ui.screens.settings.SonicSettingsScreen(
                                         contentPadding = PaddingValues(0.dp),
@@ -1693,20 +1686,6 @@ fun Ios5App() {
                                         currentSongId = playerState.current.id,
                                         onBack = { tabNav.pop() },
                                         onPlay = { s -> playerVM.playAll(listOf(s), 0) },
-                                    )
-                                }
-                                "smart_edit" -> {
-                                    val smartId = parsed.query["id"].orEmpty()
-                                    val smartVM: com.aurora.music.viewmodel.SmartPlaylistViewModel = viewModel()
-                                    LaunchedEffect(smartId) { smartVM.load(smartId) }
-                                    val smartState by smartVM.state.collectAsStateWithLifecycle()
-                                    com.aurora.music.ui.screens.library.SmartPlaylistEditScreen(
-                                        contentPadding = PaddingValues(0.dp),
-                                        playlist = smartState,
-                                        isNew = smartId.isBlank(),
-                                        onUpdate = smartVM::update,
-                                        onSave = { smartVM.save { tabNav.pop() } },
-                                        onBack = { tabNav.pop() },
                                     )
                                 }
                                 "tag_edit" -> {

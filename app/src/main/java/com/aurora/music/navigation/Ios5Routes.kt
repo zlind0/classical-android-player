@@ -90,7 +90,6 @@ object Ios5Routes {
     const val SETTINGS_AIRPLAY_DIAGNOSTICS = "settings_airplay_diagnostics"
     const val SETTINGS_RELAY = "settings_relay"
     const val SETTINGS_ABOUT = "settings_about"
-    const val SETTINGS_VISUALIZER = "settings_visualizer"
     const val SETTINGS_SONIC = "settings_sonic"
     const val SETTINGS_PERMISSIONS = "settings_permissions"
     const val SETTINGS_BACKUP = "settings_backup"
@@ -125,8 +124,6 @@ object Ios5Routes {
     const val HISTORY = "history"
     const val STATS = "stats"
     const val DUPLICATES = "duplicates"
-    const val SMART_EDIT = "smart_edit?id={id}"
-    fun smartEdit(id: String = "") = "smart_edit?id=${Uri.encode(id)}"
     const val TAG_EDIT = "tag_edit/{songId}"
     fun tagEdit(songId: String) = "tag_edit/${Uri.encode(songId)}"
 }

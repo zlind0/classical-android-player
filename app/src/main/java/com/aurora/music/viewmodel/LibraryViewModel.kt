@@ -35,7 +35,6 @@ data class LibraryUiState(
     val likedSongCount: Int = 0,
     val likedCover: String = "",
     val supportsFolders: Boolean = false,
-    val smartPlaylists: List<com.aurora.music.data.SmartPlaylist> = emptyList(),
     // aurora's own local play tracking used to fill in "most played" where the server reports no playCount
     val localPlayCounts: Map<String, Int> = emptyMap(),
 )
@@ -65,11 +64,6 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             container.downloadManager.collections.collect {
                 _state.update { s -> s.copy(downloadedRows = container.repository.downloadedLibrary()) }
-            }
-        }
-        viewModelScope.launch {
-            container.settingsStore.smartPlaylists.collect { sps ->
-                _state.update { s -> s.copy(smartPlaylists = sps) }
             }
         }
         viewModelScope.launch {

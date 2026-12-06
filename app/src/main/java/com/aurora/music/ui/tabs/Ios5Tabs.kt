@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -28,7 +27,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -197,7 +195,7 @@ fun HomeTab(
                             Ios5MusicCell(
                                 title = a.name,
                                 onClick = { onOpenDetail("artist", a.id, a.name) },
-                                leading = { Artwork(a.imageUrl, accentFor(a.id), Modifier.size(40.dp), corner = 20.dp) },
+                                leading = { Artwork(a.imageUrl, accentFor(a.id), Modifier.size(40.dp), avatarCorner = 20.dp) },
                             )
                         }
                     }
@@ -224,7 +222,7 @@ fun HomeTab(
                                 title = p.title,
                                 subtitle = p.subtitle,
                                 onClick = { onOpenDetail("playlist", p.id, p.title) },
-                                leading = { Artwork(p.coverUrl, p.accent, Modifier.size(40.dp), corner = 6.dp) },
+                                leading = { Artwork(p.coverUrl, p.accent, Modifier.size(40.dp)) },
                             )
                         }
                     }
@@ -262,8 +260,7 @@ private fun ShelfRow(
                         .clickable(onClick = { onOpen(a) }),
                 ) {
                     Artwork(
-                        a.artworkUrl, accentFor(a.id), Modifier.size(120.dp).clip(RoundedCornerShape(8.dp)),
-                        corner = 8.dp,
+                        a.artworkUrl, accentFor(a.id), Modifier.size(120.dp),
                     )
                     Text(
                         translatedText(a.title), fontSize = 13.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold,
@@ -285,7 +282,6 @@ private fun ShelfRow(
 @Composable
 fun PlaylistsTab(
     playlists: List<Playlist>,
-    smartCount: Int,
     onOpenDetail: (kind: String, id: String, title: String) -> Unit,
     onCreatePlaylist: (name: String) -> Unit,
     onOpenSearch: () -> Unit,
@@ -317,14 +313,6 @@ fun PlaylistsTab(
                         subtitle = "本地收藏",
                         onClick = { onOpenDetail("liked", "liked", "喜欢的歌曲") },
                     )
-                    if (smartCount > 0) {
-                        Ios5CellDivider()
-                        Ios5Cell(
-                            title = "智能歌单",
-                            count = "$smartCount",
-                            onClick = { /* opened from detail list below */ },
-                        )
-                    }
                 }
             }
             if (playlists.isEmpty()) {
@@ -337,7 +325,7 @@ fun PlaylistsTab(
                         title = p.title,
                         subtitle = p.subtitle,
                         onClick = { onOpenDetail("playlist", p.id, p.title) },
-                        leading = { Artwork(p.coverUrl, p.accent, Modifier.size(40.dp), corner = 6.dp) },
+                        leading = { Artwork(p.coverUrl, p.accent, Modifier.size(40.dp)) },
                     )
                 }
             }
@@ -390,7 +378,7 @@ fun ArtistsTab(
                     Ios5MusicCell(
                         title = a.name,
                         onClick = { onOpenDetail("artist", a.id, a.name) },
-                        leading = { Artwork(a.imageUrl, accentFor(a.id), Modifier.size(40.dp), corner = 20.dp) },
+                        leading = { Artwork(a.imageUrl, accentFor(a.id), Modifier.size(40.dp), avatarCorner = 20.dp) },
                     )
                 }
                 remoteWithArtists.forEach { lib ->
@@ -415,7 +403,7 @@ fun ArtistsTab(
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         com.aurora.music.ui.components.Ios5RemoteStatusIcon()
                                         Spacer(Modifier.width(8.dp))
-                                        Artwork(g.imageUrl, accentFor(g.name), Modifier.size(40.dp), corner = 20.dp)
+                                        Artwork(g.imageUrl, accentFor(g.name), Modifier.size(40.dp), avatarCorner = 20.dp)
                                     }
                                 },
                             )
@@ -485,7 +473,7 @@ fun SettingsTab(
                     ) {
                         Artwork(
                             session?.imageUrl ?: "", accentFor("me"),
-                            Modifier.size(52.dp), corner = 26.dp,
+                            Modifier.size(52.dp), avatarCorner = 26.dp,
                         )
                         Spacer(Modifier.width(12.dp))
                         ScaledListText {
@@ -552,8 +540,6 @@ fun SettingsTab(
                     Ios5Cell(title = "均衡器", subtitle = "校正 / 用户EQ / 动态", onClick = { onOpen(Ios5Routes.SETTINGS_EQ) })
                     Ios5CellDivider()
                     Ios5Cell(title = "Sonic", onClick = { onOpen(Ios5Routes.SETTINGS_SONIC) })
-                    Ios5CellDivider()
-                    Ios5Cell(title = "可视化", onClick = { onOpen(Ios5Routes.SETTINGS_VISUALIZER) })
                 }
             }
             item {
