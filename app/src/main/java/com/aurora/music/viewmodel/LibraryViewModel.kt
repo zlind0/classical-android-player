@@ -99,8 +99,6 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             _state.update {
                 it.copy(loading = false, playlists = playlists, albums = albums, artists = artists, songs = songs, songsLoadingMore = false, canLoadMoreSongs = songs.size >= SONG_PAGE, downloadedRows = container.repository.downloadedLibrary(), likedSongCount = likedCount, likedCover = songs.firstOrNull()?.artworkUrl ?: "", supportsFolders = container.repository.supportsFolders)
             }
-            // warm the full-library cache in the background so the first Play is instant
-            fullSongsAsync()
         }
     }
 

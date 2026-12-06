@@ -1,4 +1,5 @@
 <resources>
+    <string name="browse_loading">Loading…</string>
     <string name="app_name" translatable="false">iPod</string>
     <string name="widget_description" translatable="false">Now playing controls</string>
 

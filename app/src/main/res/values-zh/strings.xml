@@ -1,4 +1,5 @@
 <resources>
+    <string name="browse_loading">正在加载…</string>
     <!-- Language -->
     <string name="lang_system">跟随系统</string>
     <string name="lang_chinese">中文</string>

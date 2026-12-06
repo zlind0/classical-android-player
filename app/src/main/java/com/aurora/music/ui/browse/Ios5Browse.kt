@@ -47,7 +47,6 @@ import com.aurora.music.data.AlbumRow
 import com.aurora.music.data.LibrarySource
 import com.aurora.music.data.cast.RemoteDownloadKind
 import com.aurora.music.data.mapMergeRows
-import com.aurora.music.data.mergeEnabledFor
 import com.aurora.music.model.Album
 import com.aurora.music.model.Song
 import com.aurora.music.navigation.Ios5Routes
@@ -409,7 +408,10 @@ fun Ios5Detail(
     val detailContainer = (LocalContext.current.applicationContext as AuroraApplication).container
     val activeSource by detailContainer.librarySource.collectAsStateWithLifecycle(initialValue = LibrarySource.MEDIastore)
     val libraryReload by detailContainer.libraryReload.collectAsStateWithLifecycle(initialValue = 0)
-    LaunchedEffect(kind, id, activeSource, libraryReload) { vm.loadOrReload(kind, id) }
+    val mergeNoiseLimit = if (kind == "album") {
+        detailContainer.musicRoots.mergeNoiseMax.collectAsStateWithLifecycle().value
+    } else null
+    LaunchedEffect(kind, id, activeSource, libraryReload, mergeNoiseLimit) { vm.loadOrReload(kind, id) }
     val st by vm.state.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
         Ios5NavBar(
@@ -425,26 +427,13 @@ fun Ios5Detail(
                 val isArtist = kind == "artist"
                 // 注意：LazyColumn 的 content 不是 @Composable 上下文，remember/状态读取
                 // 只能放在这里（普通 @Composable 函数体），下面只做纯发射。
-                val mergeContainer = (LocalContext.current.applicationContext as AuroraApplication).container
-                val source by mergeContainer.librarySource.collectAsStateWithLifecycle(initialValue = LibrarySource.MEDIastore)
-                val mergeRoots by mergeContainer.musicRoots.roots.collectAsStateWithLifecycle(initialValue = emptyList())
-                // 扫描预计算好的合并表，直接查，UI 不再分词；两栈各查各的表，永不串台
-                val libMerges by mergeContainer.localLibrary.albumMerges.collectAsStateWithLifecycle()
-                val fileMerges by mergeContainer.musicRoots.fileMerges.collectAsStateWithLifecycle()
-                val mergeRows: List<AlbumRow> = remember(kind, id, d.tracks, libMerges, fileMerges, mergeRoots, source) {
-                    if (kind != "album") d.tracks.mapIndexed { i, s -> AlbumRow.Single(s, i) }
-                    else if (source == LibrarySource.FILE) {
-                        if (mergeEnabledFor(mergeRoots, d.tracks)) mapMergeRows(fileMerges[id], d.tracks)
-                        else d.tracks.mapIndexed { i, s -> AlbumRow.Single(s, i) }
-                    } else {
-                        // MEDIastore 栈：roots 属于文件栈，此处无范围概念，合并表恒生效
-                        mapMergeRows(libMerges[id], d.tracks)
-                    }
+                val mergeRows = remember(d.tracks, d.mergeRows) {
+                    mapMergeRows(d.mergeRows, d.tracks)
                 }
                 var mergeExpanded by com.aurora.music.ui.rememberEntryExpandedState("merge")
                 // 长列表/折叠组不依赖滚动：整张专辑的曲目、合并标题一次性入队。
                 // 合并组只翻 major/minor，完整标题由控制器合成后落库。
-                prefetchAlbumSongs(d.tracks, mergeRows)
+                if (!isArtist) prefetchAlbumSongs(d.tracks, mergeRows)
                 prefetchTranslations(remember(d.albums) { d.albums.flatMap { listOf(it.title, it.artist) } })
                 val mergeKey: (AlbumRow) -> String = { row ->
                     when (row) {
@@ -494,7 +483,7 @@ fun Ios5Detail(
                                         )
                                     }
                                 }
-                                if (isArtist && d.tracks.isNotEmpty()) {
+                                if (isArtist && d.info.songCount > 0) {
                                     Ios5CellDivider()
                                     Ios5MusicCell(
                                         title = "所有歌曲",

@@ -7,7 +7,7 @@ import com.aurora.music.model.Playlist
 import com.aurora.music.model.Song
 import com.aurora.music.util.accentFor
 
-// FILE 栈的 backend：只读 MusicRootsStore 内存快照（library_files.db 的映射），
+// FILE 栈的 backend：使用 library_files.db 与 MusicRootsStore，
 // 全程不碰 MediaStore。曲目 id 体系为 "file:<path>"，与 MediaStore 栈不互通。
 class FileBackend(
     private val roots: MusicRootsStore,
@@ -15,15 +15,13 @@ class FileBackend(
     override val session: Session,
 ) : MediaBackend {
 
-    // 全部来自 MusicRootsStore 内存缓存（DB 变化时重建），每次调用不再全量 groupBy
     private fun songs(): List<Song> = roots.allSongs()
 
     private fun albums(): List<Album> = roots.fileAlbums()
 
     private fun artists(): List<Artist> = roots.fileArtists()
 
-    private fun LocalPlaylist.toPlaylist(): Playlist {
-        val byId = songs().associateBy { it.id }
+    private fun LocalPlaylist.toPlaylist(byId: Map<String, Song>): Playlist {
         val tracks = trackIds.orEmpty().mapNotNull { byId[it] }
         return Playlist(
             id = id,
@@ -38,34 +36,42 @@ class FileBackend(
     override suspend fun ping(): Boolean = true
 
     override suspend fun home(): HomeData {
-        val albums = albums()
+        val albums = allAlbums()
         return HomeData(
             newReleases = albums.take(20),
             mostPlayed = albums.sortedByDescending { it.songCount }.take(20),
-            playlists = store.playlists().map { it.toPlaylist() },
-            artists = artists().take(40),
+            playlists = allPlaylists(),
+            artists = allArtists().take(40),
             starred = starredSongs().take(40),
         )
     }
 
-    override suspend fun allAlbums(): List<Album> = albums()
-    override suspend fun allArtists(): List<Artist> = artists()
-    override suspend fun allPlaylists(): List<Playlist> = store.playlists().map { it.toPlaylist() }
+    override suspend fun allAlbums(): List<Album> = roots.browseAlbums()
+    override suspend fun allArtists(): List<Artist> = roots.browseArtists()
+    override suspend fun allPlaylists(): List<Playlist> {
+        val playlists = store.playlists()
+        val byId = roots.songsByIds(playlists.flatMap { it.trackIds.orEmpty() })
+        return playlists.map { it.toPlaylist(byId) }
+    }
     override suspend fun allSongs(): List<Song> = songs()
 
     override suspend fun songsPage(offset: Int, count: Int): List<Song> =
-        songs().drop(offset).take(count)
+        roots.browseSongsPage(offset, count)
 
     override suspend fun starredSongs(): List<Song> {
         val liked = store.likedIds()
-        return songs().filter { it.id in liked }
+        return roots.songsByIds(liked).values.sortedWith(
+            compareByDescending<Song> { it.available }
+                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.path }
+                .thenBy { it.clipStartMs },
+        )
     }
 
     override suspend fun starredCount(): Int = starredSongs().size
 
     override suspend fun starredIds(): Set<String> = store.likedIds()
 
-    override suspend fun songFor(id: String): Song? = songs().firstOrNull { it.id == id }
+    override suspend fun songFor(id: String): Song? = roots.songsByIds(listOf(id))[id]
 
     override suspend fun likedSongIds(ids: List<String>): Set<String> {
         val liked = store.likedIds()
@@ -79,33 +85,39 @@ class FileBackend(
             songs = songs().filter { it.title.contains(q, true) || it.artist.contains(q, true) || it.album.contains(q, true) }.take(60),
             albums = albums().filter { it.title.contains(q, true) || it.artist.contains(q, true) }.take(30),
             artists = artists().filter { it.name.contains(q, true) }.take(30),
-            playlists = store.playlists().map { it.toPlaylist() }.filter { it.title.contains(q, true) }.take(20),
+            playlists = allPlaylists().filter { it.title.contains(q, true) }.take(20),
         )
     }
 
-    override suspend fun radio(seedId: String): List<Song> {
-        val all = songs()
-        val seed = all.firstOrNull { it.id == seedId }
-        val sameArtist = seed?.let { s -> all.filter { it.artistId == s.artistId && it.id != seedId } }.orEmpty()
-        val rest = all.filter { it.id != seedId && it !in sameArtist }.shuffled()
-        return (sameArtist.shuffled() + rest).take(40)
-    }
+    override suspend fun radio(seedId: String): List<Song> = roots.radio(seedId)
 
     override suspend fun detail(kind: String, id: String): DetailData? {
         return when (kind) {
             "album" -> {
-                val album = albums().firstOrNull { it.id == id } ?: return null
-                val tracks = songs().filter { it.albumId == id }.sortedWith(albumTrackComparator(pathFirst = true))
+                val album = roots.browseAlbums(setOf(id)).firstOrNull() ?: return null
+                val tracks = roots.browseAlbumSongs(id)
                 DetailData(
                     info = DetailInfo(album.title, album.artist, album.artworkUrl, accentFor(id), false, tracks.size, album.typeLabel),
                     tracks = tracks,
+                    mergeRows = roots.browseAlbumMerges(id, tracks),
+                )
+            }
+            "artistAlbums" -> {
+                val artist = roots.browseArtists(id).firstOrNull() ?: return null
+                val groups = roots.artistAlbumCounts(id)
+                val count = groups.sumOf { it.songCount }
+                val albums = roots.browseAlbums(groups.mapTo(HashSet()) { it.albumKey })
+                DetailData(
+                    info = DetailInfo(artist.name, "", artist.imageUrl, accentFor(id), true, count, "Artist"),
+                    tracks = emptyList(),
+                    albums = albums,
                 )
             }
             "artist" -> {
-                val artist = artists().firstOrNull { it.id == id } ?: return null
-                val tracks = songs().filter { it.artistId == id }
+                val artist = roots.browseArtists(id).firstOrNull() ?: return null
+                val tracks = roots.browseArtistSongs(id)
                 val aids = tracks.map { it.albumId }.toSet()
-                val albs = albums().filter { it.id in aids }
+                val albs = roots.browseAlbums(aids)
                 DetailData(
                     info = DetailInfo(artist.name, "${tracks.size} song${if (tracks.size == 1) "" else "s"}", artist.imageUrl, accentFor(id), true, tracks.size, "Artist"),
                     tracks = tracks,
@@ -113,8 +125,8 @@ class FileBackend(
                 )
             }
             "artistSongs" -> {
-                val artist = artists().firstOrNull { it.id == id } ?: return null
-                val tracks = songs().filter { it.artistId == id }
+                val artist = roots.browseArtists(id).firstOrNull() ?: return null
+                val tracks = roots.browseArtistSongs(id)
                 DetailData(
                     info = DetailInfo("所有歌曲", artist.name, artist.imageUrl, accentFor(id), false, tracks.size, "Artist"),
                     tracks = tracks,
@@ -122,7 +134,7 @@ class FileBackend(
             }
             "playlist" -> {
                 val pl = store.playlist(id) ?: return null
-                val byId = songs().associateBy { it.id }
+                val byId = roots.songsByIds(pl.trackIds.orEmpty())
                 val tracks = pl.trackIds.orEmpty().mapNotNull { byId[it] }
                 DetailData(
                     info = DetailInfo(pl.title ?: "", pl.subtitle ?: "", tracks.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl ?: "", accentFor(id), false, tracks.size, "Playlist"),

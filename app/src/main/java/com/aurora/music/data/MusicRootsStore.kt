@@ -285,6 +285,92 @@ class MusicRootsStore(
 
     fun fileArtists(): List<Artist> = cachedArtists
 
+    suspend fun browseAlbums(ids: Set<String>? = null): List<Album> {
+        val roots = enabledRootIds()
+        val summaries = if (ids == null) filesDao.albumSummaries(roots)
+        else ids.toList().chunked(500).flatMap { filesDao.albumSummariesByIds(roots, it) }
+        return summaries.map {
+            Album(it.id, albumDisplayName(it.title), artistDisplayName(it.artist), it.artworkUrl.orEmpty(),
+                year = 0, songCount = it.songCount, durationSec = it.durationSec)
+        }.sortedBy { it.title.lowercase() }
+    }
+
+    suspend fun browseArtists(id: String? = null): List<Artist> {
+        val roots = enabledRootIds()
+        val summaries = if (id == null) filesDao.artistSummaries(roots)
+        else filesDao.artistSummariesByIds(roots, listOf(id))
+        return summaries.map {
+            val image = it.artMd5?.let { key -> TrackArtworkCache.contentUri(context, key) } ?: it.artworkUrl.orEmpty()
+            Artist(it.id, artistDisplayName(it.name), image, monthlyListeners = 0)
+        }.sortedBy { it.name.lowercase() }
+    }
+
+    suspend fun browseSongsPage(offset: Int, limit: Int): List<Song> {
+        val roots = enabledRootIds()
+        return browseSongs(filesDao.page(roots, offset, limit), roots)
+    }
+
+    suspend fun songsByIds(ids: Collection<String>): Map<String, Song> {
+        val roots = enabledRootIds()
+        val enabled = roots.toSet()
+        val rows = ids.asSequence().filter { it.startsWith("file:") }.distinct()
+            .map { it.removePrefix("file:") }.toList().chunked(500)
+            .flatMap { filesDao.tracksByKeys(it) }
+            .filter { it.rootId in enabled }
+        return browseSongs(rows, roots).associateBy { it.id }
+    }
+
+    suspend fun browseAlbumSongs(id: String): List<Song> {
+        val roots = enabledRootIds()
+        return browseSongs(filesDao.tracksByAlbum(id, roots), roots)
+            .sortedWith(albumTrackComparator(pathFirst = true))
+    }
+
+    suspend fun artistAlbumCounts(id: String) = filesDao.artistAlbumCounts(id, enabledRootIds())
+
+    suspend fun browseAlbumMerges(id: String, tracks: List<Song>): List<MergedRow>? {
+        if (!mergeEnabledFor(_roots.value, tracks)) return null
+        val previous = filesDao.mergeJsonForAlbum(id)
+        return albumMergeRows(previous, tracks, _mergeNoiseMax.value) { updated ->
+            if (previous == null) filesDao.insertAlbumMerge(FileMerge(id, updated))
+            else filesDao.updateAlbumMerge(id, previous, updated)
+        }
+    }
+
+    suspend fun browseArtistSongs(id: String): List<Song> {
+        val roots = enabledRootIds()
+        return browseSongs(filesDao.tracksByArtist(id, roots), roots)
+    }
+
+    suspend fun radio(seedId: String): List<Song> {
+        val roots = enabledRootIds()
+        val key = seedId.removePrefix("file:")
+        val artist = songsByIds(listOf(seedId))[seedId]?.artistId
+        val matching = artist?.let { filesDao.randomArtistTracks(roots, it, key, 40) }.orEmpty()
+        val rest = if (matching.size < 40) filesDao.randomTracks(roots, artist, key, 40 - matching.size) else emptyList()
+        return browseSongs(matching + rest, roots)
+    }
+
+    private suspend fun enabledRootIds(): List<Long> = withContext(Dispatchers.IO) {
+        ensureRootsLoaded()
+        _roots.value.filter { it.enabled }.map { it.id }
+    }
+
+    private suspend fun browseSongs(rows: List<FileTrack>, roots: List<Long>): List<Song> {
+        val albumIds = rows.asSequence().filter { it.artMd5.isBlank() }.map { it.albumKey }.distinct().toList()
+        val covers = mutableMapOf<String, String>()
+        for (ids in albumIds.chunked(500)) {
+            for (album in filesDao.albumArtwork(ids, roots)) {
+                covers.putIfAbsent(album.albumId, album.artworkUrl)
+            }
+        }
+        return rows.map { row ->
+            val artwork = if (row.artMd5.isNotBlank()) TrackArtworkCache.contentUri(context, row.artMd5)
+            else covers[row.albumKey] ?: row.artworkUrl
+            row.toScanned().toSong().copy(artworkUrl = artwork)
+        }
+    }
+
     /** 全量行（含 unavailable），供后台存在性检查。 */
     fun allRows(): List<ScannedTrack> = _trackRows.value.values.flatten()
 
@@ -568,6 +654,7 @@ private fun ScannedTrack.toRow(rootId: Long) = FileTrack(
     trackNumber = trackNumber, discNumber = discNumber,
     composer = composer, genre = genre,
     cuePath = cuePath, cueMtime = cueMtime,
+    albumKey = fileAlbumKey(album), artistKey = fileArtistKey(artist),
 )
 
 private fun FileTrack.toScanned() = ScannedTrack(

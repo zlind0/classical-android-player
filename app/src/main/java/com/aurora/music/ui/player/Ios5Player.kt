@@ -198,31 +198,33 @@ fun rememberMergedTitle(song: Song): Pair<String, String>? {
     val libMerges by container.localLibrary.albumMerges.collectAsStateWithLifecycle()
     val fileMerges by container.musicRoots.fileMerges.collectAsStateWithLifecycle()
     val remoteLibraries by container.remoteLibrary.libraries.collectAsStateWithLifecycle()
-    return remember(song.id, song.albumId, song.album, libMerges, fileMerges, roots, source, remoteLibraries) {
-        if (song.id.startsWith("remote:")) {
+    var result by remember(song.id) { mutableStateOf<Pair<String, String>?>(null) }
+    LaunchedEffect(song.id, song.albumId, song.album, libMerges, fileMerges, roots, source, remoteLibraries) {
+        result = if (song.id.startsWith("remote:")) {
             container.remoteLibrary.mergedTitleForSong(song.id)
         } else if (song.id.startsWith("file:") || source == LibrarySource.FILE) {
             val albumId = song.albumId.ifBlank {
-                container.musicRoots.allSongs().firstOrNull { it.id == song.id }?.albumId
+                container.musicRoots.songsByIds(listOf(song.id))[song.id]?.albumId
                     ?: song.album.takeIf { it.isNotBlank() }?.let { fileAlbumKey(it) }.orEmpty()
             }
             if (albumId.isBlank()) null else {
-                val tracks = container.musicRoots.albumTracksSorted(albumId)
+                val tracks = container.musicRoots.browseAlbumSongs(albumId)
                 if (tracks.isEmpty() || !mergeEnabledFor(roots, tracks)) null
                 else lookupMergedTitle(fileMerges[albumId], tracks, song.id)
             }
         } else {
             val albumId = song.albumId.ifBlank {
-                container.localLibrary.song(song.id)?.albumId
+                container.localLibrary.songsByIds(listOf(song.id))[song.id]?.albumId
                     ?: song.album.takeIf { it.isNotBlank() }?.let { fileAlbumKey(it) }.orEmpty()
             }
             if (albumId.isBlank()) null else {
-                val tracks = container.localLibrary.albumTracksSorted(albumId)
+                val tracks = container.localLibrary.browseAlbumSongs(albumId)
                 if (tracks.isEmpty()) null
                 else lookupMergedTitle(libMerges[albumId], tracks, song.id)
             }
         }
     }
+    return result
 }
 
 /**

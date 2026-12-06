@@ -819,7 +819,7 @@ fun Ios5App() {
     if (sessionReady == null) {
         Ios5Backdrop {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                com.aurora.music.ui.components.LottieLoader(modifier = Modifier.size(90.dp))
+                Ios5Loading()
             }
         }
         return

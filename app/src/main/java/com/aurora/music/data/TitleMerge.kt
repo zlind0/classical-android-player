@@ -8,6 +8,8 @@ import com.aurora.titlemerge.mergeTracks
 import com.aurora.titlemerge.mergedTitleOf as libLookup
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import java.math.BigInteger
+import java.security.MessageDigest
 
 /**
  * 标题合并的 app 侧薄适配。真正的分组计算在 :lib-titlemerge，
@@ -155,10 +157,11 @@ fun composeTitle(majorTranslated: String, minorTranslated: String): String {
 
 private data class StoredMergeItem(val index: Int, val minor: String)
 private data class StoredMergeRow(
-    val type: String, // "s" | "g"
+    val type: String, // "s" | "g" | "signature"
     val index: Int = -1,
     val major: String = "",
     val items: List<StoredMergeItem> = emptyList(),
+    val signature: String? = null,
 )
 
 private val mergeGson = Gson()
@@ -170,7 +173,11 @@ fun buildMergeJson(
     maxNoiseWords: Int = MERGE_NOISE_MAX_DEFAULT,
 ): String {
     val rows = mergeTracks(songsInAlbumOrder.map { MergeInput(it.id, it.title) }, maxNoiseWords)
-    return mergeGson.toJson(rows.map { r ->
+    return encodeMergeRows(rows, mergeSignature(songsInAlbumOrder, maxNoiseWords))
+}
+
+private fun encodeMergeRows(rows: List<MergedRow>, signature: String): String {
+    val stored = rows.map { r ->
         when (r) {
             is MergedRow.Single -> StoredMergeRow("s", index = r.index)
             is MergedRow.Group -> StoredMergeRow(
@@ -178,14 +185,54 @@ fun buildMergeJson(
                 items = r.items.map { StoredMergeItem(it.index, it.minor) },
             )
         }
-    })
+    }
+    return mergeGson.toJson(listOf(StoredMergeRow("signature", signature = signature)) + stored)
+}
+
+/** 专辑详情只采用与当前曲目顺序和参数一致的缓存。 */
+suspend fun albumMergeRows(
+    json: String?,
+    songs: List<Song>,
+    maxNoiseWords: Int,
+    save: suspend (String) -> Unit,
+): List<MergedRow> {
+    val signature = mergeSignature(songs, maxNoiseWords)
+    if (json != null) {
+        val stored = readStoredMergeRows(json)
+        if (stored.firstOrNull()?.signature == signature) {
+            val rows = stored.toMergedRows()
+            val indices = rows.flatMap { row ->
+                when (row) {
+                    is MergedRow.Single -> listOf(row.index)
+                    is MergedRow.Group -> row.items.map { it.index }
+                }
+            }
+            if (rows.none { it is MergedRow.Group && it.items.isEmpty() } && indices == songs.indices.toList()) {
+                return rows
+            }
+        }
+    }
+    val rows = mergeTracks(songs.map { MergeInput(it.id, it.title) }, maxNoiseWords)
+    // A detail page can include unavailable tracks excluded by other readers' merge order.
+    if (songs.isNotEmpty() && songs.all { it.available }) save(encodeMergeRows(rows, signature))
+    return rows
+}
+
+private fun mergeSignature(songs: List<Song>, maxNoiseWords: Int): String {
+    val input = mergeGson.toJson(listOf(maxNoiseWords, songs.map { listOf(it.id, it.title) }))
+    val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+    return BigInteger(1, digest).toString(16)
 }
 
 /** 启动时：JSON → MergedRow，坏行直接丢弃（回落为不合并）。 */
-fun parseMergeJson(json: String): List<MergedRow> = runCatching {
-    if (json.isBlank()) return emptyList()
-    val stored: List<StoredMergeRow> = mergeGson.fromJson(json, storedRowsType) ?: return emptyList()
-    stored.mapNotNull { r ->
+fun parseMergeJson(json: String): List<MergedRow> = readStoredMergeRows(json).toMergedRows()
+
+private fun readStoredMergeRows(json: String): List<StoredMergeRow> = runCatching {
+    mergeGson.fromJson<List<StoredMergeRow>>(json, storedRowsType).orEmpty()
+}.getOrDefault(emptyList())
+
+private fun List<StoredMergeRow>.toMergedRows(): List<MergedRow> = runCatching {
+    mapNotNull { r ->
         when (r.type) {
             "s" -> if (r.index >= 0) MergedRow.Single(r.index) else null
             "g" -> MergedRow.Group(r.major, r.items.filter { it.index >= 0 }

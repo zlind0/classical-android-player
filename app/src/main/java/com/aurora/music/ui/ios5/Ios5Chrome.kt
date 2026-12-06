@@ -117,7 +117,8 @@ import com.aurora.music.ui.songtranslation.translatedText
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aurora.music.navigation.ios5Tabs
 import com.aurora.music.ui.components.Artwork
-import com.aurora.music.ui.components.LottieLoader
+import androidx.compose.ui.res.stringResource
+import com.aurora.music.R
 import com.aurora.music.ui.components.formatTime
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -1607,7 +1608,11 @@ fun Ios5SongRow(
 @Composable
 fun Ios5Loading() {
     Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-        LottieLoader(modifier = Modifier.size(72.dp))
+        Text(
+            text = stringResource(R.string.browse_loading),
+            color = Ios5Colors.TextSecondary,
+            fontSize = 14.sp,
+        )
     }
 }
 

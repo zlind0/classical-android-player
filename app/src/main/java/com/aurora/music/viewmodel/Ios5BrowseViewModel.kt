@@ -48,7 +48,7 @@ class Ios5BrowseViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * 只刷新专辑/艺人/歌单：这些在 LocalLibrary 里已经是现成的内存列表，几乎零成本。
+     * 只查询专辑/艺人摘要和歌单相关曲目。
      * 全库 walk（万首级分页 + 分组排序）留到真正打开“更多”里的歌曲/风格/作曲家时再做。
      */
     fun load() = loadCore()

@@ -7,6 +7,7 @@ import com.aurora.music.AuroraApplication
 import com.aurora.music.data.DetailData
 import com.aurora.music.data.remote.ArtistInfo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,6 +29,7 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(DetailUiState())
     val state: StateFlow<DetailUiState> = _state.asStateFlow()
 
+    private var fetchJob: Job? = null
     private var loadedKey: String? = null
     private var curKind: String? = null
     private var curId: String? = null
@@ -51,7 +53,8 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun fetch(kind: String, id: String, keepData: Boolean = false) {
         curKind = kind; curId = id
-        viewModelScope.launch {
+        fetchJob?.cancel()
+        fetchJob = viewModelScope.launch {
             _state.update {
                 it.copy(
                     loading = !(keepData && it.data != null),
@@ -59,9 +62,10 @@ class DetailViewModel(app: Application) : AndroidViewModel(app) {
                     loadingMore = false, canLoadMore = false, artistInfo = null,
                 )
             }
-            // 艺人详情要过滤聚合全库曲目，大库放后台（报障：滚到歌曲区卡死）
-            val data = withContext(Dispatchers.Default) { container.repository.detail(kind, id) }
-            val canMore = data != null && data.tracks.size < data.info.songCount
+            val data = withContext(Dispatchers.Default) {
+                container.repository.detail(if (kind == "artist") "artistAlbums" else kind, id)
+            }
+            val canMore = kind != "artist" && data != null && data.tracks.size < data.info.songCount
             _state.update { it.copy(loading = false, data = data, canLoadMore = canMore) }
             if (kind == "artist" && data != null) enrichArtist(data.info.title)
         }

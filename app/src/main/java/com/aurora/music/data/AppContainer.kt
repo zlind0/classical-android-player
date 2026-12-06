@@ -87,10 +87,12 @@ class AppContainer(context: Context) {
     val replayGainStore = ReplayGainStore(appContext)
 
     // 两套独立 SQLite 库，一源一库，物理隔离、永不串台。
-    // 不写迁移：schema 变更即清库重做（深扫/重同步会全量重填）。
+    // 有显式迁移时保留快照，其他版本仍可通过深扫/重同步重建。
     private val filesDb: FilesDb = Room.databaseBuilder(appContext, FilesDb::class.java, "library_files.db")
+        .addMigrations(FilesDb.MIGRATION_5_6)
         .fallbackToDestructiveMigration().build()
     private val mediastoreDb: MediastoreDb = Room.databaseBuilder(appContext, MediastoreDb::class.java, "library_mediastore.db")
+        .addMigrations(MediastoreDb.MIGRATION_4_5)
         .fallbackToDestructiveMigration().build()
 
     // MEDIASTORE 栈：DB 快照 → 内存；MediaStore 查询只在首次同步/手动重同步时发生
@@ -450,23 +452,21 @@ class AppContainer(context: Context) {
         return withContext(Dispatchers.IO) {
             val useFile = song.id.startsWith("file:")
             if (useFile) {
-                musicRoots.ensureLoaded()
-                val canonical = musicRoots.allSongs().firstOrNull { it.id == song.id } ?: song
+                val canonical = musicRoots.songsByIds(listOf(song.id))[song.id] ?: song
                 val albumId = canonical.albumId.ifBlank {
                     if (canonical.album.isNotBlank()) fileAlbumKey(canonical.album) else ""
                 }
                 if (albumId.isBlank()) return@withContext null
-                val tracks = musicRoots.albumTracksSorted(albumId)
+                val tracks = musicRoots.browseAlbumSongs(albumId)
                 if (tracks.isEmpty() || !mergeEnabledFor(musicRoots.roots.value, tracks)) null
                 else findMajorGroupWithFallback(musicRoots.fileMerges.value[albumId], tracks, canonical)
             } else {
-                localLibrary.ensureLoaded()
-                val canonical = localLibrary.song(song.id) ?: song
+                val canonical = localLibrary.songsByIds(listOf(song.id))[song.id] ?: song
                 val albumId = canonical.albumId.ifBlank {
                     if (canonical.album.isNotBlank()) fileAlbumKey(canonical.album) else ""
                 }
                 if (albumId.isBlank()) return@withContext null
-                val tracks = localLibrary.albumTracksSorted(albumId)
+                val tracks = localLibrary.browseAlbumSongs(albumId)
                 if (tracks.isEmpty()) null
                 else findMajorGroupWithFallback(localLibrary.albumMerges.value[albumId], tracks, canonical)
             }

@@ -1,5 +1,6 @@
 package com.aurora.music.data
 
+import com.aurora.titlemerge.MergedRow
 import com.aurora.music.model.Album
 import com.aurora.music.model.Artist
 import com.aurora.music.model.DetailInfo
@@ -27,7 +28,12 @@ data class SearchResults(
     val playlists: List<Playlist> = emptyList(),
 )
 
-data class DetailData(val info: DetailInfo, val tracks: List<Song>, val albums: List<Album> = emptyList())
+data class DetailData(
+    val info: DetailInfo,
+    val tracks: List<Song>,
+    val albums: List<Album> = emptyList(),
+    val mergeRows: List<MergedRow>? = null,
+)
 
 data class FolderNode(val id: String, val name: String)
 
@@ -241,7 +247,7 @@ class MusicRepository(
                     val label = com.aurora.music.model.releaseTypeLabel(com.aurora.music.model.inferReleaseType(tracks.size, tracks.sumOf { it.durationSec }))
                     DetailData(DetailInfo(f.album.ifBlank { "Album" }, "${f.artist} • Downloaded", f.artworkUrl, accentFor(id), false, tracks.size, label), tracks)
                 }
-                "artist" -> dls.filter { it.artistId == id }.takeIf { it.isNotEmpty() }?.let { tracks ->
+                "artist", "artistAlbums" -> dls.filter { it.artistId == id }.takeIf { it.isNotEmpty() }?.let { tracks ->
                     DetailData(DetailInfo(tracks.first().artist, "${tracks.size} downloaded tracks", tracks.first().artworkUrl, accentFor(id), true, tracks.size, "Artist"), tracks)
                 }
                 "artistSongs" -> dls.filter { it.artistId == id }.takeIf { it.isNotEmpty() }?.let { tracks ->

@@ -14,8 +14,8 @@ class LocalBackend(
     override val session: Session,
 ) : MediaBackend {
 
-    private fun LocalPlaylist.toPlaylist(): Playlist {
-        val tracks = trackIds.orEmpty().mapNotNull { library.song(it) }
+    private fun LocalPlaylist.toPlaylist(byId: Map<String, Song>): Playlist {
+        val tracks = trackIds.orEmpty().mapNotNull { byId[it] }
         return Playlist(
             id = id,
             title = title ?: "",
@@ -29,38 +29,39 @@ class LocalBackend(
     override suspend fun ping(): Boolean = true
 
     override suspend fun home(): HomeData {
-        library.ensureLoaded()
-        val albums = library.albums
+        val albums = allAlbums()
         return HomeData(
             newReleases = albums.take(20),                                   // locallibrary already sorts by date added
             mostPlayed = albums.sortedByDescending { it.songCount }.take(20),
-            playlists = store.playlists().map { it.toPlaylist() },
-            artists = library.artists.take(40),
+            playlists = allPlaylists(),
+            artists = allArtists().take(40),
             starred = starredSongs().take(40),
         )
     }
 
-    override suspend fun allAlbums(): List<Album> { library.ensureLoaded(); return library.albums }
-    override suspend fun allArtists(): List<Artist> { library.ensureLoaded(); return library.artists }
-    override suspend fun allPlaylists(): List<Playlist> = store.playlists().map { it.toPlaylist() }
+    override suspend fun allAlbums(): List<Album> = library.browseAlbums()
+    override suspend fun allArtists(): List<Artist> = library.browseArtists()
+    override suspend fun allPlaylists(): List<Playlist> {
+        val playlists = store.playlists()
+        val byId = library.songsByIds(playlists.flatMap { it.trackIds.orEmpty() })
+        return playlists.map { it.toPlaylist(byId) }
+    }
     override suspend fun allSongs(): List<Song> { library.ensureLoaded(); return library.songs }
 
-    override suspend fun songsPage(offset: Int, count: Int): List<Song> {
-        library.ensureLoaded()
-        return library.songs.drop(offset).take(count)
-    }
+    override suspend fun songsPage(offset: Int, count: Int): List<Song> =
+        library.browseSongsPage(offset, count)
 
     override suspend fun starredSongs(): List<Song> {
-        library.ensureLoaded()
-        val liked = store.likedIds()
-        return library.songs.filter { it.id in liked }
+        return library.songsByIds(store.likedIds()).values.sortedWith(
+            compareByDescending<Song> { it.available }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.title },
+        )
     }
 
     override suspend fun starredCount(): Int = starredSongs().size
 
     override suspend fun starredIds(): Set<String> = store.likedIds()
 
-    override suspend fun songFor(id: String): Song? { library.ensureLoaded(); return library.song(id) }
+    override suspend fun songFor(id: String): Song? = library.songsByIds(listOf(id))[id]
 
     override suspend fun likedSongIds(ids: List<String>): Set<String> {
         val liked = store.likedIds()
@@ -75,34 +76,42 @@ class LocalBackend(
             songs = library.songs.filter { it.title.contains(q, true) || it.artist.contains(q, true) || it.album.contains(q, true) }.take(60),
             albums = library.albums.filter { it.title.contains(q, true) || it.artist.contains(q, true) }.take(30),
             artists = library.artists.filter { it.name.contains(q, true) }.take(30),
-            playlists = store.playlists().map { it.toPlaylist() }.filter { it.title.contains(q, true) }.take(20),
+            playlists = allPlaylists().filter { it.title.contains(q, true) }.take(20),
         )
     }
 
-    override suspend fun radio(seedId: String): List<Song> {
-        library.ensureLoaded()
-        val seed = library.song(seedId)
-        val sameArtist = seed?.let { s -> library.songsByArtistId(s.artistId).filter { it.id != seedId } }.orEmpty()
-        val rest = library.songs.filter { it.id != seedId && it !in sameArtist }.shuffled()
-        return (sameArtist.shuffled() + rest).take(40)
-    }
+    override suspend fun radio(seedId: String): List<Song> = library.radio(seedId)
 
     override suspend fun detail(kind: String, id: String): DetailData? {
-        library.ensureLoaded()
         return when (kind) {
             "album" -> {
                 // 标准序（与扫描预计算的合并表同一份顺序，序号对齐）
-                val tracks = library.albumTracksSorted(id)
-                val album = library.albums.firstOrNull { it.id == id } ?: return null
+                val album = library.browseAlbums(setOf(id)).firstOrNull() ?: return null
+                val tracks = library.browseAlbumSongs(id)
                 DetailData(
                     info = DetailInfo(album.title, album.artist, album.artworkUrl, accentFor(id), false, tracks.size, album.typeLabel),
                     tracks = tracks,
+                    mergeRows = library.browseAlbumMerges(id, tracks),
+                )
+            }
+            "artistAlbums" -> {
+                val artist = library.browseArtists(id).firstOrNull() ?: return null
+                val groups = library.artistAlbumCounts(id)
+                val count = groups.sumOf { it.songCount }
+                val albums = library.browseAlbums(groups.mapTo(HashSet()) { it.albumKey })
+                    .sortedWith(compareBy(naturalStringOrder) { it.title })
+                DetailData(
+                    info = DetailInfo(artist.name, "", artist.imageUrl, accentFor(id), true, count, "Artist"),
+                    tracks = emptyList(),
+                    albums = albums,
                 )
             }
             "artist" -> {
-                val artist = library.artists.firstOrNull { it.id == id } ?: return null
-                val tracks = library.songsByArtistId(id)
-                val albums = library.albumsByArtistId(id)
+                val artist = library.browseArtists(id).firstOrNull() ?: return null
+                val tracks = library.browseArtistSongs(id)
+                val albumIds = tracks.mapTo(HashSet()) { it.albumId }
+                val albums = library.browseAlbums(albumIds)
+                    .sortedWith(compareBy(naturalStringOrder) { it.title })
                 DetailData(
                     info = DetailInfo(artist.name, "${tracks.size} song${if (tracks.size == 1) "" else "s"}", artist.imageUrl, accentFor(id), true, tracks.size, "Artist"),
                     tracks = tracks,
@@ -110,8 +119,8 @@ class LocalBackend(
                 )
             }
             "artistSongs" -> {
-                val artist = library.artists.firstOrNull { it.id == id } ?: return null
-                val tracks = library.songsByArtistId(id)
+                val artist = library.browseArtists(id).firstOrNull() ?: return null
+                val tracks = library.browseArtistSongs(id)
                 DetailData(
                     info = DetailInfo("所有歌曲", artist.name, artist.imageUrl, accentFor(id), false, tracks.size, "Artist"),
                     tracks = tracks,
@@ -119,7 +128,8 @@ class LocalBackend(
             }
             "playlist" -> {
                 val pl = store.playlist(id) ?: return null
-                val tracks = pl.trackIds.orEmpty().mapNotNull { library.song(it) }
+                val byId = library.songsByIds(pl.trackIds.orEmpty())
+                val tracks = pl.trackIds.orEmpty().mapNotNull { byId[it] }
                 DetailData(
                     info = DetailInfo(pl.title ?: "", pl.subtitle ?: "", tracks.firstOrNull { it.artworkUrl.isNotBlank() }?.artworkUrl ?: "", accentFor(id), false, tracks.size, "Playlist"),
                     tracks = tracks,

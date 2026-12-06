@@ -1,9 +1,11 @@
 package com.aurora.music.data
 
 import com.aurora.music.model.Song
+import com.aurora.titlemerge.MERGE_NOISE_MAX_DEFAULT
 import com.aurora.titlemerge.MergeInput
 import com.aurora.titlemerge.MergedItem
 import com.aurora.titlemerge.MergedRow
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -22,6 +24,31 @@ private fun song(title: String, index: Int, path: String = "/music/$title.flac")
 
 /** 引擎逻辑见 :lib-titlemerge；这里只测 app 适配（查表映射 + 曲库开关）。 */
 class TitleMergeTest {
+
+    @Test
+    fun albumMergeRows_reusesCacheForTheSameTrackOrder() = runBlocking {
+        val songs = listOf(song("Symphony No.1 I", 0), song("Symphony No.1 II", 1))
+        val json = buildMergeJson(songs)
+        val rows = albumMergeRows(json, songs, MERGE_NOISE_MAX_DEFAULT) {
+            error("A cache hit should not rewrite the album")
+        }
+        assertEquals(parseMergeJson(json), rows)
+    }
+
+    @Test
+    fun albumMergeRows_rebuildsCacheAfterTrackOrderChanges() = runBlocking {
+        val songs = listOf(song("Symphony No.1 I", 0), song("Symphony No.1 II", 1))
+        val reordered = songs.reversed()
+        var replacement: String? = null
+        val rows = albumMergeRows(buildMergeJson(songs), reordered, MERGE_NOISE_MAX_DEFAULT) {
+            replacement = it
+        }
+        val newCache = requireNotNull(replacement)
+        assertEquals(parseMergeJson(buildMergeJson(reordered)), rows)
+        assertEquals(rows, albumMergeRows(newCache, reordered, MERGE_NOISE_MAX_DEFAULT) {
+            error("The refreshed cache should match the reordered tracks")
+        })
+    }
 
     @Test
     fun mapMergeRows_identityWhenNoTable() {

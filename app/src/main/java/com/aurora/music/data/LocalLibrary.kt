@@ -109,11 +109,7 @@ class LocalLibrary(
 
     /** 启动路径：只读 DB，不碰 MediaStore；DB 为空则是首次进此模式，一次全量同步落盘。 */
     suspend fun loadFromDb() = withContext(Dispatchers.IO) {
-        mutex.withLock {
-            val rows = dao.allTracks()
-            if (rows.isEmpty()) syncLocked() else rebuildFromRows(rows)
-            loaded = true
-        }
+        ensureLoaded()
     }
 
     override suspend fun ensureLoaded() = withContext(Dispatchers.IO) {
@@ -239,6 +235,63 @@ class LocalLibrary(
         }
         return prefix.joinToString("/")
     }
+    private suspend fun prepareBrowse() {
+        if (loaded || dao.hasTracks()) return
+        ensureLoaded()
+    }
+
+    suspend fun browseAlbums(ids: Set<String>? = null): List<Album> {
+        prepareBrowse()
+        val summaries = if (ids == null) dao.albumSummaries()
+        else ids.toList().chunked(500).flatMap { dao.albumSummariesByIds(it) }
+        return summaries.map {
+            Album(it.id, albumDisplayName(it.title), artistDisplayName(it.artist), it.artworkUrl.orEmpty(),
+                year = it.year, songCount = it.songCount, durationSec = it.durationSec)
+        }
+    }
+
+    suspend fun browseArtists(id: String? = null): List<Artist> {
+        prepareBrowse()
+        val summaries = if (id == null) dao.artistSummaries() else dao.artistSummariesByIds(listOf(id))
+        return summaries.map {
+            Artist(it.id, artistDisplayName(it.name), it.artworkUrl.orEmpty(), monthlyListeners = 0)
+        }.sortedBy { it.name.lowercase() }
+    }
+
+    suspend fun songsByIds(ids: Collection<String>): Map<String, Song> =
+        ids.distinct().chunked(500).flatMap { dao.tracksByIds(it) }
+            .associate { it.mediaId to it.withCanonicalUnknowns().toSong(overlayGain = true) }
+
+    suspend fun browseAlbumSongs(id: String): List<Song> =
+        dao.tracksByAlbum(id).map { it.withCanonicalUnknowns().toSong(overlayGain = true) }
+            .sortedWith(albumTrackComparator(pathFirst = false))
+
+    suspend fun artistAlbumCounts(id: String) = dao.artistAlbumCounts(id)
+
+    suspend fun browseAlbumMerges(id: String, tracks: List<Song>): List<MergedRow> {
+        val previous = dao.mergeJsonForAlbum(id)
+        return albumMergeRows(previous, tracks, mergeNoiseMaxProvider()) { updated ->
+            if (previous == null) dao.insertAlbumMerge(MsMerge(id, updated))
+            else dao.updateAlbumMerge(id, previous, updated)
+        }
+    }
+
+    suspend fun browseArtistSongs(id: String): List<Song> =
+        dao.tracksByArtist(id).map { it.withCanonicalUnknowns().toSong(overlayGain = true) }
+
+    suspend fun browseSongsPage(offset: Int, limit: Int): List<Song> {
+        prepareBrowse()
+        return dao.page(offset, limit).map { it.withCanonicalUnknowns().toSong(overlayGain = true) }
+    }
+
+    suspend fun radio(seedId: String): List<Song> {
+        prepareBrowse()
+        val artist = songsByIds(listOf(seedId))[seedId]?.artistId
+        val matching = artist?.let { dao.randomArtistTracks(it, seedId, 40) }.orEmpty()
+        val rest = if (matching.size < 40) dao.randomTracks(artist, seedId, 40 - matching.size) else emptyList()
+        return (matching + rest).map { it.withCanonicalUnknowns().toSong(overlayGain = true) }
+    }
+
     fun songsIn(album: Album): List<Song> = songs.filter { it.albumId == album.id }
     fun songsByAlbumId(albumId: String): List<Song> = songs.filter { it.albumId == albumId }
 
@@ -460,7 +513,7 @@ class LocalLibrary(
 
     /** 全量同步：查 MediaStore → 验封面 → 算合并 → 原子落盘 → 重建内存。 */
     private suspend fun syncLocked() = withContext(Dispatchers.IO) {
-        val prevAvail = dao.allTracks().associate { it.mediaId to it.available }
+        val prevAvail = dao.availability().associate { it.mediaId to it.available }
         val dirCueCache = HashMap<String, Map<String, ChapterSet>>()
         val collection = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         val cols = arrayListOf(

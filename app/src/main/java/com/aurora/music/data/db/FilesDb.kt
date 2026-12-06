@@ -1,5 +1,6 @@
 package com.aurora.music.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -10,14 +11,21 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import com.aurora.music.data.fileAlbumKey
+import com.aurora.music.data.fileArtistKey
 
 // FILE 栈的独立库：library_files.db。主键 key（普通文件为 path，章节曲目为 path#startMs），与 MediaStore 栈物理隔离。
 // 深扫（加库/手动重扫）时写入；启动只读 + File.exists() 存在性检查。
-// 不做版本迁移：schema 变更直接清库重做（fallbackToDestructiveMigration）。
+// v5 → v6 回填曲目查找键并保留已扫描的曲库。
 
 @Entity(
     tableName = "tracks",
-    indices = [Index(value = ["rootId", "available"]), Index(value = ["available"]), Index(value = ["path"])],
+    indices = [
+        Index(value = ["rootId", "available"]), Index(value = ["available"]), Index(value = ["path"]),
+        Index(value = ["albumKey", "rootId"]), Index(value = ["artistKey", "rootId"]),
+    ],
 )
 data class FileTrack(
     @PrimaryKey val key: String,
@@ -45,12 +53,14 @@ data class FileTrack(
     val genre: String = "",
     val cuePath: String = "",
     val cueMtime: Long = 0L,
+    @ColumnInfo(defaultValue = "''") val albumKey: String = "",
+    @ColumnInfo(defaultValue = "''") val artistKey: String = "",
 )
 
 @Entity(
     tableName = "albums",
     primaryKeys = ["rootId", "albumId"],
-    indices = [Index(value = ["rootId"])],
+    indices = [Index(value = ["rootId"]), Index(value = ["albumId", "rootId"])],
 )
 data class FileAlbum(
     val rootId: Long,
@@ -69,6 +79,39 @@ data class FileMerge(
     @PrimaryKey val albumId: String,
     val rowsJson: String,
 )
+
+data class FileArtistSummary(val id: String, val name: String, val artMd5: String?, val artworkUrl: String?)
+
+data class FileAlbumSummary(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val songCount: Int,
+    val durationSec: Int,
+    val artworkUrl: String?,
+)
+
+private const val FILE_ARTIST_SUMMARY_SELECT = """
+        SELECT artistKey AS id, MIN(artist) AS name,
+               MAX(NULLIF(artMd5, '')) AS artMd5, MAX(NULLIF(artworkUrl, '')) AS artworkUrl
+        FROM tracks t WHERE rootId IN (:roots) AND available = 1
+"""
+private const val FILE_ARTIST_SUMMARY_GROUP = """ GROUP BY artistKey
+"""
+
+private const val FILE_ALBUM_SUMMARY_SELECT = """
+        SELECT t.albumKey AS id, MIN(t.album) AS title, COUNT(*) AS songCount,
+               SUM(t.durationSec) AS durationSec,
+               CASE WHEN COUNT(DISTINCT t.artist) = 1 THEN MIN(t.artist) ELSE 'Various artists' END AS artist,
+               (SELECT a.artworkUrl FROM albums a WHERE a.albumId = t.albumKey
+                   AND a.rootId IN (:roots) AND a.artworkUrl != ''
+                   ORDER BY a.songCount DESC, a.rootId LIMIT 1) AS artworkUrl
+        FROM tracks t WHERE t.rootId IN (:roots) AND t.available = 1
+"""
+private const val FILE_ALBUM_SUMMARY_GROUP = """ GROUP BY t.albumKey
+"""
+
+data class ArtistAlbumCount(val albumKey: String, val songCount: Int)
 
 @Dao
 interface FilesDao {
@@ -93,11 +136,69 @@ interface FilesDao {
     @Query("SELECT * FROM tracks WHERE rootId IN (:rootIds) ORDER BY path COLLATE NOCASE ASC, clipStartMs ASC")
     suspend fun allTracks(rootIds: List<Long>): List<FileTrack>
 
+    @Query("SELECT * FROM tracks WHERE `key` IN (:keys)")
+    suspend fun tracksByKeys(keys: List<String>): List<FileTrack>
+
+    @Query("SELECT * FROM tracks WHERE albumKey = :key AND rootId IN (:roots) ORDER BY available DESC, path COLLATE NOCASE, clipStartMs")
+    suspend fun tracksByAlbum(key: String, roots: List<Long>): List<FileTrack>
+
+    @Query("SELECT * FROM tracks WHERE artistKey = :key AND rootId IN (:roots) ORDER BY available DESC, path COLLATE NOCASE, clipStartMs")
+    suspend fun tracksByArtist(key: String, roots: List<Long>): List<FileTrack>
+
+    @Query("""
+        SELECT albumKey, COUNT(*) AS songCount FROM tracks
+        WHERE artistKey = :key AND rootId IN (:roots) GROUP BY albumKey
+    """)
+    suspend fun artistAlbumCounts(key: String, roots: List<Long>): List<ArtistAlbumCount>
+
+    @Query("""
+        SELECT * FROM tracks WHERE artistKey = :artist AND rootId IN (:roots) AND `key` != :seed
+        ORDER BY RANDOM() LIMIT :limit
+    """)
+    suspend fun randomArtistTracks(roots: List<Long>, artist: String, seed: String, limit: Int): List<FileTrack>
+
+    @Query("""
+        SELECT * FROM tracks WHERE rootId IN (:roots) AND `key` != :seed
+          AND (:artist IS NULL OR artistKey != :artist)
+        ORDER BY RANDOM() LIMIT :limit
+    """)
+    suspend fun randomTracks(roots: List<Long>, artist: String?, seed: String, limit: Int): List<FileTrack>
+
+    @Query("SELECT * FROM tracks WHERE rootId IN (:roots) ORDER BY available DESC, path COLLATE NOCASE, clipStartMs, rowid LIMIT :limit OFFSET :offset")
+    suspend fun page(roots: List<Long>, offset: Int, limit: Int): List<FileTrack>
+
+    @Query(FILE_ARTIST_SUMMARY_SELECT + FILE_ARTIST_SUMMARY_GROUP)
+    suspend fun artistSummaries(roots: List<Long>): List<FileArtistSummary>
+
+    @Query(FILE_ARTIST_SUMMARY_SELECT + " AND t.artistKey IN (:ids)" + FILE_ARTIST_SUMMARY_GROUP)
+    suspend fun artistSummariesByIds(roots: List<Long>, ids: List<String>): List<FileArtistSummary>
+
+    @Query(FILE_ALBUM_SUMMARY_SELECT + FILE_ALBUM_SUMMARY_GROUP)
+    suspend fun albumSummaries(roots: List<Long>): List<FileAlbumSummary>
+
+    @Query(FILE_ALBUM_SUMMARY_SELECT + " AND t.albumKey IN (:ids)" + FILE_ALBUM_SUMMARY_GROUP)
+    suspend fun albumSummariesByIds(roots: List<Long>, ids: List<String>): List<FileAlbumSummary>
+
+    @Query("""
+        SELECT * FROM albums WHERE albumId IN (:ids) AND rootId IN (:roots) AND artworkUrl != ''
+        ORDER BY songCount DESC, rootId
+    """)
+    suspend fun albumArtwork(ids: List<String>, roots: List<Long>): List<FileAlbum>
+
     @Query("SELECT * FROM albums WHERE rootId IN (:rootIds)")
     suspend fun albumsOfRoots(rootIds: List<Long>): List<FileAlbum>
 
     @Query("SELECT * FROM merges")
     suspend fun allMerges(): List<FileMerge>
+
+    @Query("SELECT rowsJson FROM merges WHERE albumId = :albumId")
+    suspend fun mergeJsonForAlbum(albumId: String): String?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAlbumMerge(merge: FileMerge)
+
+    @Query("UPDATE merges SET rowsJson = :updated WHERE albumId = :albumId AND rowsJson = :previous")
+    suspend fun updateAlbumMerge(albumId: String, previous: String, updated: String)
 
     @Query("DELETE FROM merges")
     suspend fun clearMerges()
@@ -163,7 +264,29 @@ interface FilesDao {
     }
 }
 
-@Database(entities = [FileTrack::class, FileAlbum::class, FileMerge::class], version = 5, exportSchema = false)
+@Database(entities = [FileTrack::class, FileAlbum::class, FileMerge::class], version = 6, exportSchema = false)
 abstract class FilesDb : RoomDatabase() {
     abstract fun filesDao(): FilesDao
+
+    companion object {
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tracks ADD COLUMN albumKey TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE tracks ADD COLUMN artistKey TEXT NOT NULL DEFAULT ''")
+                db.compileStatement("UPDATE tracks SET albumKey = ?, artistKey = ? WHERE rowid = ?").use { update ->
+                    db.query("SELECT rowid, album, artist FROM tracks ORDER BY rowid").use { rows ->
+                        while (rows.moveToNext()) {
+                            update.bindString(1, fileAlbumKey(rows.getString(1)))
+                            update.bindString(2, fileArtistKey(rows.getString(2)))
+                            update.bindLong(3, rows.getLong(0))
+                            update.executeUpdateDelete()
+                        }
+                    }
+                }
+                db.execSQL("CREATE INDEX index_tracks_albumKey_rootId ON tracks(albumKey, rootId)")
+                db.execSQL("CREATE INDEX index_tracks_artistKey_rootId ON tracks(artistKey, rootId)")
+                db.execSQL("CREATE INDEX index_albums_albumId_rootId ON albums(albumId, rootId)")
+            }
+        }
+    }
 }
