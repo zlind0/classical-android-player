@@ -86,7 +86,6 @@ class MusicRootsStore(
     private val mergeAlgoVersionFile = File(context.filesDir, "files_merge_algo_version")
     private val mergeNoiseMaxFile = File(context.filesDir, "merge_noise_max.txt")
 
-    private val indexType = object : TypeToken<List<ScannedTrack>>() {}.type
     private val rootsType = object : TypeToken<List<MusicRoot>>() {}.type
 
     private val _roots = MutableStateFlow<List<MusicRoot>>(emptyList())
@@ -129,7 +128,7 @@ class MusicRootsStore(
         }
     }
 
-    /** 启动时调一次：DB 快照进内存 + JSON 一次性迁移。IO 线程调用。 */
+    /** 启动时调一次：DB 快照进内存。IO 线程调用。 */
     suspend fun loadFromDb() {
         loadMutex.withLock {
             if (loaded) return@withLock
@@ -140,7 +139,6 @@ class MusicRootsStore(
 
     private suspend fun loadLocked() = withContext(Dispatchers.IO) {
         ensureRootsLoaded()
-        migrateJsonIfNeeded()
         val rows = filesDao.allTrackRows()
         _trackRows.value = rows.groupBy({ it.rootId }, { it.toScanned() })
         rebuildCache()
@@ -204,32 +202,6 @@ class MusicRootsStore(
         runCatching { File(context.filesDir, "music_roots.json").writeText(gson.toJson(next)) }
         // mirror into DataStore so future Room migration has a second copy
         runCatching { context.musicRootsDataStore.edit { it[Keys.ROOTS] = gson.toJson(next) } }
-    }
-
-    private fun indexFile(rootId: Long) = File(context.filesDir, "scan_$rootId.json")
-
-    private fun readJsonIndex(rootId: Long): List<ScannedTrack> = runCatching {
-        val f = indexFile(rootId)
-        if (!f.exists()) emptyList() else (gson.fromJson<List<ScannedTrack>>(f.readText(), indexType) ?: emptyList())
-    }.getOrDefault(emptyList())
-
-    /** JSON → Room 一次性迁移：DB 已有数据则跳过。 */
-    private suspend fun migrateJsonIfNeeded() {
-        if (filesDao.allTrackRows().isNotEmpty()) {
-            // 还有残留 JSON 就删掉，避免下次误判
-            _roots.value.forEach { runCatching { indexFile(it.id).delete() } }
-            return
-        }
-        for (root in _roots.value) {
-            val rows = readJsonIndex(root.id)
-            if (rows.isEmpty()) continue
-            filesDao.replaceRootScan(
-                root.id,
-                rows.map { it.toRow(root.id) },
-                albumsOf(root.id, rows, albumCovers(rows)),
-            )
-        }
-        _roots.value.forEach { runCatching { indexFile(it.id).delete() } }
     }
 
     /** 内存快照（启动 loadFromDb 后有效），调用方不再碰磁盘。 */
@@ -505,7 +477,6 @@ class MusicRootsStore(
     suspend fun removeRoot(id: Long) {
         persistRoots(_roots.value.filterNot { it.id == id })
         filesDao.deleteRoot(id)
-        runCatching { indexFile(id).delete() }
         _trackRows.value = _trackRows.value - id
         _counts.value = _counts.value - id
         rebuildCache()
