@@ -40,6 +40,7 @@ fun AppearanceScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
     val store = container.settingsStore
     val prefs by store.uiPrefs.collectAsStateWithLifecycle(initialValue = UiPrefs())
     val floating by store.floatingPrefs.collectAsStateWithLifecycle(initialValue = FloatingPrefs())
+    val haptics by store.haptics.collectAsStateWithLifecycle(initialValue = false)
     val scope = rememberCoroutineScope()
     val appCtx = LocalContext.current
     val cfg = LocalConfiguration.current
@@ -59,6 +60,7 @@ fun AppearanceScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
     val strLangSub = stringResource(R.string.appearance_language_sub)
     val strDisplaySection = stringResource(R.string.appearance_section_display)
     val strLargerFontNote = stringResource(R.string.appearance_larger_font_note)
+    val strFeedbackSection = stringResource(R.string.appearance_section_feedback)
     val strFloatingSection = stringResource(R.string.appearance_section_floating)
     val strFloatingSizeSub = stringResource(R.string.appearance_floating_size_sub)
 
@@ -93,6 +95,16 @@ fun AppearanceScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
             }
         }
         ios5FootNote(strLargerFontNote)
+
+        ios5Section(strFeedbackSection) {
+            Ios5SwitchRow(
+                title = stringResource(R.string.appearance_haptics),
+                subtitle = stringResource(R.string.appearance_haptics_sub),
+                checked = haptics,
+            ) { enabled ->
+                scope.launch { store.setHaptics(enabled) }
+            }
+        }
 
         ios5Section(strFloatingSection) {
             if (!overlayOk) {

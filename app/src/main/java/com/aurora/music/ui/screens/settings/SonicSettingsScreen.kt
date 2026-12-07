@@ -18,7 +18,6 @@ import com.aurora.music.ui.ios5.Ios5ActionRow
 import com.aurora.music.ui.ios5.Ios5CellDivider
 import com.aurora.music.ui.ios5.Ios5NavRow
 import com.aurora.music.ui.ios5.Ios5SettingsPage
-import com.aurora.music.ui.ios5.Ios5StaticText
 import com.aurora.music.ui.ios5.Ios5SwitchRow
 import com.aurora.music.ui.ios5.ios5FootNote
 import com.aurora.music.ui.ios5.ios5Section
@@ -36,7 +35,6 @@ fun SonicSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
     // Hoisted for the non-composable when/ifBlank branches below.
     val strTitle = stringResource(R.string.sonic_title)
     val strAnalyzed = stringResource(R.string.sonic_analyzed_fmt, analyzed)
-    val strPowers = stringResource(R.string.sonic_powers)
     val strAnalyzeSection = stringResource(R.string.sonic_analyze)
     val strAnalyzeLib = stringResource(R.string.sonic_analyze_lib)
     val strAnalyzing = stringResource(R.string.sonic_analyzing)
@@ -50,10 +48,6 @@ fun SonicSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
     val strHint = stringResource(R.string.sonic_hint)
 
     Ios5SettingsPage(title = strTitle, onBack = onBack) {
-        ios5Section(strAnalyzed) {
-            Ios5StaticText(strPowers)
-        }
-
         ios5Section(strAnalyzeSection) {
             Ios5NavRow(
                 title = if (progress.running) strAnalyzing else strAnalyzeLib,
@@ -79,6 +73,7 @@ fun SonicSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
             )
         }
 
+        ios5FootNote(strAnalyzed)
         ios5FootNote(strHint)
         item { Spacer(Modifier.height(contentPadding.calculateBottomPadding())) }
     }

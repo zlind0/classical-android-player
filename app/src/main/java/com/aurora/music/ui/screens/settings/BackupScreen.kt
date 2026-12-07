@@ -18,6 +18,8 @@ import com.aurora.music.ui.ios5.Ios5NavRow
 import com.aurora.music.ui.ios5.Ios5SettingsPage
 import com.aurora.music.ui.ios5.ios5FootNote
 import com.aurora.music.ui.ios5.ios5Section
+import com.aurora.music.util.AppLocale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -28,7 +30,7 @@ fun BackupScreen(contentPadding: PaddingValues, onBack: () -> Unit, confirm: (St
     val container = (LocalContext.current.applicationContext as AuroraApplication).container
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var pending by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
 
     // Hoisted: confirm() lambdas below run in non-composable coroutine scopes.
     val strExported = ctx.getString(R.string.backup_exported)
@@ -42,34 +44,57 @@ fun BackupScreen(contentPadding: PaddingValues, onBack: () -> Unit, confirm: (St
     val strRestoreSub = stringResource(R.string.backup_restore_sub)
     val strNoAudioNote = stringResource(R.string.backup_no_audio_note)
 
+    val strExportFailed = stringResource(R.string.msg_export_failed)
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        val text = pending; pending = null
-        if (uri != null && text != null) scope.launch(Dispatchers.IO) {
-            val ok = runCatching { ctx.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) } != null }.getOrDefault(false)
-            confirm(if (ok) strExported else ctx.getString(R.string.msg_export_failed))
+        if (uri != null && !busy) scope.launch {
+            busy = true
+            try {
+                withContext(Dispatchers.IO) {
+                    val json = container.backupManager.export(System.currentTimeMillis())
+                    checkNotNull(ctx.contentResolver.openOutputStream(uri, "wt")).bufferedWriter().use {
+                        it.write(json)
+                    }
+                }
+                confirm(strExported)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                confirm(strExportFailed)
+            } finally {
+                busy = false
+            }
         }
     }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch {
-            val json = withContext(Dispatchers.IO) {
-                runCatching { ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
+        if (uri != null && !busy) scope.launch {
+            busy = true
+            try {
+                val previousLanguage = AppLocale.persistedTag(ctx)
+                val restored = withContext(Dispatchers.IO) {
+                    val json = checkNotNull(ctx.contentResolver.openInputStream(uri)).bufferedReader().use { it.readText() }
+                    container.backupManager.import(json)
+                }
+                confirm(if (restored) strRestored else strReadFailed)
+                val language = AppLocale.persistedTag(ctx)
+                if (restored && language != previousLanguage) AppLocale.setTag(ctx, language)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                confirm(strReadFailed)
+            } finally {
+                busy = false
             }
-            val ok = json != null && container.backupManager.import(json)
-            confirm(if (ok) strRestored else strReadFailed)
         }
     }
 
     Ios5SettingsPage(strTitle, onBack) {
         ios5Section(strSection) {
             Ios5NavRow(strExport, subtitle = strExportSub, value = "") {
-                scope.launch {
-                    pending = container.backupManager.export(System.currentTimeMillis())
-                    exportLauncher.launch("aurora-backup.json")
-                }
+                if (!busy) exportLauncher.launch("nostalgiaPod-backup.json")
             }
             Ios5CellDivider()
             Ios5NavRow(strRestore, subtitle = strRestoreSub, value = "") {
-                importLauncher.launch(arrayOf("application/json", "*/*"))
+                if (!busy) importLauncher.launch(arrayOf("*/*"))
             }
         }
         ios5FootNote(strNoAudioNote)

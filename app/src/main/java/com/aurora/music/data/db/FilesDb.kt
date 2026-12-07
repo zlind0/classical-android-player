@@ -151,19 +151,6 @@ interface FilesDao {
     """)
     suspend fun artistAlbumCounts(key: String, roots: List<Long>): List<ArtistAlbumCount>
 
-    @Query("""
-        SELECT * FROM tracks WHERE artistKey = :artist AND rootId IN (:roots) AND `key` != :seed
-        ORDER BY RANDOM() LIMIT :limit
-    """)
-    suspend fun randomArtistTracks(roots: List<Long>, artist: String, seed: String, limit: Int): List<FileTrack>
-
-    @Query("""
-        SELECT * FROM tracks WHERE rootId IN (:roots) AND `key` != :seed
-          AND (:artist IS NULL OR artistKey != :artist)
-        ORDER BY RANDOM() LIMIT :limit
-    """)
-    suspend fun randomTracks(roots: List<Long>, artist: String?, seed: String, limit: Int): List<FileTrack>
-
     @Query("SELECT * FROM tracks WHERE rootId IN (:roots) ORDER BY available DESC, path COLLATE NOCASE, clipStartMs, rowid LIMIT :limit OFFSET :offset")
     suspend fun page(roots: List<Long>, offset: Int, limit: Int): List<FileTrack>
 

@@ -2,3 +2,4 @@
 - Don't commit unless told.
 - this project is named nostalgiaPod or pod, not aurora
 - if you need vlc's source code, you can see /Users/lin/Documents/Code/vlc-android
+- when asked to commit, simply write commit message and commit, don't check the workspace carefully. that's a waste of time.

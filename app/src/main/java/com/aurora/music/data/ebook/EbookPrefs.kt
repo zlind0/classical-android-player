@@ -7,6 +7,9 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.aurora.music.data.PrefsBackup
+import com.aurora.music.data.restoreBackup
+import com.aurora.music.data.toBackup
 import com.google.gson.Gson
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -49,6 +52,12 @@ data class EbookFeedResume(
 class EbookPrefs(context: Context) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    internal suspend fun exportPrefs(): PrefsBackup = appContext.ebookReadDataStore.data.first().toBackup()
+
+    internal suspend fun importPrefs(backup: PrefsBackup, replace: Boolean) {
+        appContext.ebookReadDataStore.edit { it.restoreBackup(backup, replace) }
+    }
 
     private object Keys {
         val THEME = stringPreferencesKey("theme")

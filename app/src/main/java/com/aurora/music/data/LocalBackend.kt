@@ -80,8 +80,6 @@ class LocalBackend(
         )
     }
 
-    override suspend fun radio(seedId: String): List<Song> = library.radio(seedId)
-
     override suspend fun detail(kind: String, id: String): DetailData? {
         return when (kind) {
             "album" -> {

@@ -59,7 +59,6 @@ data class PlaybackPrefs(
     val defaultSpeed: Float = 1.0f,
     val monoAudio: Boolean = false,
     val preferHighRes: Boolean = false, // float output off so speed pitch eq chain work everywhere
-    val autoplayRadio: Boolean = false, // local queue autoplay via on-device similarity
     val bitPerfectUsb: Boolean = false,
     val independentOutput: Boolean = false, // dont grab audio focus other apps keep playing through the speaker
 )
@@ -176,12 +175,6 @@ data class EqBinding(
     val correctionId: String = "",
 )
 
-data class GesturePrefs(
-    val swipeArtwork: Boolean = true,
-    val swipeDownDismiss: Boolean = true,
-    val doubleTapPause: Boolean = true,
-)
-
 // 悬浮窗偏好：切后台时显示的方形封面窗。
 // sizeDp/posX/posY 只在手势放手（拖动/捏合结束）和设置滑杆松手时写入，
 // 手势过程中只更新 WindowManager，不碰 DataStore。
@@ -221,7 +214,6 @@ class SettingsStore(private val context: Context) {
         val BIT_PERFECT_USB = booleanPreferencesKey("bit_perfect_usb")
         val INDEPENDENT_OUTPUT = booleanPreferencesKey("independent_output")
         val SONIC_AUTO_ANALYZE = booleanPreferencesKey("sonic_auto_analyze")
-        val AUTOPLAY_RADIO = booleanPreferencesKey("autoplay_radio")
         val LRCLIB = booleanPreferencesKey("lrclib_enabled")
         val AIRPLAY_DEBUG_LOG = booleanPreferencesKey("airplay_debug_log")
         val AIRPLAY_BUFFER_MS = intPreferencesKey("airplay_buffer_ms")
@@ -232,9 +224,6 @@ class SettingsStore(private val context: Context) {
         val AIRPLAY_PLC_ENABLED = booleanPreferencesKey("airplay_plc_enabled")
         val AIRPLAY_PLC_MAX_MS = intPreferencesKey("airplay_plc_max_ms")
         val LIBRARY_SOURCE = stringPreferencesKey("library_source")
-        val GESTURE_SWIPE_ART = booleanPreferencesKey("gesture_swipe_art")
-        val GESTURE_SWIPE_DISMISS = booleanPreferencesKey("gesture_swipe_dismiss")
-        val GESTURE_DOUBLE_TAP = booleanPreferencesKey("gesture_double_tap")
         val HAPTICS = booleanPreferencesKey("haptics")
         val PINS = stringPreferencesKey("library_pins")   // not cleared on logout
         val ARTIST_ENRICHMENT = booleanPreferencesKey("artist_enrichment")
@@ -501,13 +490,6 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setLibrarySource(v: LibrarySource) = context.dataStore.edit { it[Keys.LIBRARY_SOURCE] = v.name }
 
-    val gesturePrefs: Flow<GesturePrefs> = context.dataStore.data.map { p ->
-        GesturePrefs(
-            swipeArtwork = p[Keys.GESTURE_SWIPE_ART] ?: true,
-            swipeDownDismiss = p[Keys.GESTURE_SWIPE_DISMISS] ?: true,
-            doubleTapPause = p[Keys.GESTURE_DOUBLE_TAP] ?: true,
-        )
-    }
     val haptics: Flow<Boolean> = context.dataStore.data.map { it[Keys.HAPTICS] ?: false }
 
     val acoustIdKey: Flow<String> = context.dataStore.data.map { it[Keys.ACOUSTID_KEY] ?: "" }
@@ -628,7 +610,6 @@ class SettingsStore(private val context: Context) {
             defaultSpeed = p[Keys.DEFAULT_SPEED] ?: 1.0f,
             monoAudio = p[Keys.MONO] ?: false,
             preferHighRes = p[Keys.PREFER_HIRES] ?: false,
-            autoplayRadio = p[Keys.AUTOPLAY_RADIO] ?: false,
             bitPerfectUsb = p[Keys.BIT_PERFECT_USB] ?: false,
             independentOutput = p[Keys.INDEPENDENT_OUTPUT] ?: false,
         )
@@ -703,7 +684,6 @@ class SettingsStore(private val context: Context) {
     suspend fun setDefaultSpeed(v: Float) = context.dataStore.edit { it[Keys.DEFAULT_SPEED] = v }
     suspend fun setMono(v: Boolean) = context.dataStore.edit { it[Keys.MONO] = v }
     suspend fun setPreferHighRes(v: Boolean) = context.dataStore.edit { it[Keys.PREFER_HIRES] = v }
-    suspend fun setAutoplayRadio(v: Boolean) = context.dataStore.edit { it[Keys.AUTOPLAY_RADIO] = v }
     suspend fun setBitPerfectUsb(v: Boolean) = context.dataStore.edit { it[Keys.BIT_PERFECT_USB] = v }
     suspend fun setIndependentOutput(v: Boolean) = context.dataStore.edit { it[Keys.INDEPENDENT_OUTPUT] = v }
     suspend fun setLrclibEnabled(v: Boolean) = context.dataStore.edit { it[Keys.LRCLIB] = v }
@@ -721,9 +701,6 @@ class SettingsStore(private val context: Context) {
             p[Keys.AIRPLAY_PLC_MAX_MS] = c.plcMaxMs
         }
     }
-    suspend fun setGestureSwipeArtwork(v: Boolean) = context.dataStore.edit { it[Keys.GESTURE_SWIPE_ART] = v }
-    suspend fun setGestureSwipeDismiss(v: Boolean) = context.dataStore.edit { it[Keys.GESTURE_SWIPE_DISMISS] = v }
-    suspend fun setGestureDoubleTap(v: Boolean) = context.dataStore.edit { it[Keys.GESTURE_DOUBLE_TAP] = v }
     suspend fun setHaptics(v: Boolean) = context.dataStore.edit { it[Keys.HAPTICS] = v }
     suspend fun setAcoustIdKey(v: String) = context.dataStore.edit { it[Keys.ACOUSTID_KEY] = v.trim() }
     suspend fun setAutoEqAutoSwitch(v: Boolean) = context.dataStore.edit { it[Keys.AUTOEQ_SWITCH] = v }
@@ -1530,28 +1507,9 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { it.remove(Keys.CACHE_POLICIES) }
     }
 
-    // typed so json round-trips losslessly
-    suspend fun exportPrefs(): PrefsBackup {
-        val p = context.dataStore.data.first()
-        val strings = HashMap<String, String>(); val ints = HashMap<String, Int>(); val longs = HashMap<String, Long>()
-        val booleans = HashMap<String, Boolean>(); val floats = HashMap<String, Float>(); val sets = HashMap<String, List<String>>()
-        for ((k, v) in p.asMap()) when (v) {
-            is String -> strings[k.name] = v
-            is Int -> ints[k.name] = v
-            is Long -> longs[k.name] = v
-            is Boolean -> booleans[k.name] = v
-            is Float -> floats[k.name] = v
-            is Set<*> -> sets[k.name] = v.filterIsInstance<String>()
-        }
-        return PrefsBackup(strings, ints, longs, booleans, floats, sets)
-    }
+    suspend fun exportPrefs(): PrefsBackup = context.dataStore.data.first().toBackup()
 
-    suspend fun importPrefs(b: PrefsBackup) = context.dataStore.edit { p ->
-        b.strings.forEach { (k, v) -> p[stringPreferencesKey(k)] = v }
-        b.ints.forEach { (k, v) -> p[intPreferencesKey(k)] = v }
-        b.longs.forEach { (k, v) -> p[longPreferencesKey(k)] = v }
-        b.booleans.forEach { (k, v) -> p[booleanPreferencesKey(k)] = v }
-        b.floats.forEach { (k, v) -> p[floatPreferencesKey(k)] = v }
-        b.stringSets.forEach { (k, v) -> p[stringSetPreferencesKey(k)] = v.toSet() }
+    suspend fun importPrefs(backup: PrefsBackup, replace: Boolean) {
+        context.dataStore.edit { it.restoreBackup(backup, replace) }
     }
 }

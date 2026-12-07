@@ -18,7 +18,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
-// v1 only local/downloaded tracks are decodable server-only streams fall back to backend radio
+// Only local and downloaded tracks can be decoded for analysis.
 class SonicEngine(
     private val pool: SongPool,
     private val downloads: DownloadManager,
@@ -88,43 +88,6 @@ class SonicEngine(
     }
 
     fun cancel() { job?.cancel() }
-
-    suspend fun buildRadio(seed: Song, count: Int = 40): List<Song> = withContext(Dispatchers.Default) {
-        val pool = decodable()
-        val byId = pool.associateBy { it.id }
-
-        var seedVec = store.get(seed.id)
-        if (seedVec == null) {
-            val p = decodePath(seed) ?: return@withContext emptyList()
-            seedVec = runCatching { SonicFeatures.analyze(p) }.getOrNull() ?: return@withContext emptyList()
-            store.put(seed.id, seedVec)
-        }
-
-        val vectors = store.snapshot().filterKeys { it in byId }
-        if (vectors.size < 2) return@withContext emptyList()
-
-        val dims = SonicFeatures.DIMS
-        val mean = DoubleArray(dims)
-        val std = DoubleArray(dims)
-        for (v in vectors.values) for (d in 0 until dims) mean[d] += v[d]
-        for (d in 0 until dims) mean[d] /= vectors.size
-        for (v in vectors.values) for (d in 0 until dims) { val x = v[d] - mean[d]; std[d] += x * x }
-        for (d in 0 until dims) std[d] = sqrt(std[d] / vectors.size).coerceAtLeast(1e-6)
-
-        fun z(v: FloatArray): DoubleArray = DoubleArray(dims) { (v[it] - mean[it]) / std[it] }
-        val sz = z(seedVec)
-
-        val ranked = vectors.entries
-            .asSequence()
-            .filter { it.key != seed.id }
-            .map { it.key to cosine(sz, z(it.value)) }
-            .sortedByDescending { it.second }
-            .take(count)
-            .mapNotNull { byId[it.first] }
-            .toList()
-
-        if (ranked.isEmpty()) emptyList() else listOf(seed) + ranked
-    }
 
     data class TrackKey(val bpm: Int, val camelot: String, val name: String)
 

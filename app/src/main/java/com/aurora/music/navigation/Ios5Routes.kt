@@ -85,7 +85,6 @@ object Ios5Routes {
     const val SETTINGS_PLAYBACK = "settings_playback"
     const val SETTINGS_EQ = "settings_eq"
     const val SETTINGS_STORAGE = "settings_storage"
-    const val SETTINGS_GESTURES = "settings_gestures"
     const val SETTINGS_INTEGRATIONS = "settings_integrations"
     const val SETTINGS_AIRPLAY_DIAGNOSTICS = "settings_airplay_diagnostics"
     const val SETTINGS_RELAY = "settings_relay"

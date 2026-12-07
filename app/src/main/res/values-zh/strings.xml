@@ -38,7 +38,6 @@
     <string name="player_collapse">收起</string>
     <string name="player_output_device">输出设备</string>
     <string name="player_more">更多</string>
-    <string name="menu_sonic_radio">Sonic 电台</string>
     <string name="menu_auto_dj">Auto-DJ</string>
     <string name="menu_equalizer_effects">均衡器和音效</string>
     <string name="menu_sleep_timer">睡眠定时</string>
@@ -92,9 +91,7 @@
     <string name="queue_cancel">取消</string>
 
     <!-- Player engine messages -->
-    <string name="msg_sonic_radio">Sonic 电台·%1$d 首相似曲目</string>
-    <string name="msg_radio_started">电台已开始</string>
-    <string name="msg_radio_needs_analysis">可分析曲目不足——请去设置里运行 Sonic 分析</string>
+    <string name="msg_autodj_needs_analysis">可分析曲目不足——请去设置里运行 Sonic 分析</string>
     <string name="msg_autodj">Auto-DJ·%1$d 首，调性速度已匹配</string>
     <string name="msg_nothing_to_save">没有可保存的内容</string>
     <string name="msg_playlist_saved">已保存“%1$s”</string>
@@ -190,7 +187,6 @@
     <string name="settings_eq_sub">EQ、AutoEQ、卷积、DSP</string>
     <string name="settings_section_discovery">发现</string>
     <string name="settings_sonic">Sonic 发现</string>
-    <string name="settings_sonic_sub">本机相似度电台和分析</string>
     <string name="settings_section_library">曲库</string>
     <string name="settings_music_sources">音乐来源</string>
     <string name="settings_music_sources_sub">要扫描的文件夹：内部存储、SD、USB</string>
@@ -199,8 +195,6 @@
     <string name="settings_section_interface">界面</string>
     <string name="settings_appearance">外观</string>
     <string name="settings_appearance_sub">语言、显示、悬浮窗</string>
-    <string name="settings_gestures">手势和行为</string>
-    <string name="settings_gestures_sub">滑动、振动、自动续播</string>
     <string name="settings_section_connections">连接</string>
     <string name="settings_integrations">集成</string>
     <string name="settings_integrations_sub">歌词、声纹识别、艺人信息</string>
@@ -213,6 +207,9 @@
 
     <!-- Appearance incl. language -->
     <string name="appearance_title">外观</string>
+    <string name="appearance_section_feedback">反馈</string>
+    <string name="appearance_haptics">触感反馈</string>
+    <string name="appearance_haptics_sub">播放、切歌、导航时轻振</string>
     <string name="appearance_section_language">语言</string>
     <string name="appearance_language">语言</string>
     <string name="appearance_language_sub">切换后重新进入页面生效</string>
@@ -466,24 +463,6 @@
     <string name="cache_cat_temp_files_title">临时导入/导出文件</string>
     <string name="cache_cat_temp_files_desc">电子书导入导出、标签编辑与 TTS 合成产生的临时文件</string>
 
-    <!-- Gestures -->
-    <string name="gestures_title">手势和行为</string>
-    <string name="gestures_section_player">播放器手势</string>
-    <string name="gestures_swipe_art">滑动封面切歌</string>
-    <string name="gestures_swipe_art_sub">左右滑播放器封面</string>
-    <string name="gestures_swipe_down">下滑关闭</string>
-    <string name="gestures_swipe_down_sub">在播放器和面板上下拉关闭</string>
-    <string name="gestures_double_tap">双击播放/暂停</string>
-    <string name="gestures_double_tap_sub">双击播放器封面</string>
-    <string name="gestures_section_feedback">反馈</string>
-    <string name="gestures_haptics">触感反馈</string>
-    <string name="gestures_haptics_sub">播放、切歌、导航时轻振</string>
-    <string name="gestures_section_behaviour">行为</string>
-    <string name="gestures_notifications">推送通知</string>
-    <string name="gestures_notifications_sub">新发行和推荐</string>
-    <string name="gestures_autoplay">自动续播电台</string>
-    <string name="gestures_autoplay_sub">队列放完后继续播相似本地曲目</string>
-
     <!-- Integrations -->
     <string name="integrations_title">集成</string>
     <string name="integrations_section_lyrics">歌词</string>
@@ -533,7 +512,7 @@
     <string name="sonic_title">Sonic 发现</string>
     <string name="sonic_auto">启动时自动分析</string>
     <string name="sonic_auto_sub">启动时悄悄分析新增本地曲目</string>
-    <string name="sonic_hint">Sonic 电台按声音本身（音色、和声、能量、速度）在本机比对——不要账号也不联网。只有本机曲目能被分析。</string>
+    <string name="sonic_hint">Sonic 在本机分析曲目的音色、和声、能量和速度。</string>
 
     <!-- Library -->
     <string name="library_title">曲库</string>
@@ -650,7 +629,6 @@
     <string name="playback_ch_stereo">立体声</string>
     <string name="playback_ch_mono">单声道</string>
     <string name="sonic_analyzed_fmt">已分析 %1$d 首</string>
-    <string name="sonic_powers">驱动播放器菜单里的 Sonic 电台</string>
     <string name="sonic_analyze">分析</string>
     <string name="sonic_analyzing">正在分析曲库…</string>
     <string name="sonic_analyze_lib">分析曲库</string>

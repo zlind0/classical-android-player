@@ -1497,12 +1497,6 @@ fun Ios5App() {
                                         onBack = { tabNav.pop() },
                                     )
                                 }
-                                Ios5Routes.SETTINGS_GESTURES -> {
-                                    com.aurora.music.ui.screens.settings.GesturesSettingsScreen(
-                                        contentPadding = PaddingValues(0.dp),
-                                        onBack = { tabNav.pop() },
-                                    )
-                                }
                                 Ios5Routes.SETTINGS_INTEGRATIONS -> {
                                     com.aurora.music.ui.screens.settings.IntegrationsSettingsScreen(
                                         contentPadding = PaddingValues(0.dp),

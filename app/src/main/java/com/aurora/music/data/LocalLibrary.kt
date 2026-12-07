@@ -284,14 +284,6 @@ class LocalLibrary(
         return dao.page(offset, limit).map { it.withCanonicalUnknowns().toSong(overlayGain = true) }
     }
 
-    suspend fun radio(seedId: String): List<Song> {
-        prepareBrowse()
-        val artist = songsByIds(listOf(seedId))[seedId]?.artistId
-        val matching = artist?.let { dao.randomArtistTracks(it, seedId, 40) }.orEmpty()
-        val rest = if (matching.size < 40) dao.randomTracks(artist, seedId, 40 - matching.size) else emptyList()
-        return (matching + rest).map { it.withCanonicalUnknowns().toSong(overlayGain = true) }
-    }
-
     fun songsIn(album: Album): List<Song> = songs.filter { it.albumId == album.id }
     fun songsByAlbumId(albumId: String): List<Song> = songs.filter { it.albumId == albumId }
 

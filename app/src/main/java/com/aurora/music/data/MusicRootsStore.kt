@@ -342,15 +342,6 @@ class MusicRootsStore(
         return browseSongs(filesDao.tracksByArtist(id, roots), roots)
     }
 
-    suspend fun radio(seedId: String): List<Song> {
-        val roots = enabledRootIds()
-        val key = seedId.removePrefix("file:")
-        val artist = songsByIds(listOf(seedId))[seedId]?.artistId
-        val matching = artist?.let { filesDao.randomArtistTracks(roots, it, key, 40) }.orEmpty()
-        val rest = if (matching.size < 40) filesDao.randomTracks(roots, artist, key, 40 - matching.size) else emptyList()
-        return browseSongs(matching + rest, roots)
-    }
-
     private suspend fun enabledRootIds(): List<Long> = withContext(Dispatchers.IO) {
         ensureRootsLoaded()
         _roots.value.filter { it.enabled }.map { it.id }

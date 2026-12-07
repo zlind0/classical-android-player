@@ -133,15 +133,6 @@ interface MediastoreDao {
     @Query("SELECT albumKey, COUNT(*) AS songCount FROM tracks WHERE artistId = :id GROUP BY albumKey")
     suspend fun artistAlbumCounts(id: String): List<ArtistAlbumCount>
 
-    @Query("SELECT * FROM tracks WHERE artistId = :artist AND mediaId != :seed ORDER BY RANDOM() LIMIT :limit")
-    suspend fun randomArtistTracks(artist: String, seed: String, limit: Int): List<MsTrack>
-
-    @Query("""
-        SELECT * FROM tracks WHERE mediaId != :seed AND (:artist IS NULL OR artistId != :artist)
-        ORDER BY RANDOM() LIMIT :limit
-    """)
-    suspend fun randomTracks(artist: String?, seed: String, limit: Int): List<MsTrack>
-
     @Query("SELECT mediaId, available FROM tracks")
     suspend fun availability(): List<MsAvailability>
 

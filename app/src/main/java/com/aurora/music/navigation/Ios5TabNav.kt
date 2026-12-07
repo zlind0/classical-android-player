@@ -115,7 +115,6 @@ fun defaultTitleForRoute(route: String): String {
         Ios5Routes.SETTINGS_PLAYBACK -> "播放"
         Ios5Routes.SETTINGS_EQ -> "均衡器"
         Ios5Routes.SETTINGS_STORAGE -> "存储"
-        Ios5Routes.SETTINGS_GESTURES -> "手势"
         Ios5Routes.SETTINGS_INTEGRATIONS -> "集成"
         Ios5Routes.SETTINGS_AIRPLAY_DIAGNOSTICS -> "AirPlay 设置与诊断"
         Ios5Routes.SETTINGS_RELAY -> "公网中继"

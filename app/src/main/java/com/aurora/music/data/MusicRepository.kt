@@ -173,11 +173,6 @@ class MusicRepository(
         return backend?.search(query) ?: SearchResults()
     }
 
-    suspend fun radio(seedId: String): List<Song> {
-        if (offline) return emptyList()
-        return backend?.radio(seedId).orEmpty()
-    }
-
     suspend fun createPlaylist(name: String): Boolean = backend?.createPlaylist(name) ?: false
 
     suspend fun addToPlaylist(playlistId: String, trackIds: List<String>): Boolean =

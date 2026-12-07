@@ -122,8 +122,6 @@ class PlayerViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun hasController(): Boolean = controller != null
 
-    @Volatile private var autoplayEnabled = false
-
     // likes merge server stars + local playlist likes
     private var serverLikedIds: Set<String> = emptySet()
     private var likedPlaylistIds: Set<String> = emptySet()
@@ -142,7 +140,7 @@ class PlayerViewModel(private val app: Application) : AndroidViewModel(app) {
     private var lastPosition: PositionState? = null
     private var lastKeyInfoId: String? = null
     private var lastKeyInfo: com.aurora.music.data.SonicEngine.TrackKey? = null
-    @Volatile private var loadingRadio = false
+    @Volatile private var loadingAutoDj = false
 
     // bit-perfect quirk: the native flac engine plays audio (and currentPosition advances off engine frames)
     // while exoplayer can still report STATE_BUFFERING because the native-engine loadcontrol blocks loading, so
@@ -154,9 +152,6 @@ class PlayerViewModel(private val app: Application) : AndroidViewModel(app) {
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             syncFromController()
-            if (events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED) && player.playbackState == Player.STATE_ENDED) {
-                maybeAutoplay()
-            }
         }
 
         override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
@@ -241,24 +236,6 @@ class PlayerViewModel(private val app: Application) : AndroidViewModel(app) {
         container.playHistory.record(cur, System.currentTimeMillis())
     }
 
-    private fun maybeAutoplay() {
-        if (!autoplayEnabled || loadingRadio) return
-        val c = controller ?: return
-        val seed = _state.value.current.id.ifEmpty { return }
-        loadingRadio = true
-        viewModelScope.launch {
-            val more = runCatching { container.repository.radio(seed) }.getOrDefault(emptyList())
-                .filter { it.id !in songById.keys }
-            if (more.isNotEmpty()) {
-                songById = songById + more.associateBy { it.id }
-                c.addMediaItems(more.map { toMediaItem(it) })
-                c.play()
-                syncFromController()
-            }
-            loadingRadio = false
-        }
-    }
-
     init {
         val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
         val future = MediaController.Builder(app, token).buildAsync()
@@ -308,7 +285,6 @@ class PlayerViewModel(private val app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             container.settingsStore.playbackPrefs.collect { p ->
-                autoplayEnabled = p.autoplayRadio
                 if (_state.value.speed == 1.0f && p.defaultSpeed != 1.0f && _state.value.current.id.isEmpty()) {
                     _state.update { it.copy(speed = p.defaultSpeed) }
                 }
@@ -1080,42 +1056,18 @@ class PlayerViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun startSonicRadio(seed: Song = _state.value.current, onResult: (String) -> Unit = {}) {
-        if (seed.id.isEmpty() || loadingRadio) return
-        loadingRadio = true
-        viewModelScope.launch {
-            val sonic = runCatching { container.sonicEngine.buildRadio(seed) }.getOrDefault(emptyList())
-            if (sonic.size >= 2) {
-                playAll(sonic, 0)
-                onResult(app.getString(R.string.msg_sonic_radio, sonic.size - 1))
-            } else {
-                val more = runCatching { container.repository.radio(seed.id) }.getOrDefault(emptyList())
-                    .filter { it.id != seed.id }
-                if (more.isNotEmpty()) {
-                    playAll(listOf(seed) + more, 0)
-                    onResult(app.getString(R.string.msg_radio_started))
-                } else {
-                    onResult(app.getString(R.string.msg_radio_needs_analysis))
-                }
-            }
-            loadingRadio = false
-        }
-    }
-
     fun startAutoDj(seed: Song = _state.value.current, onResult: (String) -> Unit = {}) {
-        if (seed.id.isEmpty() || loadingRadio) return
-        loadingRadio = true
+        if (seed.id.isEmpty() || loadingAutoDj) return
+        loadingAutoDj = true
         viewModelScope.launch {
             val set = runCatching { container.sonicEngine.buildAutoDj(seed) }.getOrDefault(emptyList())
             if (set.size >= 2) {
                 playAll(set, 0)
                 onResult(app.getString(R.string.msg_autodj, set.size))
             } else {
-                loadingRadio = false
-                startSonicRadio(seed, onResult)
-                return@launch
+                onResult(app.getString(R.string.msg_autodj_needs_analysis))
             }
-            loadingRadio = false
+            loadingAutoDj = false
         }
     }
 

@@ -89,8 +89,6 @@ class FileBackend(
         )
     }
 
-    override suspend fun radio(seedId: String): List<Song> = roots.radio(seedId)
-
     override suspend fun detail(kind: String, id: String): DetailData? {
         return when (kind) {
             "album" -> {

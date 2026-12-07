@@ -547,8 +547,6 @@ fun SettingsTab(
                 Ios5Group(Modifier.padding(horizontal = 12.dp)) {
                     Ios5Cell(title = "外观", onClick = { onOpen(Ios5Routes.SETTINGS_APPEARANCE) })
                     Ios5CellDivider()
-                    Ios5Cell(title = "手势", onClick = { onOpen(Ios5Routes.SETTINGS_GESTURES) })
-                    Ios5CellDivider()
                     Ios5Cell(title = "集成", onClick = { onOpen(Ios5Routes.SETTINGS_INTEGRATIONS) })
                     Ios5CellDivider()
                     Ios5Cell(title = "AirPlay 设置与诊断", subtitle = "缓冲 / 重传 / 日志", onClick = { onOpen(Ios5Routes.SETTINGS_AIRPLAY_DIAGNOSTICS) })
