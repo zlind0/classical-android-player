@@ -129,6 +129,19 @@ interface EbookDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertRoots(roots: List<EbookRootRow>)
 
+    @Transaction
+    suspend fun restoreRoots(backup: List<EbookRootRow>) {
+        val previous = allRoots().associateBy { it.id }
+        val restoredIds = backup.mapTo(hashSetOf()) { it.id }
+        for (id in previous.keys - restoredIds) deleteRoot(id)
+        val restored = backup.map { root ->
+            val existing = previous[root.id]?.takeIf { it.rootPath == root.rootPath }
+            if (existing == null) deleteBooksOfRoot(root.id)
+            root.copy(lastScanTime = existing?.lastScanTime ?: 0L)
+        }
+        insertRoots(restored)
+    }
+
     @Query("SELECT * FROM ebook_roots ORDER BY displayName COLLATE NOCASE ASC")
     suspend fun allRoots(): List<EbookRootRow>
 

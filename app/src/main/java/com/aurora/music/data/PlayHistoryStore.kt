@@ -109,8 +109,11 @@ class PlayHistoryStore(context: Context) {
     fun snapshot(): List<PlayEvent> { ensureLoaded(); return _history.value }
     fun restore(events: List<PlayEvent>) {
         ensureLoaded()
-        _history.value = events.take(MAX)
-        scope.launch { save() }
+        synchronized(lock) {
+            val restored = events.take(MAX)
+            file.writeText(gson.toJson(restored))
+            _history.value = restored
+        }
     }
 
     fun totalPlays(): Int { ensureLoaded(); return _history.value.size }
@@ -177,7 +180,7 @@ class PlayHistoryStore(context: Context) {
         gson.fromJson<List<PlayEvent>>(file.readText(), type) ?: emptyList()
     }.getOrDefault(emptyList())
 
-    private fun save() = runCatching { file.writeText(gson.toJson(_history.value)) }
+    private fun save() = synchronized(lock) { runCatching { file.writeText(gson.toJson(_history.value)) } }
 
     companion object { const val MAX = 3000 }
 }

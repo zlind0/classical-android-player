@@ -226,6 +226,13 @@ class ModelStorageManager(private val context: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    internal fun importConfig(backup: ModelStorageConfig) {
+        check(_migration.value !is MigrationState.Running)
+        ModelStorageConfig.save(context, backup)
+        check(ModelStorageConfig.load(context) == backup)
+        _config.value = backup
+    }
+
     fun currentRoot(): File = ModelStorageConfig.rootOf(context, _config.value)
 
     fun targetRoot(target: ModelStorageConfig): File = ModelStorageConfig.rootOf(context, target)

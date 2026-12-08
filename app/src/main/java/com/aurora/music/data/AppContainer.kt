@@ -348,7 +348,10 @@ class AppContainer(context: Context) {
         }
     }
 
-    val backupManager = BackupManager(appContext, ebookPrefs, settingsStore, localStore, playHistory)
+    val backupManager = BackupManager(
+        appContext, ebookPrefs, settingsStore, localStore, playHistory,
+        relayService.config, videoFeed, modelStorage, musicRoots, scanManager, ebookStore, audiobookStore,
+    )
 
     val musicBrainz = com.aurora.music.data.remote.MusicBrainzClient()
 

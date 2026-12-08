@@ -125,6 +125,13 @@ class AudiobookStore(context: Context, private val dao: AudiobookDao) {
         }
     }
 
+    internal suspend fun exportRoots(): List<AudiobookRootRow> = dao.allRoots()
+
+    internal suspend fun importRoots(backup: List<AudiobookRootRow>) {
+        dao.restoreRoots(backup)
+        refresh()
+    }
+
     suspend fun addRoot(path: String, displayName: String, type: StorageType): AudiobookRoot? =
         withContext(Dispatchers.IO) {
             val norm = runCatching { File(path).canonicalPath }.getOrDefault(path)

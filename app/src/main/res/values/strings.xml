@@ -610,7 +610,14 @@
     <string name="backup_export_sub">Settings, playlists, likes &amp; listening history</string>
     <string name="backup_restore">Restore backup</string>
     <string name="backup_restore_sub">Overwrites current settings &amp; playlists</string>
-    <string name="backup_no_audio_note">Downloaded audio files aren\'t included…</string>
+    <string name="backup_directories_title">Restore library folders?</string>
+    <string name="backup_directories_prompt">Restore the music, audiobook, and ebook folders from this backup? This requires storage access. If you are switching devices, you can keep this device’s folders.</string>
+    <string name="backup_directories_empty">This backup contains no library folders. Restoring them will clear the music, audiobook, and ebook folders on this device.</string>
+    <string name="backup_directories_restore">Restore folders</string>
+    <string name="backup_directories_skip">Skip folders</string>
+    <string name="backup_directories_permission_needed">Allow storage access to restore the folders, or skip them to restore the other settings.</string>
+    <string name="backup_directories_unavailable">Some folders in the backup are missing or unreadable on this device. Connect the original storage and try again, or skip the folders.</string>
+    <string name="backup_no_audio_note">Backups may contain API keys and relay credentials. Media, models, and Android permissions are not included.</string>
     <string name="eq_profiles_saved_fmt">%1$d saved</string>
     <string name="eq_mode_label">Mode</string>
     <string name="eq_ir_prefix">IR: %1$s</string>

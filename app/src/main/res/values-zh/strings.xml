@@ -202,7 +202,7 @@
     <string name="settings_permissions_sub">通知、后台、DAC</string>
     <string name="settings_about">关于 Aurora</string>
     <string name="settings_section_data">数据</string>
-    <string name="settings_backup">备份和恢复</string>
+    <string name="settings_backup">备份与还原</string>
     <string name="settings_backup_sub">导出或导入设置和歌单</string>
 
     <!-- Appearance incl. language -->
@@ -607,7 +607,14 @@
     <string name="backup_export_sub">设置、歌单、喜欢和收听历史</string>
     <string name="backup_restore">恢复备份</string>
     <string name="backup_restore_sub">覆盖当前设置和歌单</string>
-    <string name="backup_no_audio_note">下载的音频文件不包含…</string>
+    <string name="backup_directories_title">还原资料库目录？</string>
+    <string name="backup_directories_prompt">是否还原备份中的曲库、有声书库和电子书库目录？还原需要存储访问权限。换设备时可以保留本机目录。</string>
+    <string name="backup_directories_empty">备份中的资料库目录为空。还原会清空本机的曲库、有声书库和电子书库目录配置。</string>
+    <string name="backup_directories_restore">还原目录</string>
+    <string name="backup_directories_skip">跳过目录</string>
+    <string name="backup_directories_permission_needed">请授权访问存储后还原目录，也可以跳过目录，继续恢复其他设置。</string>
+    <string name="backup_directories_unavailable">备份中的部分目录在本机不存在或无法读取。可以连接原存储设备后重试，或跳过目录。</string>
+    <string name="backup_no_audio_note">备份可能含 API 密钥和中继凭据，不包含媒体、模型和 Android 权限。</string>
     <string name="eq_profiles_saved_fmt">已存 %1$d 个</string>
     <string name="eq_mode_label">模式</string>
     <string name="eq_ir_prefix">IR：%1$s</string>

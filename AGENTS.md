@@ -3,3 +3,5 @@
 - this project is named nostalgiaPod or pod, not aurora
 - if you need vlc's source code, you can see /Users/lin/Documents/Code/vlc-android
 - when asked to commit, simply write commit message and commit, don't check the workspace carefully. that's a waste of time.
+- Every new or changed persistent user setting must round-trip through Settings → Backup. Prefer an existing backed-up settings store. If a setting uses separate storage or needs supporting files, integrate its export and restore in the same change, and reload the runtime state after restore.
+- Keep older backups readable when adding, renaming, or changing a setting. Verify export, change, and restore for both explicit values and defaults. Handle missing device-specific paths and permissions without silently losing the setting.

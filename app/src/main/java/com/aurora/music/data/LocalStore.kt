@@ -19,7 +19,7 @@ data class LocalPlaylist(
     val trackIds: List<String>? = emptyList(),
 )
 
-private data class LocalState(
+internal data class LocalState(
     val playlists: List<LocalPlaylist>? = emptyList(),
     val likedIds: List<String>? = emptyList(),
 )
@@ -100,11 +100,18 @@ class LocalStore(context: Context) {
     }
 
     fun exportJson(): String { ensureLoaded(); return gson.toJson(state) }
-    fun importJson(json: String) = synchronized(lock) {
+    internal fun parseBackup(json: String): LocalState {
+        val restored = requireNotNull(gson.fromJson(json, LocalState::class.java))
+        val playlists: List<LocalPlaylist?> = restored.playlists.orEmpty()
+        val likes: List<String?> = restored.likedIds.orEmpty()
+        require(playlists.all { it?.id?.isNotBlank() == true } && likes.none { it == null })
+        return restored
+    }
+
+    internal fun restoreBackup(restored: LocalState) = synchronized(lock) {
         ensureLoaded()
-        runCatching { gson.fromJson(json, object : TypeToken<LocalState>() {}.type) as? LocalState }.getOrNull()?.let {
-            state = it; persist()
-        }
+        file.writeText(gson.toJson(restored))
+        state = restored
     }
 
     fun likedIds(): Set<String> { ensureLoaded(); return state.likedIds.orEmpty().toSet() }

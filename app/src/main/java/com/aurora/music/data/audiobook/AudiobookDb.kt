@@ -66,6 +66,19 @@ interface AudiobookDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertRoots(roots: List<AudiobookRootRow>)
 
+    @Transaction
+    suspend fun restoreRoots(backup: List<AudiobookRootRow>) {
+        val previous = allRoots().associateBy { it.id }
+        val restoredIds = backup.mapTo(hashSetOf()) { it.id }
+        for (id in previous.keys - restoredIds) deleteRoot(id)
+        val restored = backup.map { root ->
+            val existing = previous[root.id]?.takeIf { it.rootPath == root.rootPath }
+            if (existing == null) deleteChaptersOfRoot(root.id)
+            root.copy(lastScanTime = existing?.lastScanTime ?: 0L)
+        }
+        insertRoots(restored)
+    }
+
     @Query("SELECT * FROM abook_roots ORDER BY displayName COLLATE NOCASE ASC")
     suspend fun allRoots(): List<AudiobookRootRow>
 

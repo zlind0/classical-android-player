@@ -137,9 +137,10 @@ class MusicRootsStore(
         }
     }
 
-    private suspend fun loadLocked() = withContext(Dispatchers.IO) {
+    private suspend fun loadLocked(rebuildMerges: Boolean = false) = withContext(Dispatchers.IO) {
         ensureRootsLoaded()
-        val rows = filesDao.allTrackRows()
+        val rootIds = _roots.value.mapTo(hashSetOf()) { it.id }
+        val rows = filesDao.allTrackRows().filter { it.rootId in rootIds }
         _trackRows.value = rows.groupBy({ it.rootId }, { it.toScanned() })
         rebuildCache()
         // merges 为空（升级重建表/新库）或残留旧版“每首未知专辑独立 key”时，
@@ -150,7 +151,7 @@ class MusicRootsStore(
             mergeMutex.withLock {
                 val stored = filesDao.allMerges()
                 val algoStale = readMergeAlgoVersion() != MERGE_ALGO_VERSION
-                if ((stored.isEmpty() && rows.isNotEmpty()) ||
+                if (rebuildMerges || (stored.isEmpty() && rows.isNotEmpty()) ||
                     stored.any { isLegacyUnknownAlbumKey(it.albumId) } ||
                     algoStale
                 ) {
@@ -536,6 +537,32 @@ class MusicRootsStore(
             .map { (aid, rs) -> FileMerge(aid, buildMergeJson(rs.map { it.toSong() }, _mergeNoiseMax.value)) }
         filesDao.replaceMerges(merges)
         _fileMerges.value = merges.associate { it.albumId to parseMergeJson(it.rowsJson) }
+    }
+
+    internal fun exportRoots(): List<MusicRoot> {
+        ensureRootsLoaded()
+        return roots.value
+    }
+
+    internal suspend fun importRoots(backup: List<MusicRoot>, noiseMax: Int) {
+        ensureRootsLoaded()
+        loadMutex.withLock {
+            val previous = roots.value.associateBy { it.id }
+            // Index rows belong to the original folder identity on this device.
+            val next = backup.map { root ->
+                val existing = previous[root.id]?.takeIf { it.rootPath == root.rootPath }
+                root.copy(lastScanTime = existing?.lastScanTime ?: 0L)
+            }
+            for (root in next) {
+                val existing = previous[root.id]
+                if (existing == null || existing.rootPath != root.rootPath) filesDao.deleteRoot(root.id)
+            }
+            persistRoots(next)
+            _mergeNoiseMax.value = noiseMax.coerceIn(MERGE_NOISE_MAX_MIN, MERGE_NOISE_MAX_MAX)
+            persistMergeNoiseMax(_mergeNoiseMax.value)
+            loadLocked(rebuildMerges = true)
+            loaded = true
+        }
     }
 
     suspend fun addRoot(path: String, displayName: String, type: StorageType): MusicRoot? {

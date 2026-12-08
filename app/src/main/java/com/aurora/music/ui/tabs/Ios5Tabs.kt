@@ -510,8 +510,6 @@ fun SettingsTab(
                     Ios5Cell(title = "重复文件", onClick = { onOpen(Ios5Routes.DUPLICATES) })
                     Ios5CellDivider()
                     Ios5Cell(title = "存储与下载", onClick = { onOpen(Ios5Routes.SETTINGS_STORAGE) })
-                    Ios5CellDivider()
-                    Ios5Cell(title = "备份", onClick = { onOpen(Ios5Routes.SETTINGS_BACKUP) })
                 }
             }
             item {
@@ -554,6 +552,8 @@ fun SettingsTab(
                     Ios5Cell(title = "公网中继", subtitle = "PodRelay / 远程访问", onClick = { onOpen(Ios5Routes.SETTINGS_RELAY) })
                     Ios5CellDivider()
                     Ios5Cell(title = "权限", onClick = { onOpen(Ios5Routes.SETTINGS_PERMISSIONS) })
+                    Ios5CellDivider()
+                    Ios5Cell(title = "备份与还原", onClick = { onOpen(Ios5Routes.SETTINGS_BACKUP) })
                     Ios5CellDivider()
                     Ios5Cell(title = "关于", onClick = { onOpen(Ios5Routes.SETTINGS_ABOUT) })
                 }

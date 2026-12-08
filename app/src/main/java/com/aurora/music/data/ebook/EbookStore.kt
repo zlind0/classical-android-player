@@ -118,6 +118,13 @@ class EbookStore(context: Context, private val dao: EbookDao) {
 
     // ---- 书库管理 ----
 
+    internal suspend fun exportRoots(): List<EbookRootRow> = dao.allRoots()
+
+    internal suspend fun importRoots(backup: List<EbookRootRow>) {
+        dao.restoreRoots(backup)
+        refresh()
+    }
+
     suspend fun addRoot(path: String, displayName: String, type: StorageType): EbookRoot? =
         withContext(Dispatchers.IO) {
             val norm = runCatching { File(path).canonicalPath }.getOrDefault(path)

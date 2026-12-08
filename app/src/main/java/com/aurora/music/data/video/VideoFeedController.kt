@@ -7,6 +7,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+internal data class VideoFeedPrefs(
+    val loop: Boolean = true,
+    val shuffle: Boolean = false,
+    val fill: Boolean = false,
+    val fillAspect: VideoFillAspect = VideoFillAspect.NineTwentyOne,
+)
+
 /**
  * 竖屏双击放大时画面最多裁到的比例（宽:高）。
  *
@@ -100,6 +107,15 @@ class VideoFeedController(
         if (_fillAspect.value == value) return
         _fillAspect.value = value
         prefs.edit().putString("fill_aspect", value.name).apply()
+    }
+
+    internal fun exportPrefs() = VideoFeedPrefs(loop.value, shuffle.value, fill.value, fillAspect.value)
+
+    internal fun importPrefs(backup: VideoFeedPrefs) {
+        setLoop(backup.loop)
+        setShuffle(backup.shuffle)
+        setFill(backup.fill)
+        setFillAspect(backup.fillAspect)
     }
 
     /** 从文件浏览器里点某个视频：播放这个目录的视频，从它开始。 */
