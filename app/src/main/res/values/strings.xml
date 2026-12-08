@@ -417,7 +417,7 @@
     <string name="storage_dir_llm_models">Offline LLM weights</string>
     <string name="storage_dir_asr_models">Offline ASR weights</string>
     <string name="storage_dir_fonts">Fonts</string>
-    <string name="storage_dir_track_art">Embedded art cache</string>
+    <string name="storage_dir_track_art">Embedded artwork</string>
     <string name="storage_dir_track_art_images">Deduped images</string>
     <string name="storage_dir_track_art_index">Song index</string>
     <string name="storage_dir_image_cache">Image cache</string>
@@ -439,6 +439,8 @@
     <string name="storage_cache_limit_title">Max cache size (LRU)</string>
     <string name="storage_cache_period_title">Retention period</string>
     <string name="storage_cache_unlimited">Unlimited</string>
+    <string name="storage_download_remote_artwork">Download remote device artwork</string>
+    <string name="storage_cache_forever">Forever</string>
     <string name="storage_cache_never">Never</string>
     <string name="storage_cache_days_fmt">%1$d d</string>
     <string name="storage_cache_policy_fmt">Max %1$s · Keep %2$s</string>
@@ -455,8 +457,6 @@
     <string name="cache_cat_ebook_parse_desc">Parsed ebook JSON, page-break caches, and extracted covers</string>
     <string name="cache_cat_image_art_title">Image cache</string>
     <string name="cache_cat_image_art_desc">Coil disk cache for list and detail images</string>
-    <string name="cache_cat_embedded_art_title">Embedded artwork cache</string>
-    <string name="cache_cat_embedded_art_desc">Deduped cover art extracted from audio files; never cleaned automatically by default</string>
     <string name="cache_cat_airplay_art_title">AirPlay received artwork</string>
     <string name="cache_cat_airplay_art_desc">Track cover images received over AirPlay</string>
     <string name="cache_cat_subtitles_ai_title">Subtitles &amp; AI cache</string>

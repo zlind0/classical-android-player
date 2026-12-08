@@ -41,14 +41,6 @@ enum class CacheCategory(
     /** Coil 磁盘图片缓存（列表/详情页图片）。 */
     IMAGE_AND_ART("image_art", defaultMaxMb = 512, defaultMaxAgeDays = 30),
 
-    /**
-     * 音频内嵌封面去重缓存（cacheDir/track_art/c/<md5>.jpg）。
-     *
-     * 内容寻址、多首歌共享同一张图，重建时需要重新读取每个音频文件，代价高，
-     * 所以默认既不按容量淘汰，也不按时间过期；用户仍可手动清理。
-     */
-    EMBEDDED_ART("embedded_art", defaultMaxMb = 0, defaultMaxAgeDays = 0),
-
     /** AirPlay 投屏接收到的曲目封面图片。 */
     AIRPLAY_ART("airplay_art", defaultMaxMb = 64, defaultMaxAgeDays = 7),
 
@@ -73,12 +65,13 @@ enum class CacheCategory(
 /**
  * 单个缓存分类的策略。
  * - [maxMb] == 0 表示不限制大小；
- * - [maxAgeDays] == 0 表示永不过期。
+ * - [maxAgeDays] == 0 表示永不过期，-1 表示不保留。
  */
 data class CachePolicy(
     val maxMb: Int,
     val maxAgeDays: Int,
 ) {
+    val neverRetain: Boolean get() = maxAgeDays < 0
     val maxBytes: Long get() = if (maxMb <= 0) 0L else maxMb.toLong() * 1024L * 1024L
     val maxAgeMs: Long get() = if (maxAgeDays <= 0) 0L else maxAgeDays.toLong() * 24L * 60L * 60L * 1000L
 }
@@ -257,11 +250,6 @@ class CacheManager(
                 bytes = CachePruner.dirSize(dir)
                 count = CachePruner.fileCount(dir)
             }
-            CacheCategory.EMBEDDED_ART -> {
-                val dir = File(appContext.cacheDir, "track_art")
-                bytes = CachePruner.dirSize(dir)
-                count = CachePruner.fileCount(dir)
-            }
             CacheCategory.AIRPLAY_ART -> {
                 val dir = File(appContext.filesDir, "cast_art")
                 bytes = CachePruner.dirSize(dir)
@@ -306,10 +294,6 @@ class CacheManager(
                 }
                 runCatching { File(appContext.cacheDir, "image_cache").deleteRecursively() }
             }
-            CacheCategory.EMBEDDED_ART -> {
-                runCatching { File(appContext.cacheDir, "track_art").deleteRecursively() }
-                TrackArtworkCache.invalidateAll()
-            }
             CacheCategory.AIRPLAY_ART -> {
                 runCatching { File(appContext.filesDir, "cast_art").deleteRecursively() }
             }
@@ -331,6 +315,10 @@ class CacheManager(
     }
 
     private fun enforceSync(category: CacheCategory, policy: CachePolicy) {
+        if (policy.neverRetain) {
+            clearSync(category)
+            return
+        }
         val maxBytes = policy.maxBytes
         val maxAgeMs = policy.maxAgeMs
         val now = System.currentTimeMillis()
@@ -367,10 +355,6 @@ class CacheManager(
                         it.isFile && !it.name.equals("journal", ignoreCase = true)
                     }
                 }
-            }
-            CacheCategory.EMBEDDED_ART -> {
-                val artDir = File(appContext.cacheDir, "track_art/c")
-                CachePruner.pruneFilesInDir(artDir, maxBytes, maxAgeMs, now)
             }
             CacheCategory.AIRPLAY_ART -> {
                 val dir = File(appContext.filesDir, "cast_art")

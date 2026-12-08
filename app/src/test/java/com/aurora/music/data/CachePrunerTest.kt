@@ -24,10 +24,8 @@ class CachePrunerTest {
     }
 
     @Test
-    fun defaultPoliciesKeepEmbeddedArtAndExpireRemoteLibraryByConnection() {
-        val embedded = CacheCategory.EMBEDDED_ART.defaultPolicy()
-        assertEquals(0, embedded.maxMb)
-        assertEquals(0, embedded.maxAgeDays)
+    fun embeddedArtIsOutsideCacheManagementAndRemoteLibraryExpiresByConnection() {
+        assertFalse(CacheCategory.entries.any { it.id == "embedded_art" })
 
         val remoteLibrary = CacheCategory.REMOTE_LIBRARY.defaultPolicy()
         assertEquals(0, remoteLibrary.maxMb)

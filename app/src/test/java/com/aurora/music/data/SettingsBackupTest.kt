@@ -76,6 +76,33 @@ class SettingsBackupTest {
     }
 
     @Test
+    fun remoteArtworkAndCacheRetentionRoundTripThroughBackup() {
+        val artwork = booleanPreferencesKey("download_remote_artwork")
+        val policies = stringPreferencesKey("cache_policies")
+        val gson = Gson()
+        val source = mutablePreferencesOf()
+        val destination = mutablePreferencesOf()
+        val defaults = gson.fromJson(gson.toJson(source.toBackup()), PrefsBackup::class.java)
+
+        for ((enabled, days) in listOf(true to -1, false to 0)) {
+            val policy = """{"image_art":{"maxMb":512,"maxAgeDays":$days}}"""
+            source[artwork] = enabled
+            source[policies] = policy
+            val snapshot = gson.fromJson(gson.toJson(source.toBackup()), PrefsBackup::class.java)
+            destination[artwork] = !enabled
+            destination[policies] = "{}"
+            destination.restoreBackup(snapshot, replace = true)
+            assertEquals(enabled, destination[artwork])
+            assertEquals(policy, destination[policies])
+        }
+
+        destination[artwork] = true
+        destination.restoreBackup(defaults, replace = true)
+        assertNull(destination[artwork])
+        assertNull(destination[policies])
+    }
+
+    @Test
     fun legacyBackupKeepsSettingsAbsentFromItsSnapshot() {
         val crossfade = intPreferencesKey("crossfade_sec")
         val sonic = booleanPreferencesKey("sonic_auto_analyze")

@@ -9,6 +9,9 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
+import coil.intercept.Interceptor
+import coil.request.CachePolicy
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import com.aurora.music.data.AppContainer
 import com.aurora.music.data.ebook.EbookDebugLog
 import com.aurora.music.data.ebook.archive.ArchiveCoverFetcher
@@ -24,6 +27,15 @@ class AuroraApplication : Application(), ImageLoaderFactory {
         val maxBytes = runCatching { container.imageCacheMaxBytes }.getOrDefault(256L * 1024L * 1024L)
         return ImageLoader.Builder(this)
             .components {
+                add(Interceptor { chain ->
+                    val path = chain.request.data.toString().toHttpUrlOrNull()?.encodedPath
+                    val isRemoteArtwork = path == "/media/songart" || path == "/media/cover"
+                    val diskEnabled = !::container.isInitialized || container.imageDiskCacheEnabled
+                    val request = if (isRemoteArtwork || !diskEnabled) {
+                        chain.request.newBuilder().diskCachePolicy(CachePolicy.DISABLED).build()
+                    } else chain.request
+                    chain.proceed(request)
+                })
                 add(ArchiveCoverFetcher.Factory { container.ebookArchives })
             }
             .diskCache {

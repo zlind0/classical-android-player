@@ -200,6 +200,8 @@ class AppContainer(context: Context) {
      * 启动时后台读一次缓存策略并缓存在这里，`newImageLoader()` 直接读，
      * 不再在主线程 `runBlocking` 等 DataStore 首次读盘。
      */
+    @Volatile var imageDiskCacheEnabled = true
+        private set
     @Volatile var imageCacheMaxBytes: Long = 256L * 1024L * 1024L
 
     /** 短视频：libVLC 内核 + 播放现场（旋转/切页都不丢状态）。 */
@@ -832,6 +834,7 @@ class AppContainer(context: Context) {
         scope.launch(Dispatchers.IO) {
             // 断点续扫：上次没扫完（每 200 个已暂存）的接着扫，已暂存的不重扫。
             // 只读 roots 存档，不加载 FILE 曲库本体（那是切到 FILE 源时才做的事）。
+            TrackArtworkCache.migrateEmbeddedArtwork(appContext)
             runCatching { musicRoots.ensureRootsLoaded() }
             runCatching { scanManager.resumePending() }
         }
@@ -848,11 +851,16 @@ class AppContainer(context: Context) {
         scope.launch {
             ebookPrefs.recentLimit.collect { remoteLibrary.trimEbookCache() }
         }
+        scope.launch(Dispatchers.IO) {
+            settingsStore.downloadRemoteArtwork.collect { remoteLibrary.configureArtworkDownloads(it) }
+        }
         scope.launch {
             // Coil 磁盘缓存上限：后台读一次缓存策略，newImageLoader 直接读字段，
             // 不再在主线程 runBlocking 等 DataStore。
             settingsStore.cachePolicies.collect { policies ->
-                val mb = (policies[CacheCategory.IMAGE_AND_ART] ?: CacheCategory.IMAGE_AND_ART.defaultPolicy()).maxMb
+                val policy = policies[CacheCategory.IMAGE_AND_ART] ?: CacheCategory.IMAGE_AND_ART.defaultPolicy()
+                imageDiskCacheEnabled = !policy.neverRetain
+                val mb = policy.maxMb
                 imageCacheMaxBytes = if (mb <= 0) 512L * 1024L * 1024L
                 else (mb.toLong() * 1024L * 1024L / 2L).coerceAtLeast(32L * 1024L * 1024L)
             }

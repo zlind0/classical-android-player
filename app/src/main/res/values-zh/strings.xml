@@ -414,7 +414,7 @@
     <string name="storage_dir_llm_models">离线大模型权重</string>
     <string name="storage_dir_asr_models">离线语音识别权重</string>
     <string name="storage_dir_fonts">字体</string>
-    <string name="storage_dir_track_art">内嵌封面缓存</string>
+    <string name="storage_dir_track_art">内嵌封面</string>
     <string name="storage_dir_track_art_images">去重图片</string>
     <string name="storage_dir_track_art_index">歌曲索引</string>
     <string name="storage_dir_image_cache">图片缓存</string>
@@ -436,6 +436,8 @@
     <string name="storage_cache_limit_title">缓存大小上限（LRU）</string>
     <string name="storage_cache_period_title">缓存保留周期</string>
     <string name="storage_cache_unlimited">不限</string>
+    <string name="storage_download_remote_artwork">下载远程设备封面</string>
+    <string name="storage_cache_forever">永久</string>
     <string name="storage_cache_never">永不</string>
     <string name="storage_cache_days_fmt">%1$d 天</string>
     <string name="storage_cache_policy_fmt">上限 %1$s · 保留 %2$s</string>
@@ -452,8 +454,6 @@
     <string name="cache_cat_ebook_parse_desc">全文解析 JSON、不同字体/字号分页断点及提取的封面</string>
     <string name="cache_cat_image_art_title">图片缓存</string>
     <string name="cache_cat_image_art_desc">列表与详情页图片的 Coil 磁盘缓存</string>
-    <string name="cache_cat_embedded_art_title">内嵌封面缓存</string>
-    <string name="cache_cat_embedded_art_desc">从音频文件提取并按内容去重的封面；默认不自动清理</string>
     <string name="cache_cat_airplay_art_title">AirPlay 接收图片</string>
     <string name="cache_cat_airplay_art_desc">AirPlay 投屏接收到的曲目封面图片</string>
     <string name="cache_cat_subtitles_ai_title">离线字幕与 AI 翻译缓存</string>

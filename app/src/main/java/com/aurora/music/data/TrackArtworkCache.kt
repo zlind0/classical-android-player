@@ -18,7 +18,7 @@ import java.util.concurrent.ConcurrentHashMap
  * 优先级：文件内嵌图 > Song.artworkUrl(albumart) > 同目录 cover 文件 > 空。
  *
  * 去重（内容寻址）：内嵌图按图片字节 MD5 只存一份
- * （cacheDir/track_art/c/<md5>.jpg），多首歌共用一张图时只占一份空间。
+ * （filesDir/track_art/c/<md5>.jpg），多首歌共用一张图时只占一份空间。
  * 歌→图的映射存在歌曲数据库行内（artMd5），这里只管内容文件 + 内存。
  */
 object TrackArtworkCache {
@@ -29,20 +29,45 @@ object TrackArtworkCache {
     private val uriByMd5 = ConcurrentHashMap<String, String>()
     private val MD5_RE = Regex("[0-9a-f]{32}")
 
-    private fun rootDir(context: Context): File =
-        File(context.cacheDir, "track_art").apply { if (!isDirectory) runCatching { mkdirs() } }
+    private fun contentDir(context: Context) = File(context.filesDir, "track_art/c")
 
     private fun contentFile(context: Context, md5: String): File {
-        val dir = File(rootDir(context), "c")
-        if (!dir.isDirectory) runCatching { dir.mkdirs() }
-        return File(dir, "$md5.jpg")
+        val target = File(contentDir(context), "$md5.jpg")
+        if (!target.isFile) {
+            val legacy = File(context.cacheDir, "track_art/c/$md5.jpg")
+            if (legacy.isFile && legacy.length() > 0) {
+                runCatching {
+                    target.parentFile?.mkdirs()
+                    if (!legacy.renameTo(target) && !target.isFile) {
+                        if (writeValidated(target, legacy.readBytes())) legacy.delete()
+                    }
+                }
+                if (!target.isFile && legacy.isFile) return legacy
+            }
+        }
+        return target
     }
 
-    private fun contentUriIfValid(context: Context, md5: String): String? {
+    fun migrateEmbeddedArtwork(context: Context) {
+        File(context.cacheDir, "track_art/c").listFiles()?.forEach { file ->
+            val md5 = file.nameWithoutExtension
+            if (file.extension == "jpg" && md5.matches(MD5_RE)) contentFile(context, md5)
+        }
+    }
+
+    fun contentUriIfValid(context: Context, md5: String): String? {
         if (!md5.matches(MD5_RE)) return null
         val f = contentFile(context, md5)
-        if (f.isFile && f.length() > 0) return Uri.fromFile(f).toString()
-        return null
+        return if (f.isFile && f.length() > 0) Uri.fromFile(f).toString() else null
+    }
+
+    fun embeddedMd5(context: Context, artworkUrl: String): String? {
+        val path = Uri.parse(artworkUrl).takeIf { it.scheme == "file" }?.path ?: return null
+        val file = File(path)
+        if (file.parentFile != contentDir(context) && file.parentFile != File(context.cacheDir, "track_art/c")) {
+            return null
+        }
+        return file.nameWithoutExtension.takeIf { file.extension == "jpg" && it.matches(MD5_RE) }
     }
 
     private fun md5Hex(bytes: ByteArray): String {
@@ -88,7 +113,9 @@ object TrackArtworkCache {
         if (!artMd5.matches(MD5_RE)) return ""
         uriByMd5[artMd5]?.let { return it }
         val uri = runCatching { Uri.fromFile(contentFile(context, artMd5)).toString() }.getOrDefault("")
-        if (uri.isNotEmpty()) uriByMd5[artMd5] = uri
+        if (uri.isNotEmpty() && !uri.startsWith(Uri.fromFile(context.cacheDir).toString() + "/")) {
+            uriByMd5[artMd5] = uri
+        }
         return uri
     }
 
@@ -117,19 +144,15 @@ object TrackArtworkCache {
     private fun writeValidated(out: File, bytes: ByteArray): Boolean {
         return runCatching {
             out.parentFile?.mkdirs()
-            val tmp = File(out.parent, out.name + ".tmp")
-            tmp.writeBytes(bytes)
-            // 至少能解出宽高才算有效图片，避免把损坏数据当封面缓存
-            val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            android.graphics.BitmapFactory.decodeFile(tmp.absolutePath, opts)
-            if (opts.outWidth <= 0 || opts.outHeight <= 0) {
-                runCatching { tmp.delete() }
-                false
-            } else {
-                if (!tmp.renameTo(out)) {
-                    runCatching { tmp.copyTo(out, overwrite = true); tmp.delete() }
-                }
-                out.isFile && out.length() > 0
+            val tmp = File.createTempFile(out.name, ".tmp", out.parentFile)
+            try {
+                tmp.writeBytes(bytes)
+                val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeFile(tmp.absolutePath, opts)
+                opts.outWidth > 0 && opts.outHeight > 0 &&
+                    (tmp.renameTo(out) || (out.isFile && out.length() > 0))
+            } finally {
+                tmp.delete()
             }
         }.getOrDefault(false)
     }

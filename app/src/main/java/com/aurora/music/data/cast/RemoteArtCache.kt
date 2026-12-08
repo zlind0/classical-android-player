@@ -21,6 +21,16 @@ import okhttp3.Request
  */
 object RemoteArtCache {
 
+    @Volatile
+    var enabled: Boolean = false
+        private set
+
+    @Synchronized
+    fun setEnabled(context: Context, value: Boolean) {
+        enabled = value
+        if (!value) clearAll(context)
+    }
+
     private val client = OkHttpClient.Builder()
         .connectTimeout(2, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
@@ -38,9 +48,7 @@ object RemoteArtCache {
         val base = root(context)
         val key = "${base.absolutePath}|$deviceId"
         return deviceDirCache.getOrPut(key) {
-            val dir = File(base, sha1(deviceId))
-            if (!dir.isDirectory) runCatching { dir.mkdirs() }
-            dir
+            File(base, sha1(deviceId))
         }
     }
 
@@ -54,7 +62,7 @@ object RemoteArtCache {
 
     /** 已缓存返回 file://，否则原 URL（在线时由 Coil 先显示，随后被后台下载替换）。 */
     fun cachedOrRemote(context: Context, deviceId: String, key: String, url: String): String {
-        if (url.isBlank()) return ""
+        if (url.isBlank() || !enabled) return url
         val f = fileFor(context, deviceId, key)
         return if (f.isFile && f.length() > 0) Uri.fromFile(f).toString() else url
     }
@@ -79,24 +87,34 @@ object RemoteArtCache {
                 kotlin.coroutines.coroutineContext.ensureActive()
                 val dest = fileFor(ctx, deviceId, key)
                 if (dest.isFile && dest.length() > 0) return@forEach
-                val tmp = File(dest.parentFile, dest.name + ".part")
-                val ok = runCatching {
-                    val req = Request.Builder().url(url).get().build()
-                    client.newCall(req).execute().use { r ->
-                        if (!r.isSuccessful) return@use false
-                        val body = r.body ?: return@use false
-                        tmp.outputStream().use { out -> body.byteStream().copyTo(out) }
-                        true
+                val tmp = synchronized(this) {
+                    if (!enabled) return failed
+                    runCatching {
+                        dest.parentFile?.mkdirs()
+                        File.createTempFile(dest.name, ".part", dest.parentFile)
+                    }.getOrNull()
+                }
+                if (tmp == null) {
+                    failed++
+                    return@forEach
+                }
+                try {
+                    val ok = runCatching {
+                        val req = Request.Builder().url(url).get().build()
+                        client.newCall(req).execute().use { response ->
+                            if (!response.isSuccessful) return@use false
+                            val body = response.body ?: return@use false
+                            tmp.outputStream().use { out -> body.byteStream().copyTo(out) }
+                            true
+                        }
+                    }.getOrDefault(false)
+                    val jobContext = kotlin.coroutines.coroutineContext
+                    synchronized(this) {
+                        jobContext.ensureActive()
+                        if (enabled && (!ok || tmp.length() == 0L || !tmp.renameTo(dest))) failed++
                     }
-                }.getOrDefault(false)
-                if (ok && tmp.isFile && tmp.length() > 0) {
-                    if (!tmp.renameTo(dest)) {
-                        runCatching { tmp.copyTo(dest, overwrite = true) }
-                        runCatching { tmp.delete() }
-                    }
-                } else {
-                    failed += 1
-                    runCatching { tmp.delete() }
+                } finally {
+                    tmp.delete()
                 }
             }
         return failed

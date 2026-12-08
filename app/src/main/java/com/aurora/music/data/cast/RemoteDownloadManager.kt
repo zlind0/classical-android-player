@@ -290,7 +290,7 @@ class RemoteDownloadManager(context: Context) {
         )
         val dir = recordDir(record)
         val units = buildList {
-            if (isDownloadableArtwork(song.artworkUrl)) {
+            if (shouldCopyMusicArtwork(song.artworkUrl)) {
                 add(DownloadUnit(song.artworkUrl, File(dir, "cover.img"), 0L) { rec, path ->
                     rec.copy(cover = fileUri(path), tracks = rec.tracks.map { it.copy(artworkUrl = fileUri(path)) })
                 })
@@ -332,7 +332,7 @@ class RemoteDownloadManager(context: Context) {
         )
         val dir = recordDir(record)
         val units = buildList {
-            if (isDownloadableArtwork(album.artworkUrl)) {
+            if (shouldCopyMusicArtwork(album.artworkUrl)) {
                 add(DownloadUnit(album.artworkUrl, File(dir, "cover.img"), 0L) { rec, path ->
                     rec.copy(
                         cover = fileUri(path),
@@ -361,7 +361,7 @@ class RemoteDownloadManager(context: Context) {
         )
         val dir = recordDir(record)
         val units = buildList {
-            if (isDownloadableArtwork(album.artworkUrl)) {
+            if (shouldCopyMusicArtwork(album.artworkUrl)) {
                 add(DownloadUnit(album.artworkUrl, File(dir, "cover.img"), 0L) { rec, path ->
                     rec.copy(
                         cover = fileUri(path),
@@ -390,7 +390,7 @@ class RemoteDownloadManager(context: Context) {
         )
         val dir = recordDir(record)
         val units = buildList {
-            if (isDownloadableArtwork(artist.imageUrl)) {
+            if (shouldCopyMusicArtwork(artist.imageUrl)) {
                 add(DownloadUnit(artist.imageUrl, File(dir, "cover.img"), 0L) { rec, path ->
                     rec.copy(
                         cover = fileUri(path),
@@ -906,6 +906,10 @@ class RemoteDownloadManager(context: Context) {
             true
         }
     }.getOrDefault(false)
+
+    private fun shouldCopyMusicArtwork(url: String): Boolean =
+        RemoteArtCache.enabled && isDownloadableArtwork(url) &&
+            com.aurora.music.data.TrackArtworkCache.embeddedMd5(appContext, url) == null
 
     private fun isDownloadableArtwork(url: String): Boolean =
         url.startsWith("http://") || url.startsWith("https://") || url.startsWith("file:")

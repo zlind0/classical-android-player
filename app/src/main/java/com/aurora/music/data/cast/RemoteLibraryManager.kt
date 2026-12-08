@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.util.Base64
 import com.aurora.music.data.AlbumRow
+import com.aurora.music.data.TrackArtworkCache
 import com.aurora.music.data.albumMergeRows
 import com.aurora.music.data.albumTrackComparator
 import com.aurora.music.data.audiobook.AudiobookBook
@@ -560,7 +561,22 @@ class RemoteLibraryManager(
      * 每台设备同时只跑一个封面预取任务。
      * 端点变化（局域网⇄中继）后旧的下载 URL 已经失效，取消旧任务并用新端点重来。
      */
+    @Synchronized
+    fun configureArtworkDownloads(enabled: Boolean) {
+        RemoteArtCache.setEnabled(appContext, enabled)
+        if (!enabled) {
+            artPrefetchJobs.values.forEach { it.cancel() }
+            artPrefetchJobs.clear()
+        }
+        artPrefetched.clear()
+        musicProjections.clear()
+        if (rebuildAllowed) rebuildLibraries()
+        if (enabled) payloads.values.filter { it.online }.forEach { schedulePrefetchArtwork(it) }
+    }
+
+    @Synchronized
     private fun schedulePrefetchArtwork(snapshot: RemoteLibrarySnapshot) {
+        if (!RemoteArtCache.enabled) return
         val endpointKey = "${snapshot.deviceId}|${snapshot.host}:${snapshot.port}"
         if (artPrefetchJobs[endpointKey]?.isActive == true) return
         artPrefetchJobs.keys
@@ -594,7 +610,9 @@ class RemoteLibraryManager(
         payload.music.forEach { track ->
             if (track.hasArt && track.id.isNotBlank() && seenAlbums.add(artGroupKey(track))) {
                 val key = track.mediaKey
-                entries += "songart|$key" to "$base/media/songart?id=${enc(key)}"
+                if (localArtwork(track) == null) {
+                    entries += songArtworkKey(track) to "$base/media/songart?id=${enc(key)}"
+                }
             }
         }
         payload.ebooks.filter { it.hasCover }.forEach {
@@ -710,6 +728,7 @@ class RemoteLibraryManager(
         RemoteMediaCache.removeEndpoint(deviceId)
     }
 
+    @Synchronized
     private fun rebuildLibraries() {
         // 播放/预取用的虚拟 URL 需要知道每台设备当前该走哪个端点。
         applyEndpoints()
@@ -2360,6 +2379,13 @@ class RemoteLibraryManager(
             )
         }.sortedBy { it.name.lowercase() }
 
+    private fun localArtwork(track: RemoteTrackWire): String? = track.artMd5?.let {
+        TrackArtworkCache.contentUriIfValid(appContext, it)
+    }
+
+    private fun songArtworkKey(track: RemoteTrackWire): String =
+        track.artMd5?.let { "songart|${track.mediaKey}|$it" } ?: "songart|${track.mediaKey}"
+
     private fun projectAlbums(
         sid: String, base: String, tracks: List<RemoteTrackWire>, pathOrder: Boolean,
     ): List<RemoteAlbumGroup> {
@@ -2372,7 +2398,7 @@ class RemoteLibraryManager(
                 artByGroup.getOrPut(artGroupKey(track)) {
                     val mediaKey = track.mediaKey
                     val url = "$base/media/songart?id=${URLEncoder.encode(mediaKey, "UTF-8")}"
-                    RemoteArtCache.cachedOrRemote(appContext, sid, "songart|$mediaKey", url)
+                    localArtwork(track) ?: RemoteArtCache.cachedOrRemote(appContext, sid, songArtworkKey(track), url)
                 }
             }
         }

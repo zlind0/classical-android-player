@@ -30,6 +30,7 @@ data class RemoteTrackWire(
     val endMs: Long = 0L,
     /** 同文件多章共享的物理媒体 id；为空时回退使用 [id]。 */
     val mediaId: String = "",
+    val artMd5: String? = null,
 ) {
     val mediaKey: String get() = mediaId.ifBlank { id }
 }

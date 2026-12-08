@@ -134,8 +134,8 @@ private fun dirLabel(rel: String): Int? {
         seg[0] == "files" && sub == listOf("llm-models") -> R.string.storage_dir_llm_models
         seg[0] == "files" && sub == listOf("asr-models") -> R.string.storage_dir_asr_models
         seg[0] == "files" && sub == listOf("fonts") -> R.string.storage_dir_fonts
-        seg[0] == "cache" && sub == listOf("track_art") -> R.string.storage_dir_track_art
-        seg[0] == "cache" && sub == listOf("track_art", "c") -> R.string.storage_dir_track_art_images
+        seg[0] in setOf("files", "cache") && sub == listOf("track_art") -> R.string.storage_dir_track_art
+        seg[0] in setOf("files", "cache") && sub == listOf("track_art", "c") -> R.string.storage_dir_track_art_images
         seg[0] == "cache" && sub == listOf("track_art", "s") -> R.string.storage_dir_track_art_index
         seg[0] == "cache" && sub == listOf("image_cache") -> R.string.storage_dir_image_cache
         seg[0] == "cache" && sub == listOf("remote_media") -> R.string.storage_dir_remote_media

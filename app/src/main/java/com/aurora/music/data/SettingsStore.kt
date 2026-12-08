@@ -376,6 +376,7 @@ class SettingsStore(private val context: Context) {
         val EEXPORT_THREADS = intPreferencesKey("eexport_threads")
         val EEXPORT_ROOT = longPreferencesKey("eexport_root")
         val EEXPORT_OVERWRITE = booleanPreferencesKey("eexport_overwrite")
+        val DOWNLOAD_REMOTE_ARTWORK = booleanPreferencesKey("download_remote_artwork")
         val CACHE_POLICIES = stringPreferencesKey("cache_policies")
     }
 
@@ -1473,6 +1474,14 @@ class SettingsStore(private val context: Context) {
     suspend fun setEexportRoot(v: Long) = context.dataStore.edit { it[Keys.EEXPORT_ROOT] = v }
     suspend fun setEexportOverwrite(v: Boolean) = context.dataStore.edit { it[Keys.EEXPORT_OVERWRITE] = v }
 
+    val downloadRemoteArtwork: Flow<Boolean> = context.dataStore.data.map {
+        it[Keys.DOWNLOAD_REMOTE_ARTWORK] ?: false
+    }.distinctUntilChanged()
+
+    suspend fun setDownloadRemoteArtwork(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.DOWNLOAD_REMOTE_ARTWORK] = enabled }
+    }
+
     private data class CachePolicyDto(val maxMb: Int = 0, val maxAgeDays: Int = 0)
 
     val cachePolicies: Flow<Map<CacheCategory, CachePolicy>> = context.dataStore.data.map { p ->
@@ -1488,7 +1497,7 @@ class SettingsStore(private val context: Context) {
         CacheCategory.entries.associateWith { cat ->
             val dto = parsed[cat.id]
             if (dto == null) cat.defaultPolicy()
-            else CachePolicy(dto.maxMb.coerceAtLeast(0), dto.maxAgeDays.coerceAtLeast(0))
+            else CachePolicy(dto.maxMb.coerceAtLeast(0), dto.maxAgeDays.coerceAtLeast(-1))
         }
     }.distinctUntilChanged()
 
@@ -1503,7 +1512,7 @@ class SettingsStore(private val context: Context) {
                     gson.fromJson<MutableMap<String, CachePolicyDto>>(raw, type) ?: mutableMapOf()
                 }.getOrDefault(mutableMapOf())
             }
-            map[category.id] = CachePolicyDto(policy.maxMb.coerceAtLeast(0), policy.maxAgeDays.coerceAtLeast(0))
+            map[category.id] = CachePolicyDto(policy.maxMb.coerceAtLeast(0), policy.maxAgeDays.coerceAtLeast(-1))
             p[Keys.CACHE_POLICIES] = gson.toJson(map)
         }
     }

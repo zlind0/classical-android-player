@@ -75,6 +75,9 @@ class LocalLibraryHttpProvider(
                 startMs = it.clipStartMs,
                 endMs = it.clipEndMs,
                 mediaId = mediaIdOf(it),
+                artMd5 = if (mediaIdOf(it).isBlank()) {
+                    TrackArtworkCache.embeddedMd5(appContext, servedArtworkUri(it))
+                } else null,
             )
         }
         val ebookList = ebooks.distinctBy { it.path }.filter { it.path.isNotBlank() }.map {
@@ -162,6 +165,9 @@ class LocalLibraryHttpProvider(
                 startMs = it.clipStartMs,
                 endMs = it.clipEndMs,
                 mediaId = mediaIdOf(it),
+                artMd5 = if (mediaIdOf(it).isBlank()) {
+                    TrackArtworkCache.embeddedMd5(appContext, servedArtworkUri(it))
+                } else null,
             )
         }
         val ebookList = ebooks.distinctBy { it.path }.filter { it.path.isNotBlank() }.map {
@@ -235,7 +241,7 @@ class LocalLibraryHttpProvider(
         music.forEach {
             mix(it.id); mix(it.title); mix(it.artist); mix(it.album); mix(it.path)
             mix(it.durationSec.toLong()); mix(it.trackNumber.toLong())
-            mix(it.startMs); mix(it.endMs); mix(it.mediaId)
+            mix(it.startMs); mix(it.endMs); mix(it.mediaId); mix(it.artMd5)
             mix(if (it.mergeTitles) "1" else "0")
         }
         mix(roots.size.toLong())
@@ -389,9 +395,11 @@ class LocalLibraryHttpProvider(
         }
     }
 
+    private fun servedArtworkUri(song: Song): String =
+        TrackArtworkCache.cachedSync(appContext, song).ifBlank { song.artworkUrl }
+
     private fun sendArtForSong(out: OutputStream, song: Song) {
-        val uri = runCatching { TrackArtworkCache.cachedSync(appContext, song) }.getOrNull().orEmpty()
-            .ifBlank { song.artworkUrl }
+        val uri = servedArtworkUri(song)
         if (uri.isBlank()) {
             val resolved = runCatching { runBlocking { TrackArtworkCache.resolve(appContext, song) } }.getOrNull()
             if (resolved.isNullOrBlank()) sendDefaultArt(out) else sendImageUri(out, resolved)

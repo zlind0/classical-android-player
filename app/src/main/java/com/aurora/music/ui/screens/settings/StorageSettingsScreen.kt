@@ -77,6 +77,8 @@ import com.aurora.music.ui.ios5.Ios5SettingsPage
 import com.aurora.music.ui.ios5.Ios5SmallButton
 import com.aurora.music.ui.ios5.Ios5StaticText
 import com.aurora.music.ui.ios5.ios5FootNote
+import com.aurora.music.ui.ios5.Ios5SwitchRow
+import com.aurora.music.ui.ios5.Ios5Group
 import com.aurora.music.ui.ios5.ios5Section
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -84,7 +86,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val SIZE_PRESETS_MB = listOf(64, 128, 256, 512, 1024, 2048, 0)
-private val PERIOD_PRESETS_DAYS = listOf(1, 7, 14, 30, 90, 0)
+private val PERIOD_PRESETS_DAYS = listOf(-1, 1, 7, 14, 30, 90, 0)
 
 @Composable
 fun StorageSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
@@ -95,6 +97,8 @@ fun StorageSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
     val remoteDownloads by container.remoteDownloads.records.collectAsStateWithLifecycle()
     val remoteBytes = remember(remoteDownloads) { container.remoteDownloads.totalBytes() }
 
+    val downloadRemoteArtwork by container.settingsStore.downloadRemoteArtwork
+        .collectAsStateWithLifecycle(initialValue = false)
     val cachePolicies by container.settingsStore.cachePolicies.collectAsStateWithLifecycle(
         initialValue = CacheCategory.entries.associateWith { it.defaultPolicy() },
     )
@@ -358,6 +362,17 @@ fun StorageSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
                     onClick = {
                         container.remoteDownloads.clearAll()
                         storageScanGen++
+                    },
+                )
+            }
+        }
+        item {
+            Ios5Group(Modifier.padding(horizontal = 12.dp)) {
+                Ios5SwitchRow(
+                    title = stringResource(R.string.storage_download_remote_artwork),
+                    checked = downloadRemoteArtwork,
+                    onCheckedChange = { enabled ->
+                        scope.launch { container.settingsStore.setDownloadRemoteArtwork(enabled) }
                     },
                 )
             }
@@ -862,7 +877,8 @@ private fun formatLimitMb(mb: Int): String = when {
 
 @Composable
 private fun formatPeriodDays(days: Int): String = when {
-    days <= 0 -> stringResource(R.string.storage_cache_never)
+    days < 0 -> stringResource(R.string.storage_cache_never)
+    days == 0 -> stringResource(R.string.storage_cache_forever)
     else -> stringResource(R.string.storage_cache_days_fmt, days)
 }
 
@@ -873,7 +889,6 @@ private fun categoryTitleRes(cat: CacheCategory): Int = when (cat) {
     CacheCategory.RANDOM_FEED -> R.string.cache_cat_random_feed_title
     CacheCategory.EBOOK_PARSE -> R.string.cache_cat_ebook_parse_title
     CacheCategory.IMAGE_AND_ART -> R.string.cache_cat_image_art_title
-    CacheCategory.EMBEDDED_ART -> R.string.cache_cat_embedded_art_title
     CacheCategory.AIRPLAY_ART -> R.string.cache_cat_airplay_art_title
     CacheCategory.SUBTITLES_AND_AI -> R.string.cache_cat_subtitles_ai_title
     CacheCategory.LLM_COMPILE -> R.string.cache_cat_llm_compile_title
@@ -887,7 +902,6 @@ private fun categoryDescRes(cat: CacheCategory): Int = when (cat) {
     CacheCategory.RANDOM_FEED -> R.string.cache_cat_random_feed_desc
     CacheCategory.EBOOK_PARSE -> R.string.cache_cat_ebook_parse_desc
     CacheCategory.IMAGE_AND_ART -> R.string.cache_cat_image_art_desc
-    CacheCategory.EMBEDDED_ART -> R.string.cache_cat_embedded_art_desc
     CacheCategory.AIRPLAY_ART -> R.string.cache_cat_airplay_art_desc
     CacheCategory.SUBTITLES_AND_AI -> R.string.cache_cat_subtitles_ai_desc
     CacheCategory.LLM_COMPILE -> R.string.cache_cat_llm_compile_desc
