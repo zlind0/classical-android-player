@@ -4,8 +4,10 @@ import com.aurora.music.data.remote.ChatMessage
 import com.aurora.music.model.Song
 import com.google.gson.Gson
 import com.google.gson.JsonArray
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import java.util.Locale
 import kotlin.random.Random
 
 const val MAX_INTRO_MOVEMENTS: Int = 100
@@ -67,7 +69,82 @@ data class EncodedIntroRequest(
 data class ParsedIntroResponse(
     val composition: String?,
     val movements: Map<String, String>,
+    val sections: List<IntroSection> = emptyList(),
 )
+
+data class IntroSection(val type: String, val keyword: String?, val text: String)
+
+fun ParsedIntroResponse.requireCompositionSections(): List<IntroSection> {
+    val types = sections.map { it.type }.toSet()
+    require(types.containsAll(listOf("era", "composer", "work_series"))) {
+        "模型未返回完整的时代背景、作曲家和作品系列介绍"
+    }
+    return sections
+}
+
+data class IntroTopic(val type: String, val keyword: String, val scope: String = "")
+
+const val DEFAULT_INTRO_REPEAT_INTERVAL_MINUTES = 30
+val INTRO_REPEAT_INTERVAL_OPTIONS = listOf(0, 10, 30, 60, 120, 300, 1800)
+
+fun resolveIntroRepeatIntervalMinutes(value: Int?): Int =
+    value?.takeIf { it in INTRO_REPEAT_INTERVAL_OPTIONS } ?: DEFAULT_INTRO_REPEAT_INTERVAL_MINUTES
+
+fun shouldPlayIntroSection(
+    lastPlayedMs: Long?,
+    nowMs: Long,
+    intervalMinutes: Int,
+): Boolean = lastPlayedMs == null || nowMs - lastPlayedMs >= intervalMinutes * 60_000L
+
+fun IntroSection.topic(composer: String?, workScope: String): IntroTopic = when {
+    keyword == null -> IntroTopic(type, "", workScope)
+    type == "work_series" -> IntroTopic(type, keyword, composer ?: workScope)
+    else -> IntroTopic(type, keyword)
+}
+
+fun List<IntroSection>.introComposer(): String? =
+    firstOrNull { it.type == "composer" }?.keyword?.substringBefore(',')
+
+fun encodeIntroSections(sections: List<IntroSection>): String {
+    val items = JsonArray()
+    for (section in sections) {
+        items.add(JsonObject().apply {
+            addProperty("type", section.type)
+            addProperty("keyword", section.keyword)
+            addProperty("text", section.text)
+        })
+    }
+    return introJsonGson.toJson(items)
+}
+
+fun decodeIntroSections(value: String?): List<IntroSection> {
+    if (value.isNullOrBlank() || !value.trimStart().startsWith("[")) return emptyList()
+    return runCatching { parseIntroSections(JsonParser.parseString(value)) }.getOrDefault(emptyList())
+}
+
+private fun parseIntroSections(value: JsonElement?): List<IntroSection> {
+    if (value?.isJsonArray != true) return emptyList()
+    return value.asJsonArray.mapNotNull { element ->
+        if (!element.isJsonObject) return@mapNotNull null
+        val item = element.asJsonObject
+        val type = item.stringOrNull("type")?.trim()?.lowercase(Locale.ROOT)
+            ?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+        val text = item.stringOrNull("text")?.let(::sanitizeIntroText)
+            ?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+        val keyword = item.stringOrNull("keyword")?.trim()?.takeIf { it.isNotEmpty() }
+        IntroSection(type, normalizeIntroKeyword(type, keyword), text)
+    }
+}
+
+private fun normalizeIntroKeyword(type: String, keyword: String?): String? {
+    val normalized = keyword?.lowercase(Locale.ROOT)?.replace(Regex("\\s+"), " ") ?: return null
+    if (type == "work_series") return normalized.replace(Regex("\\bno\\.\\s*(?=\\d)"), "no.")
+    if (type != "era" && type != "composer") return normalized
+    val name = normalized.substringBefore(',').trim()
+    val number = normalized.substringAfter(',', "").trim().toIntOrNull()
+        ?.takeIf { it >= 0 } ?: return null
+    return name.takeIf { it.isNotEmpty() }?.let { "$it,${number / 10 * 10}" }
+}
 
 enum class SongIntroRingState { NONE, SPINNING, SOLID }
 
@@ -191,7 +268,7 @@ const val DEFAULT_SONG_INTRO_OUTPUT_SPEC: String = """你是一位专业古典�
 7. 可以缩短字数的场景：你对该乐章不熟悉；该乐章经常被演奏，大家都非常熟悉。可以增加字数的场景：该乐章中含有典故、歌剧故事等。"""
 
 /** 第二段：作品（单曲或套曲总述）专用提示词。 */
-const val DEFAULT_SONG_INTRO_COMPOSITION_PROMPT: String = """最开始用中文讲一下这首曲子是谁的什么作品，各个成分注意用逗号分隔，不要组成长句。然后花少量篇幅交代作者的生活背景，接着主要讲曲子的创作背景、和音乐本身，不要出现特定乐章的描述。控制在 80 到 300 字。"""
+const val DEFAULT_SONG_INTRO_COMPOSITION_PROMPT: String = """围绕作品的创作背景和音乐特点撰写，每段可独立朗读。作品系列段可从作品中文名起笔。有可靠的背景故事时详讲，避免复述作曲家生平或介绍特定乐章。"""
 
 /** 第三段：套曲中单个乐章专用提示词。 */
 const val DEFAULT_SONG_INTRO_MOVEMENT_PROMPT: String = """格式严格控制为[<乐章序号（如有）>，<乐章标题>。<乐章简介>]。不要重复作品和作曲家背景。如有“第x乐章”“第x变奏”“第x幕第x节”等序号，则需要说明。然后直接`用中文翻译一下这个乐章的标题`，这一部分不需要任何的修饰和说明。然后重点讲乐章中含有的故事（如有），如果是歌剧选段，则讲述该段落的大致情节。如果都没有，则花少量篇幅讲该乐章本身的配器、动机、节奏和听感变化。每个乐章 20 到 60 字。不要介绍其他乐章。"""
@@ -215,6 +292,14 @@ fun buildIntroJsonSystemPrompt(
     if (hasMovements) {
         movementPrompt.trim().takeIf { it.isNotEmpty() }?.let { sections.add("### 乐章导赏要求\n$it") }
     }
+    if (needComposition) {
+        sections.add("""### 分段要求（优先于前面的写作提示）
+按以下顺序输出三个可独立朗读的中文段落。每项各一次，正文开头无需重复曲名。
+- era（约 50 字）：介绍与作品创作相关的时代背景。keyword 使用“国家英文名,创作年代”，以创作年份向下取整到十年，例如 Germany,1720。
+- composer（约 50 字）：介绍作曲家在创作此作品时所处的人生阶段。keyword 使用“最常见的简短英文名,创作时年龄”，年龄向下取整到十岁，例如 bach,30。
+- work_series（50 到 200 字）：介绍作品或所属系列。有可靠背景故事时可展开。keyword 使用最简洁的英文通称，尽量去掉调式。No. 后不留空格。若属于一组有共同名称的作品，使用系列共同名（例如 French Suites），省略子作品编号。独立作品保留用于识别的编号（例如 Symphony No.5、Goldberg Variations）。
+年份、年龄或名称无法可靠确定时，keyword 用 null，正文只使用可靠的信息。关键词仅用于去重，禁止写进朗读正文。""")
+    }
     sections.add(buildIntroJsonFormatSpec(hasMovements, needComposition))
     return sections.joinToString("\n\n")
 }
@@ -222,18 +307,17 @@ fun buildIntroJsonSystemPrompt(
 /** 只描述 JSON 结构，内容要求由上面三段提示词负责。 */
 private fun buildIntroJsonFormatSpec(hasMovements: Boolean, needComposition: Boolean): String {
     val rules = ArrayList<String>(4)
-    if (!hasMovements) {
-        rules.add("只输出一个合法 JSON 对象，格式为：`{\"composition\": \"导赏正文\"}`。")
-    } else if (needComposition) {
-        rules.add("只输出一个合法 JSON 对象，格式为：`{\"composition\": \"整部作品的总述\", \"movements\": {\"<4位id>\": \"该乐章的导赏\"}}`。")
-        rules.add("`composition` 写整部作品的总述，`movements` 写各个乐章的导赏。")
-    } else {
-        rules.add("`need_composition` 为 false，只需输出一个合法 JSON 对象：`{\"movements\": {\"<4位id>\": \"该乐章的导赏\"}}`。")
+    val fields = buildList {
+        if (needComposition) add(
+            """"composition":[{"type":"era","keyword":"Germany,1720","text":"时代背景正文"},{"type":"composer","keyword":"bach,30","text":"作曲家正文"},{"type":"work_series","keyword":"French Suites","text":"作品系列正文"}]""",
+        )
+        if (hasMovements) add(""""movements":{"<4位id>":"乐章正文"}""")
     }
+    rules.add("只输出一个合法 JSON 对象，格式为：`{${fields.joinToString(",")}}`。")
     if (hasMovements) {
         rules.add("`movements` 必须按输入的每一个 `id` 一一对应输出，key 严格使用输入里的 4 位 id，不得增删或改写。")
     }
-    rules.add("禁止使用 Markdown 代码块（如 ```json）或在 JSON 前后添加任何解释文字；JSON 字符串值内部必须严格遵守纯文本 TTS 规范。")
+    rules.add("禁止使用 Markdown 代码块（如 ```json）或在 JSON 前后添加任何解释文字；各段的朗读正文必须严格遵守纯文本 TTS 规范。")
     return buildString {
         append("### 输出格式规范（必须严格遵守）\n")
         append("用户输入是一段 JSON，包含 `composition`（含 title/artist/album/composer/albumartist）")
@@ -273,6 +357,7 @@ fun parseIntroJsonResponse(raw: String): ParsedIntroResponse {
         ?.let(::sanitizeIntroText)
         ?.takeIf { it.isNotEmpty() }
 
+    val sections = parseIntroSections(obj.get("composition"))
     val movements = LinkedHashMap<String, String>()
     val movEl = obj.get("movements")
     if (movEl != null && movEl.isJsonObject) {
@@ -299,28 +384,12 @@ fun parseIntroJsonResponse(raw: String): ParsedIntroResponse {
         }
     }
 
-    require(compText != null || movements.isNotEmpty()) { "回包里没有可用介绍内容" }
-    return ParsedIntroResponse(composition = compText, movements = movements)
+    require(compText != null || sections.isNotEmpty() || movements.isNotEmpty()) { "回包里没有可用介绍内容" }
+    return ParsedIntroResponse(composition = compText, movements = movements, sections = sections)
 }
 
 private fun JsonObject.stringOrNull(name: String): String? =
     get(name)?.takeIf { !it.isJsonNull && it.isJsonPrimitive }?.let { runCatching { it.asString }.getOrNull() }
-
-/** 拼装本次实际朗读文本：首次进作品播 composition + movement；后续乐章仅播 movement。 */
-fun composePlaybackText(
-    compositionText: String?,
-    movementText: String?,
-    includeComposition: Boolean,
-): String {
-    val move = movementText?.trim().orEmpty()
-    if (!includeComposition) return move
-    val comp = compositionText?.trim().orEmpty()
-    return when {
-        comp.isEmpty() -> move
-        move.isEmpty() -> comp
-        else -> "$comp\n$move"
-    }
-}
 
 /** 手动切歌但不立即介绍时：停留在同一部大作品则保留 activeKey，否则清空。 */
 fun updateActiveCompositionOnManualSkip(

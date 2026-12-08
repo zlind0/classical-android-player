@@ -35,6 +35,47 @@ class SettingsBackupTest {
     }
 
     @Test
+    fun songIntroPromptRestorePreservesCustomTextAndClearsItForDefaults() {
+        val key = stringPreferencesKey("intro_llm_composition_prompt")
+        val source = mutablePreferencesOf()
+        val destination = mutablePreferencesOf(key to "后来改写的提示词")
+        val gson = Gson()
+        val defaults = gson.fromJson(gson.toJson(source.toBackup()), PrefsBackup::class.java)
+
+        val custom = "讲解创作缘由，使用简短句子。"
+        source[key] = custom
+        val customized = gson.fromJson(gson.toJson(source.toBackup()), PrefsBackup::class.java)
+        destination.restoreBackup(customized, replace = true)
+        assertEquals(custom, destination[key])
+
+        destination.restoreBackup(defaults, replace = true)
+        assertNull(destination[key])
+    }
+
+    @Test
+    fun introRepeatIntervalRoundTripsExplicitChoicesAndDefault() {
+        val key = intPreferencesKey("intro_repeat_interval_minutes")
+        val gson = Gson()
+        val source = mutablePreferencesOf()
+        val destination = mutablePreferencesOf(key to 120)
+        val defaults = gson.fromJson(gson.toJson(source.toBackup()), PrefsBackup::class.java)
+
+        for (minutes in INTRO_REPEAT_INTERVAL_OPTIONS) {
+            source[key] = minutes
+            val snapshot = gson.fromJson(gson.toJson(source.toBackup()), PrefsBackup::class.java)
+            destination[key] = if (minutes == 0) 120 else 0
+            destination.restoreBackup(snapshot, replace = true)
+            assertEquals(minutes, resolveIntroRepeatIntervalMinutes(destination[key]))
+        }
+        destination.restoreBackup(defaults, replace = true)
+        assertEquals(30, resolveIntroRepeatIntervalMinutes(destination[key]))
+
+        destination[key] = 300
+        destination.restoreBackup(defaults, replace = false)
+        assertEquals(300, resolveIntroRepeatIntervalMinutes(destination[key]))
+    }
+
+    @Test
     fun legacyBackupKeepsSettingsAbsentFromItsSnapshot() {
         val crossfade = intPreferencesKey("crossfade_sec")
         val sonic = booleanPreferencesKey("sonic_auto_analyze")

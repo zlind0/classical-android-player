@@ -3,6 +3,7 @@ package com.aurora.music.data
 import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.SystemClock
 import com.aurora.music.data.llm.LlmGenerationPrefs
 import com.aurora.music.data.llm.LlmModelStore
 import com.aurora.music.data.llm.service.LlmClient as LocalLlmClient
@@ -81,6 +82,7 @@ data class SongIntroPrefs(
     val cacheEnabled: Boolean = true,
     val autoIntroOnManualSkip: Boolean = true,
     val prefetchLeadSec: Int = 60,
+    val repeatIntervalMinutes: Int = DEFAULT_INTRO_REPEAT_INTERVAL_MINUTES,
     val coldStartMode: IntroColdStartMode = IntroColdStartMode.PLAY_THEN_INTRO,
 )
 
@@ -159,12 +161,10 @@ class SongIntroController(
     private var activePrep: PreparedIntro? = null
     private var activeRequestStarting: Boolean = false
 
-    /** 已经播报过详细作品解说的作品键；持久化后重启仍能识别，避免重复播报。 */
-    private var announcedCompositions: Set<MajorKey> = emptySet()
-    private val compositionStateReady = CompletableDeferred<Unit>()
+    private val topicLastPlayedMs = mutableMapOf<IntroTopic, Long>()
     private var compositionVersion: Long = 0L
     private var sessionCompositionKey: MajorKey? = null
-    private val sessionCompositionIntros = HashMap<String, String>()
+    private val sessionCompositionIntros = HashMap<String, List<IntroSection>>()
     private val sessionMovementIntros = HashMap<String, String>()
     private var groupUpdateJob: Job? = null
     private var prepared: PreparedIntro? = null
@@ -174,16 +174,6 @@ class SongIntroController(
     private var nextCacheCheckSeq: Long = 0L
 
     init {
-        // 从磁盘恢复“已播报详细作品解说”的作品集合，避免应用重启后整部作品重新解说。
-        scope.launch {
-            try {
-                announcedCompositions = runCatching {
-                    store.introAnnouncedCompositions.first()
-                }.getOrDefault(emptySet())
-            } finally {
-                compositionStateReady.complete(Unit)
-            }
-        }
         // 常开模式持久化：重启后仍按上次的状态工作，否则设置里的自动介绍开关会静默失效。
         scope.launch {
             store.introAlwaysOn.collect { on ->
@@ -291,6 +281,8 @@ class SongIntroController(
 
     // ---- 预准备容器：支持后台 JSON 生成 + TTS 预热，切歌时无缝交接给朗读消费者 ----
 
+    private data class IntroSentence(val text: String, val topic: IntroTopic?)
+
     private inner class PreparedIntro(
         val song: Song,
         val compositionVersion: Long,
@@ -298,15 +290,16 @@ class SongIntroController(
         initialRequesting: Boolean = false,
     ) {
         private val lock = Any()
-        private val emittedSentences = ArrayList<String>()
+        private val emittedSentences = ArrayList<IntroSentence>()
         private var finished = false
-        private var consumerChannel: Channel<String>? = null
+        private var consumerChannel: Channel<IntroSentence>? = null
         private val warmChannel = Channel<String>(Channel.UNLIMITED)
+
+        var repeatIntervalMinutes = DEFAULT_INTRO_REPEAT_INTERVAL_MINUTES
 
         @Volatile var requesting: Boolean = initialRequesting
 
         val fullText = StringBuilder()
-        var commitCompositionKey: MajorKey? = null
         var modelLabel: String = ""
         // 先用歌曲标题占位：若在生成请求前就被取消，日志也能记下是哪首，便于排查
         var userInput: String = song.title.trim()
@@ -332,15 +325,19 @@ class SongIntroController(
             }
         }
 
-        fun emitSentence(sentence: String) {
+        fun emitSentence(sentence: String, topic: IntroTopic? = null) {
             if (sentence.isEmpty()) return
             synchronized(lock) {
-                emittedSentences.add(sentence)
+                val item = IntroSentence(sentence, topic)
+                emittedSentences.add(item)
                 fullText.append(sentence)
                 val consumer = consumerChannel
                 if (consumer != null) {
-                    consumer.trySend(sentence)
-                } else if (warmTts) {
+                    consumer.trySend(item)
+                } else if (warmTts && (topic == null || shouldPlayIntroSection(
+                        topicLastPlayedMs[topic], SystemClock.elapsedRealtime(), repeatIntervalMinutes,
+                    ))
+                ) {
                     warmChannel.trySend(sentence)
                 }
             }
@@ -358,12 +355,12 @@ class SongIntroController(
             scope.launch { onPreparedFinished(this@PreparedIntro) }
         }
 
-        fun attachConsumer(): Channel<String> {
+        fun attachConsumer(): Channel<IntroSentence> {
             warmJob?.cancel()
             warmJob = null
             warmChannel.close()
             return synchronized(lock) {
-                val ch = Channel<String>(Channel.UNLIMITED)
+                val ch = Channel<IntroSentence>(Channel.UNLIMITED)
                 for (s in emittedSentences) ch.trySend(s)
                 if (finished) ch.close()
                 consumerChannel = ch
@@ -467,7 +464,6 @@ class SongIntroController(
      */
     suspend fun hasCachedIntroFor(song: Song): Boolean {
         if (song.id.isBlank()) return false
-        compositionStateReady.await()
         val prefs = runCatching { store.songIntroPrefs.first() }.getOrNull() ?: return false
         val rawGroup = if (prefs.briefMinorIntro) {
             runCatching { majorGroupResolver?.invoke(song) }.getOrNull()
@@ -480,18 +476,11 @@ class SongIntroController(
             null
         }
         if (group == null) {
-            val key = song.title.trim()
-            if (key.isEmpty() || !prefs.cacheEnabled) return false
-            val cached = withContext(Dispatchers.IO) {
-                runCatching { cache?.get(key, IntroKind.DETAILED) }.getOrNull()
-            }
-            return !cached.isNullOrBlank()
+            return readCompositionCache(song.title, prefs.cacheEnabled).isNotEmpty()
         }
-        val majorKey = group.majorKey
-        val includeComposition = majorKey !in announcedCompositions
-        val comp = lookupCompositionCache(group.majorTitle, majorKey, prefs.cacheEnabled)
-        val move = lookupMovementCache(group.currentMinor.song.title, majorKey, prefs.cacheEnabled)
-        return (!includeComposition || !comp.isNullOrBlank()) && !move.isNullOrBlank()
+        val comp = lookupCompositionCache(group.majorTitle, group.majorKey, prefs.cacheEnabled)
+        val move = lookupMovementCache(group.currentMinor.song.title, group.majorKey, prefs.cacheEnabled)
+        return comp.isNotEmpty() && !move.isNullOrBlank()
     }
 
     fun clearPrefetch() {
@@ -784,7 +773,7 @@ class SongIntroController(
     /** 清空介绍缓存时调用：已播报记录一并重置，让作品详细解说可以重新播报。 */
     fun onIntroCacheCleared() {
         clearPrefetch()
-        announcedCompositions = emptySet()
+        topicLastPlayedMs.clear()
         clearSessionRamCache()
         compositionVersion++
         refreshNextSongCache()
@@ -852,8 +841,8 @@ class SongIntroController(
     }
 
     private suspend fun produceIntro(prep: PreparedIntro) {
-        compositionStateReady.await()
         val prefs = store.songIntroPrefs.first()
+        prep.repeatIntervalMinutes = prefs.repeatIntervalMinutes
         val task = store.aiTaskPrefs(AiTaskId.SONG_INTRO).first()
         val configs = store.onlineLlmConfigs.first()
         val mm = store.multimodalPrefs.first()
@@ -885,7 +874,12 @@ class SongIntroController(
         }
         prep.startWarmWorker { prep.ttsPrefs ?: resolvedTtsPrefs }
 
-        suspend fun callLlmJson(systemPrompt: String, userJson: String): String {
+        suspend fun callLlmJson(
+            systemPrompt: String,
+            userJson: String,
+            needComposition: Boolean,
+            currentMovementId: String? = null,
+        ): ParsedIntroResponse {
             val messages = listOf(
                 ChatMessage("system", systemPrompt),
                 ChatMessage("user", userJson),
@@ -921,24 +915,33 @@ class SongIntroController(
                 )
             }
 
+            suspend fun parseResponse(generate: suspend () -> String): ParsedIntroResponse {
+                val parsed = parseIntroJsonResponse(generate())
+                if (needComposition) parsed.requireCompositionSections()
+                require(currentMovementId == null || currentMovementId in parsed.movements) {
+                    "模型未返回当前乐章的介绍"
+                }
+                return parsed
+            }
+
             suspend fun withFallback(
                 primary: suspend () -> String,
                 fallback: suspend () -> String,
-            ): String = try {
-                primary()
+            ): ParsedIntroResponse = try {
+                parseResponse(primary)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Throwable) {
-                fallback()
+                parseResponse(fallback)
             }
 
             return withContext(Dispatchers.IO) {
                 if (task.preferOnline && onlineEnabled) {
-                    if (!localEnabled) runOnline() else withFallback(::runOnline, ::runLocal)
+                    if (!localEnabled) parseResponse(::runOnline) else withFallback(::runOnline, ::runLocal)
                 } else if (localEnabled) {
-                    if (!onlineEnabled) runLocal() else withFallback(::runLocal, ::runOnline)
+                    if (!onlineEnabled) parseResponse(::runLocal) else withFallback(::runLocal, ::runOnline)
                 } else {
-                    runOnline()
+                    parseResponse(::runOnline)
                 }
             }
         }
@@ -956,18 +959,12 @@ class SongIntroController(
             }
 
             if (group == null) {
-                // 单曲（无 movement）：统一走只含 composition 的 JSON，读写 DETAILED 缓存
                 val cacheKey = prep.song.title.trim()
-                val cached = if (prefs.cacheEnabled && cacheKey.isNotEmpty()) {
-                    withContext(Dispatchers.IO) { runCatching { cache?.get(cacheKey, IntroKind.DETAILED) }.getOrNull() }
-                } else {
-                    null
-                }
-                if (!cached.isNullOrBlank()) {
+                val cached = readCompositionCache(cacheKey, prefs.cacheEnabled)
+                if (cached.isNotEmpty()) {
                     prep.modelLabel = "缓存"
                     prep.userInput = cacheKey
-                    prep.commitCompositionKey = null
-                    for (s in splitSentencesForTts(cached)) prep.emitSentence(s)
+                    emitComposition(prep, cached, prep.song.id)
                     prep.finish(null)
                     return
                 }
@@ -996,33 +993,32 @@ class SongIntroController(
                 prep.userInput = encoded.userJson
                 prep.modelLabel = baseModel
 
-                val raw = callLlmJson(sysPrompt, encoded.userJson)
-                val parsed = parseIntroJsonResponse(raw)
-                val text = parsed.composition?.takeIf { it.isNotBlank() }
-                    ?: throw IllegalStateException("模型未返回作品介绍")
+                val parsed = callLlmJson(sysPrompt, encoded.userJson, needComposition = true)
+                val sections = parsed.sections
                 if (prefs.cacheEnabled && cacheKey.isNotEmpty()) {
                     withContext(Dispatchers.IO) {
-                        runCatching { cache?.put(cacheKey, IntroKind.DETAILED, text, baseModel) }
+                        val entry = SongIntroCacheDb.Entry(
+                            cacheKey, IntroKind.DETAILED, encodeIntroSections(sections), baseModel,
+                        )
+                        runCatching { cache?.putRequest(cacheKey, listOf(entry)) }
                     }
                 }
-                prep.commitCompositionKey = null
-                for (s in splitSentencesForTts(text)) prep.emitSentence(s)
+                emitComposition(prep, sections, prep.song.id)
                 prep.finish(null)
                 return
             }
 
             // 套曲（composition + movements）：一次 JSON 请求全部生成，各自入 DETAILED / BRIEF 缓存
             val majorKey = group.majorKey
-            val includeComposition = (majorKey !in announcedCompositions)
 
-            var compText = lookupCompositionCache(group.majorTitle, majorKey, prefs.cacheEnabled)
+            var compositionSections = lookupCompositionCache(group.majorTitle, majorKey, prefs.cacheEnabled)
             val moveTexts = HashMap<Int, String>(group.items.size)
             for ((idx, entry) in group.items.withIndex()) {
                 val m = lookupMovementCache(entry.song.title, majorKey, prefs.cacheEnabled)
                 if (!m.isNullOrBlank()) moveTexts[idx] = m
             }
 
-            val needComp = includeComposition && compText.isNullOrBlank()
+            val needComp = compositionSections.isEmpty()
             val needCurrentMove = moveTexts[group.currentIndex].isNullOrBlank()
             val missingIndices = if (needComp || needCurrentMove) {
                 group.items.indices.filter { moveTexts[it].isNullOrBlank() }
@@ -1049,22 +1045,28 @@ class SongIntroController(
                     needComposition = needComp,
                 )
                 prep.userInput = encoded.userJson
-                prep.modelLabel = baseModel + if (includeComposition) " · 作品+乐章" else " · 乐章"
+                prep.modelLabel = baseModel + if (needComp) " · 作品+乐章" else " · 乐章"
 
-                val raw = callLlmJson(sysPrompt, encoded.userJson)
-                val parsed = parseIntroJsonResponse(raw)
+                val parsed = callLlmJson(
+                    sysPrompt,
+                    encoded.userJson,
+                    needComposition = needComp,
+                    currentMovementId = encoded.idToMovementIndex.entries
+                        .firstOrNull { it.value == group.currentIndex }?.key,
+                )
 
                 if (sessionCompositionKey != majorKey) {
                     clearSessionRamCache()
                     sessionCompositionKey = majorKey
                 }
-                if (!parsed.composition.isNullOrBlank()) {
-                    compText = parsed.composition
-                    sessionCompositionIntros[group.majorTitle.trim()] = parsed.composition
+                val cacheEntries = mutableListOf<SongIntroCacheDb.Entry>()
+                if (needComp) {
+                    compositionSections = parsed.sections
+                    sessionCompositionIntros[group.majorTitle.trim()] = compositionSections
                     if (prefs.cacheEnabled) {
-                        withContext(Dispatchers.IO) {
-                            runCatching { cache?.put(group.majorTitle, IntroKind.DETAILED, parsed.composition, baseModel) }
-                        }
+                        cacheEntries += SongIntroCacheDb.Entry(
+                            group.majorTitle, IntroKind.DETAILED, encodeIntroSections(compositionSections), baseModel,
+                        )
                     }
                 }
                 for ((id, text) in parsed.movements) {
@@ -1073,30 +1075,27 @@ class SongIntroController(
                     moveTexts[idx] = text
                     sessionMovementIntros[entry.song.title.trim()] = text
                     if (prefs.cacheEnabled) {
-                        withContext(Dispatchers.IO) {
-                            runCatching { cache?.put(entry.song.title, IntroKind.BRIEF, text, baseModel) }
-                        }
+                        cacheEntries += SongIntroCacheDb.Entry(
+                            entry.song.title, IntroKind.BRIEF, text, baseModel,
+                            movementTitle = entry.minorTitle,
+                            movementIndex = idx,
+                        )
+                    }
+                }
+                if (cacheEntries.isNotEmpty()) {
+                    withContext(Dispatchers.IO) {
+                        runCatching { cache?.putRequest(group.majorTitle, cacheEntries) }
                     }
                 }
             } else {
-                prep.userInput = if (includeComposition) {
-                    "${group.majorTitle}\n${group.currentMinor.minorTitle}"
-                } else {
-                    group.currentMinor.song.title
-                }
-                prep.modelLabel = if (includeComposition) "缓存 · 作品+乐章" else "缓存 · 乐章"
+                prep.userInput = group.currentMinor.song.title
+                prep.modelLabel = "缓存 · 作品+乐章"
             }
 
-            val finalText = composePlaybackText(
-                compositionText = compText,
-                movementText = moveTexts[group.currentIndex],
-                includeComposition = includeComposition,
-            )
-            if (finalText.isBlank()) {
-                throw IllegalStateException("模型未返回当前乐章的介绍")
-            }
-            prep.commitCompositionKey = majorKey
-            for (s in splitSentencesForTts(finalText)) prep.emitSentence(s)
+            val movement = moveTexts[group.currentIndex]
+                ?: throw IllegalStateException("模型未返回当前乐章的介绍")
+            emitComposition(prep, compositionSections, majorKey.encodeForStore())
+            for (sentence in splitSentencesForTts(movement)) prep.emitSentence(sentence)
             prep.finish(null)
         } catch (ce: CancellationException) {
             throw ce
@@ -1105,19 +1104,31 @@ class SongIntroController(
         }
     }
 
+    private fun emitComposition(prep: PreparedIntro, sections: List<IntroSection>, workScope: String) {
+        val composer = sections.introComposer()
+        for (section in sections.distinctBy { it.topic(composer, workScope) }) {
+            val topic = section.topic(composer, workScope)
+            for (sentence in splitSentencesForTts(section.text)) prep.emitSentence(sentence, topic)
+        }
+    }
+
     private suspend fun lookupCompositionCache(
         majorTitle: String,
         majorKey: MajorKey,
         cacheEnabled: Boolean,
-    ): String? {
-        val k = majorTitle.trim()
-        if (k.isEmpty()) return null
+    ): List<IntroSection> {
+        val key = majorTitle.trim()
         if (sessionCompositionKey == majorKey) {
-            sessionCompositionIntros[k]?.takeIf { it.isNotBlank() }?.let { return it }
+            sessionCompositionIntros[key]?.let { return it }
         }
-        if (!cacheEnabled) return null
+        return readCompositionCache(key, cacheEnabled)
+    }
+
+    private suspend fun readCompositionCache(title: String, cacheEnabled: Boolean): List<IntroSection> {
+        if (!cacheEnabled || title.isBlank()) return emptyList()
         return withContext(Dispatchers.IO) {
-            runCatching { cache?.get(k, IntroKind.DETAILED) }.getOrNull()
+            runCatching { decodeIntroSections(cache?.get(title, IntroKind.DETAILED)) }
+                .getOrDefault(emptyList())
         }
     }
 
@@ -1214,9 +1225,15 @@ class SongIntroController(
 
         val sentences = prep.attachConsumer()
         var spoken = 0
+        var skippedSection = false
+        val playedTopics = mutableSetOf<IntroTopic>()
+        val failedTopics = mutableSetOf<IntroTopic>()
+        val topicDecisions = mutableMapOf<IntroTopic, Boolean>()
+        val introVersion = compositionVersion
         val spokenText = StringBuilder()
 
         try {
+            val repeatIntervalMinutes = store.songIntroPrefs.first().repeatIntervalMinutes
             val stream = tts.openStream(TtsOwner.INTRO)
             try {
                 if (prelude.isNotEmpty() || waitHint != null) {
@@ -1233,7 +1250,16 @@ class SongIntroController(
                         stream.append(waitHint, ttsPrefs)
                     }
                 }
-                for (s in sentences) {
+                for ((s, topic) in sentences) {
+                    val shouldPlay = topic == null || topicDecisions.getOrPut(topic) {
+                        shouldPlayIntroSection(
+                            topicLastPlayedMs[topic], SystemClock.elapsedRealtime(), repeatIntervalMinutes,
+                        )
+                    }
+                    if (!shouldPlay) {
+                        skippedSection = true
+                        continue
+                    }
                     if (!isSpeakable(s)) {
                         spokenText.append(s)
                         continue
@@ -1243,7 +1269,12 @@ class SongIntroController(
                     val ttsPrefs = prep.ttsPrefs ?: tts.resolvePrefs().first
                     spokenText.append(s)
                     val res = stream.append(s, ttsPrefs)
-                    if (res.totalMs > 0) spoken++
+                    if (res.totalMs > 0) {
+                        spoken++
+                        if (topic != null) playedTopics.add(topic)
+                    } else if (topic != null) {
+                        failedTopics.add(topic)
+                    }
                 }
                 prep.producerDone.await()
                 prep.configMissingMessage?.let { msg ->
@@ -1254,19 +1285,15 @@ class SongIntroController(
                 if (!stream.isAlive()) throw CancellationException()
                 prep.error?.let { throw it }
 
-                val finalText = prep.fullText.toString().ifBlank { spokenText.toString() }
-                if (spoken == 0 && prep.error == null) {
+                val finalText = spokenText.toString()
+                if (introVersion == compositionVersion) {
+                    val finishedAtMs = SystemClock.elapsedRealtime()
+                    val oldestUsefulMs = finishedAtMs - INTRO_REPEAT_INTERVAL_OPTIONS.last() * 60_000L
+                    topicLastPlayedMs.values.removeAll { it <= oldestUsefulMs }
+                    for (topic in playedTopics - failedTopics) topicLastPlayedMs[topic] = finishedAtMs
+                }
+                if (spoken == 0 && (!skippedSection || finalText.isNotBlank())) {
                     _events.emit("没能生成介绍，请稍后重试")
-                } else if (finalText.isNotBlank()) {
-                    val nextKey = prep.commitCompositionKey
-                    if (nextKey == null) {
-                        clearActiveCompositionState()
-                    } else if (nextKey !in announcedCompositions) {
-                        announcedCompositions = announcedCompositions + nextKey
-                        scope.launch { runCatching { store.markIntroCompositionAnnounced(nextKey) } }
-                        compositionVersion++
-                        refreshNextSongCache()
-                    }
                 }
                 runCatching {
                     log?.add(
@@ -1285,7 +1312,7 @@ class SongIntroController(
         } catch (ce: CancellationException) {
             prep.cancel()
             // 中断也留一条记录：必须切到 NonCancellable，否则挂起写入会立刻再抛 CancellationException
-            val recordedText = prep.fullText.toString().ifBlank { spokenText.toString() }
+            val recordedText = spokenText.toString()
             if (prep.userInput.isNotBlank() || recordedText.isNotEmpty()) {
                 withContext(NonCancellable) {
                     runCatching {

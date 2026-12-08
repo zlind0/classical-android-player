@@ -4,12 +4,14 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
@@ -18,7 +20,7 @@ import kotlinx.coroutines.launch
  * 按曲目标题（trim 后）与介绍类型（detailed / brief）联合主键存储：
  * 同一首曲子的「详细介绍」和「过渡式简略介绍」互不覆盖。
  */
-class SongIntroCacheDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 1) {
+class SongIntroCacheDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 2) {
 
     data class CacheStats(
         val detailed: Int = 0,
@@ -32,7 +34,11 @@ class SongIntroCacheDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, nu
         val kind: IntroKind,
         val content: String,
         val model: String,
-        val updatedMs: Long,
+        val updatedMs: Long = 0,
+        val requestId: String? = null,
+        val requestTitle: String? = null,
+        val movementTitle: String? = null,
+        val movementIndex: Int? = null,
     )
 
     /** 局域网合并结果：只统计真正新写入的条目。 */
@@ -43,6 +49,9 @@ class SongIntroCacheDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, nu
 
     private val _stats = MutableStateFlow(CacheStats())
     val stats: StateFlow<CacheStats> = _stats.asStateFlow()
+
+    private val _revision = MutableStateFlow(0L)
+    val revision = _revision.asStateFlow()
 
     init {
         scope.launch { refreshStats() }
@@ -57,13 +66,24 @@ class SongIntroCacheDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, nu
                 content    TEXT NOT NULL,
                 model      TEXT NOT NULL DEFAULT '',
                 updated_ms INTEGER NOT NULL,
+                request_id TEXT,
+                request_title TEXT,
+                movement_title TEXT,
+                movement_index INTEGER,
                 PRIMARY KEY (title, kind)
             )
             """.trimIndent(),
         )
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE song_intros ADD COLUMN request_id TEXT")
+            db.execSQL("ALTER TABLE song_intros ADD COLUMN request_title TEXT")
+            db.execSQL("ALTER TABLE song_intros ADD COLUMN movement_title TEXT")
+            db.execSQL("ALTER TABLE song_intros ADD COLUMN movement_index INTEGER")
+        }
+    }
 
     fun normalizeTitleKey(title: String): String = title.trim()
 
@@ -78,79 +98,63 @@ class SongIntroCacheDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, nu
         }
     }
 
-    fun put(title: String, kind: IntroKind, content: String, model: String = "") {
-        val key = normalizeTitleKey(title)
-        val text = content.trim()
-        if (key.isEmpty() || text.isEmpty()) return
-        synchronized(writeLock) {
-            val values = ContentValues().apply {
-                put("title", key)
-                put("kind", kind.dbValue)
-                put("content", text)
-                put("model", model)
-                put("updated_ms", System.currentTimeMillis())
-            }
-            writableDatabase.insertWithOnConflict(
-                "song_intros",
-                null,
-                values,
-                SQLiteDatabase.CONFLICT_REPLACE,
-            )
-        }
-        refreshStats()
+    fun putRequest(title: String, entries: List<Entry>) {
+        val requestId = UUID.randomUUID().toString()
+        writeEntries(
+            entries.map { it.copy(requestId = requestId, requestTitle = title) },
+            SQLiteDatabase.CONFLICT_REPLACE,
+        )
     }
 
-    /**
-     * 把对端的介绍条目并入本机。同一标题 + 类型永远保留本机内容，
-     * 只补本机没有的条目，避免同步把用户听过的旧解说覆盖掉。
-     */
-    fun mergeFromPeer(entries: List<Entry>): MergeResult {
-        if (entries.isEmpty()) return MergeResult()
-        var added = 0
+    /** 同一标题和类型保留本机内容，只补本机缺失的缓存。 */
+    fun mergeFromPeer(entries: List<Entry>): MergeResult =
+        MergeResult(writeEntries(entries, SQLiteDatabase.CONFLICT_IGNORE))
+
+    private fun writeEntries(entries: List<Entry>, conflict: Int): Int {
+        if (entries.isEmpty()) return 0
+        var written = 0
         synchronized(writeLock) {
             val db = writableDatabase
             db.beginTransaction()
             try {
-                val stmt = db.compileStatement(
-                    "INSERT OR IGNORE INTO song_intros(title, kind, content, model, updated_ms) " +
-                        "VALUES (?, ?, ?, ?, ?)",
-                )
-                try {
-                    val now = System.currentTimeMillis()
-                    entries.forEach { entry ->
-                        val key = normalizeTitleKey(entry.title)
-                        val text = entry.content.trim()
-                        if (key.isEmpty() || text.isEmpty()) return@forEach
-                        stmt.bindString(1, key)
-                        stmt.bindString(2, entry.kind.dbValue)
-                        stmt.bindString(3, text)
-                        stmt.bindString(4, entry.model)
-                        stmt.bindLong(5, entry.updatedMs.takeIf { it > 0L } ?: now)
-                        if (stmt.executeInsert() != -1L) added++
+                val now = System.currentTimeMillis()
+                for (entry in entries) {
+                    val key = normalizeTitleKey(entry.title)
+                    val text = entry.content.trim()
+                    if (key.isEmpty() || text.isEmpty()) continue
+                    val values = ContentValues().apply {
+                        put("title", key)
+                        put("kind", entry.kind.dbValue)
+                        put("content", text)
+                        put("model", entry.model)
+                        put("updated_ms", entry.updatedMs.takeIf { it > 0L } ?: now)
+                        put("request_id", entry.requestId)
+                        put("request_title", entry.requestTitle)
+                        put("movement_title", entry.movementTitle)
+                        put("movement_index", entry.movementIndex)
                     }
-                } finally {
-                    stmt.close()
+                    if (db.insertWithOnConflict("song_intros", null, values, conflict) != -1L) written++
                 }
                 db.setTransactionSuccessful()
             } finally {
                 db.endTransaction()
             }
         }
-        if (added > 0) refreshStats()
-        return MergeResult(added)
+        if (written > 0) notifyChanged()
+        return written
     }
 
     fun clearAll() {
         synchronized(writeLock) {
             writableDatabase.delete("song_intros", null, null)
         }
-        _stats.value = CacheStats()
+        notifyChanged()
     }
 
     fun all(): List<Entry> {
         val out = ArrayList<Entry>()
         readableDatabase.rawQuery(
-            "SELECT title, kind, content, model, updated_ms FROM song_intros " +
+            "SELECT title, kind, content, model, updated_ms, request_id, request_title, movement_title, movement_index FROM song_intros " +
                 "ORDER BY updated_ms DESC, title COLLATE NOCASE",
             null,
         ).use { c ->
@@ -166,6 +170,10 @@ class SongIntroCacheDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, nu
                     content = c.getString(2),
                     model = c.getString(3),
                     updatedMs = c.getLong(4),
+                    requestId = c.getString(5),
+                    requestTitle = c.getString(6),
+                    movementTitle = c.getString(7),
+                    movementIndex = if (c.isNull(8)) null else c.getInt(8),
                 )
             }
         }
@@ -188,7 +196,7 @@ class SongIntroCacheDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, nu
                 arrayOf(key, kind.dbValue),
             )
         }
-        refreshStats()
+        notifyChanged()
     }
 
     fun delete(title: String, kind: IntroKind) {
@@ -201,7 +209,7 @@ class SongIntroCacheDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, nu
                 arrayOf(key, kind.dbValue),
             )
         }
-        refreshStats()
+        notifyChanged()
     }
 
     fun counts(): CacheStats {
@@ -219,6 +227,11 @@ class SongIntroCacheDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, nu
             }
         }
         return CacheStats(detailed = detailed, brief = brief)
+    }
+
+    private fun notifyChanged() {
+        refreshStats()
+        _revision.update { it + 1 }
     }
 
     fun refreshStats() {

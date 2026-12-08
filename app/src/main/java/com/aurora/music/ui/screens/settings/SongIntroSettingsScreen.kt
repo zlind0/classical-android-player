@@ -1,23 +1,35 @@
 package com.aurora.music.ui.screens.settings
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aurora.music.AuroraApplication
 import com.aurora.music.data.AppContainer
+import com.aurora.music.data.INTRO_REPEAT_INTERVAL_OPTIONS
 import com.aurora.music.data.IntroColdStartMode
 import com.aurora.music.data.SongIntroCacheDb
 import com.aurora.music.data.SongIntroPrefs
 import com.aurora.music.data.UnifiedTtsPrefs
 import com.aurora.music.ui.ios5.Ios5ActionRow
+import com.aurora.music.ui.ios5.Ios5Dialog
+import com.aurora.music.ui.ios5.Ios5Group
 import com.aurora.music.ui.ios5.Ios5CellDivider
 import com.aurora.music.ui.ios5.Ios5CheckRow
 import com.aurora.music.ui.ios5.Ios5NavRow
@@ -125,9 +137,36 @@ internal fun LazyListScope.songIntroEnhancedSections(
 ) {
     val store = container.settingsStore
     ios5Section("连播与乐章") {
+        var choosingInterval by remember { mutableStateOf(false) }
+        Ios5NavRow(
+            title = "重复讲解避免间隔",
+            subtitle = introRepeatIntervalLabel(prefs.repeatIntervalMinutes),
+            onClick = { choosingInterval = true },
+        )
+        if (choosingInterval) {
+            Ios5Dialog(onDismiss = { choosingInterval = false }) {
+                Ios5Group(Modifier.padding(horizontal = 16.dp).width(280.dp)) {
+                    Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+                        Ios5StaticText("重复讲解避免间隔")
+                        INTRO_REPEAT_INTERVAL_OPTIONS.forEach { minutes ->
+                            Ios5CellDivider()
+                            Ios5CheckRow(
+                                title = introRepeatIntervalLabel(minutes),
+                                checked = prefs.repeatIntervalMinutes == minutes,
+                                onClick = {
+                                    choosingInterval = false
+                                    scope.launch { store.setIntroRepeatIntervalMinutes(minutes) }
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Ios5CellDivider()
         Ios5SwitchRow(
             title = "大曲目中小乐章简略介绍",
-            subtitle = "大曲目按作品与乐章一次生成：首次播作品+乐章，后续仅播乐章",
+            subtitle = "合并曲目生成作品分段与乐章讲解，间隔内跳过重复的作品分段",
             checked = prefs.briefMinorIntro,
             onCheckedChange = { scope.launch { store.setIntroBriefMinor(it) } },
         )
@@ -202,3 +241,6 @@ internal fun LazyListScope.songIntroEnhancedSections(
         )
     }
 }
+
+private fun introRepeatIntervalLabel(minutes: Int): String =
+    if (minutes == 0) "0 分钟（允许重复）" else "$minutes 分钟"

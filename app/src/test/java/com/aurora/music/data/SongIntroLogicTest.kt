@@ -141,15 +141,53 @@ class SongIntroLogicTest {
     }
 
     @Test
-    fun composePlaybackText_handlesFirstAndSubsequentMovements() {
-        assertEquals(
-            "作品介绍。\n第一乐章介绍。",
-            composePlaybackText("作品介绍。", "第一乐章介绍。", includeComposition = true),
+    fun compositionSectionsRoundTripAndDeduplicateAcrossWorks() {
+        val parsed = parseIntroJsonResponse(
+            """
+            {
+              "composition": [
+                {"type":"era","keyword":" Germany, 1723 ","text":"时代背景。"},
+                {"type":"composer","keyword":"Bach,38","text":"作曲家介绍。"},
+                {"type":"work_series","keyword":"French Suites","text":"法国组曲介绍。"},
+                {"type":"instrument","keyword":"harpsichord","text":"乐器介绍。"}
+              ],
+              "movements":{"abcd":"乐章介绍。"}
+            }
+            """.trimIndent(),
         )
-        assertEquals(
-            "第二乐章介绍。",
-            composePlaybackText("作品介绍。", "第二乐章介绍。", includeComposition = false),
-        )
+        val sections = parsed.requireCompositionSections()
+        val composer = sections.introComposer()
+        assertEquals("bach", composer)
+        assertEquals("germany,1720", sections[0].keyword)
+        assertEquals("bach,30", sections[1].keyword)
+        assertEquals("乐章介绍。", parsed.movements["abcd"])
+        assertEquals(sections, decodeIntroSections(encodeIntroSections(sections)))
+        assertTrue(decodeIntroSections("旧版作品介绍。").isEmpty())
+
+        val heard = sections.map { it.topic(composer, "French Suite No.4") }.associateWith { 0L }
+        assertTrue(sections.none { shouldPlayIntroSection(heard[it.topic(composer, "French Suite No.5")], 0L, 30) })
+        assertTrue(shouldPlayIntroSection(heard[sections[2].copy(keyword = "goldberg variations").topic(composer, "BWV 988")], 0L, 30))
+        assertTrue(shouldPlayIntroSection(heard[sections[1].copy(keyword = "bach,50").topic(composer, "BWV 988")], 0L, 30))
+    }
+
+    @Test
+    fun repeatIntervalExpiresAtBoundaryAndZeroAllowsImmediateReplay() {
+        val playedAt = 60_000L
+        for (minutes in INTRO_REPEAT_INTERVAL_OPTIONS.filter { it > 0 }) {
+            val eligibleAt = playedAt + minutes * 60_000L
+            assertFalse(shouldPlayIntroSection(playedAt, eligibleAt - 1, minutes))
+            assertTrue(shouldPlayIntroSection(playedAt, eligibleAt, minutes))
+        }
+        assertTrue(shouldPlayIntroSection(playedAt, playedAt, 0))
+        assertTrue(shouldPlayIntroSection(null, playedAt, 1800))
+    }
+
+    @Test
+    fun seriesTitlesAreScopedByComposerAndMissingKeywordsByWork() {
+        val series = IntroSection("work_series", "symphony no.5", "作品介绍。")
+        assertTrue(series.topic("beethoven", "one") != series.topic("mahler", "two"))
+        val unknown = IntroSection("era", null, "时代介绍。")
+        assertTrue(unknown.topic(null, "two") != unknown.topic(null, "one"))
     }
 
     @Test

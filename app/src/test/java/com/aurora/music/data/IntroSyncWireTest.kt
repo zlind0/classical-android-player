@@ -45,6 +45,27 @@ class IntroSyncWireTest {
     }
 
     @Test
+    fun structuredIntroSyncIncludesReadableTextForOlderPeers() {
+        val sections = listOf(IntroSection("work_series", "french suites", "法国组曲介绍。"))
+        val composition = SongIntroCacheDb.Entry(
+            "French Suite No. 4", IntroKind.DETAILED, encodeIntroSections(sections), "model",
+            requestId = "request-1", requestTitle = "French Suite No. 4",
+        )
+        val movement = SongIntroCacheDb.Entry(
+            "French Suite No. 4: Allemande", IntroKind.BRIEF, "第一乐章介绍。", "model",
+            requestId = "request-1", requestTitle = "French Suite No. 4",
+            movementTitle = "Allemande", movementIndex = 0,
+        )
+        val wire = listOf(composition, movement).map(IntroSyncWire::fromEntry)
+        assertEquals("法国组曲介绍。", wire.first().content)
+
+        val payload = IntroSyncWire.parsePayload(IntroSyncWire.entriesJson("dev", wire))!!
+        val restored = IntroSyncWire.toEntries(payload)
+        assertEquals(sections, decodeIntroSections(restored.first().content))
+        assertEquals(listOf(composition, movement), restored)
+    }
+
+    @Test
     fun toEntriesSkipsBlankAndUnknownKind() {
         val json = IntroSyncWire.entriesJson(
             deviceId = "dev",

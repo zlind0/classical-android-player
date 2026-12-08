@@ -324,6 +324,7 @@ class SettingsStore(private val context: Context) {
         val INTRO_ALWAYS_ON = booleanPreferencesKey("intro_always_on")
         val INTRO_COLD_START_MODE = stringPreferencesKey("intro_cold_start_mode")
         val INTRO_ANNOUNCED_COMPOSITIONS = stringSetPreferencesKey("intro_announced_compositions")
+        val INTRO_REPEAT_INTERVAL_MINUTES = intPreferencesKey("intro_repeat_interval_minutes")
         val INTRO_PREFETCH_LEAD_SEC = intPreferencesKey("intro_prefetch_lead_sec")
         val EBOOK_DUCK_OTHERS = booleanPreferencesKey("ebook_duck_others")
         val EBOOK_MUSIC_LEVEL = floatPreferencesKey("ebook_music_level")
@@ -849,6 +850,7 @@ class SettingsStore(private val context: Context) {
             briefMinorIntro = p[Keys.INTRO_BRIEF_MINOR] ?: true,
             cacheEnabled = p[Keys.INTRO_CACHE_ENABLED] ?: true,
             autoIntroOnManualSkip = p[Keys.INTRO_AUTO_ON_MANUAL_SKIP] ?: true,
+            repeatIntervalMinutes = resolveIntroRepeatIntervalMinutes(p[Keys.INTRO_REPEAT_INTERVAL_MINUTES]),
             prefetchLeadSec = (p[Keys.INTRO_PREFETCH_LEAD_SEC] ?: 60).coerceIn(15, 120),
             coldStartMode = IntroColdStartMode.fromDbValue(p[Keys.INTRO_COLD_START_MODE]),
         )
@@ -932,6 +934,9 @@ class SettingsStore(private val context: Context) {
         it.remove(Keys.INTRO_ANNOUNCED_COMPOSITIONS)
     }
     suspend fun setIntroAlwaysOn(v: Boolean) = context.dataStore.edit { it[Keys.INTRO_ALWAYS_ON] = v }
+    suspend fun setIntroRepeatIntervalMinutes(minutes: Int) = context.dataStore.edit {
+        it[Keys.INTRO_REPEAT_INTERVAL_MINUTES] = resolveIntroRepeatIntervalMinutes(minutes)
+    }
     suspend fun setIntroPrefetchLeadSec(v: Int) = context.dataStore.edit {
         it[Keys.INTRO_PREFETCH_LEAD_SEC] = v.coerceIn(15, 120)
     }

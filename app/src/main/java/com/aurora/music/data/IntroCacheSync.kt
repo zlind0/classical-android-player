@@ -47,6 +47,11 @@ data class IntroSyncEntry(
     @SerializedName("k") val kind: String = "",
     @SerializedName("c") val content: String = "",
     @SerializedName("m") val model: String = "",
+    @SerializedName("s") val sections: String? = null,
+    @SerializedName("ri") val requestId: String? = null,
+    @SerializedName("rt") val requestTitle: String? = null,
+    @SerializedName("mt") val movementTitle: String? = null,
+    @SerializedName("mi") val movementIndex: Int? = null,
 )
 
 /** `GET /intro/all` 的全量响应。 */
@@ -99,6 +104,23 @@ object IntroSyncWire {
         return payload
     }
 
+    fun fromEntry(entry: SongIntroCacheDb.Entry): IntroSyncEntry {
+        val sections = if (entry.kind == IntroKind.DETAILED) decodeIntroSections(entry.content) else emptyList()
+        val structured = sections.isNotEmpty()
+        return IntroSyncEntry(
+            title = entry.title,
+            kind = entry.kind.dbValue,
+            // 老版本仍会直接朗读 content。新版从可选字段恢复段落和关键词。
+            content = if (structured) sections.joinToString("\n") { it.text } else entry.content,
+            model = entry.model,
+            sections = entry.content.takeIf { structured },
+            requestId = entry.requestId,
+            requestTitle = entry.requestTitle,
+            movementTitle = entry.movementTitle,
+            movementIndex = entry.movementIndex,
+        )
+    }
+
     /** 转成数据库条目；丢掉空字段和无法识别的类型。 */
     fun toEntries(payload: IntroSyncPayload): List<SongIntroCacheDb.Entry> {
         return payload.entries
@@ -113,9 +135,14 @@ object IntroSyncWire {
                 SongIntroCacheDb.Entry(
                     title = entry.title,
                     kind = kind,
-                    content = entry.content,
+                    content = entry.sections?.takeIf {
+                        kind == IntroKind.DETAILED && decodeIntroSections(it).isNotEmpty()
+                    } ?: entry.content,
                     model = entry.model,
-                    updatedMs = 0L,
+                    requestId = entry.requestId,
+                    requestTitle = entry.requestTitle,
+                    movementTitle = entry.movementTitle,
+                    movementIndex = entry.movementIndex,
                 )
             }
             .toList()
@@ -230,14 +257,7 @@ class IntroCacheSync(
     override fun introEntriesJson(): String? {
         if (!enabled) return null
         val entries = runCatching { db.all() }.getOrDefault(emptyList())
-            .map {
-                IntroSyncEntry(
-                    title = it.title,
-                    kind = it.kind.dbValue,
-                    content = it.content,
-                    model = it.model,
-                )
-            }
+            .map(IntroSyncWire::fromEntry)
         return IntroSyncWire.entriesJson(identity.id, entries)
     }
 
