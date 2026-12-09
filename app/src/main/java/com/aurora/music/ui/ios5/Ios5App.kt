@@ -893,7 +893,7 @@ fun Ios5App() {
             buttonBottom = navBottom + if (landscape) (60.dp - Ios5Dimens.TabHeight) / 2 else 0.dp,
             tabVisible = !tabCovered && (landscape || flip < .5f),
             launch = openSiri,
-        ) { lift ->
+        ) { lift, idleMicrophone ->
         Box(
             Modifier.fillMaxSize().graphicsLayer { translationY = -lift.toPx() }.background(Color.Black),
         ) {
@@ -1814,6 +1814,7 @@ fun Ios5App() {
                 }
                 }
             }
+            if (showTabBar) idleMicrophone()
             } // 内容 Box 结束
             } // ContentFace 内容面函数结束
 
@@ -2123,6 +2124,7 @@ fun Ios5App() {
                     }
                     } // BoxWithConstraints（右栏宽自适应）结束
                 }
+                idleMicrophone()
             } else {
                 ContentFace(flip, true, true)
 

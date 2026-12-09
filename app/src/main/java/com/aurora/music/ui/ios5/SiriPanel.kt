@@ -43,6 +43,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -149,6 +150,8 @@ private fun SiriOrb(
     session: SiriSession,
     state: SiriState,
     modifier: Modifier,
+    scale: State<Float>,
+    idleShade: State<Float>,
     onClick: () -> Unit,
 ) {
     val level by session.level.collectAsStateWithLifecycle()
@@ -156,16 +159,6 @@ private fun SiriOrb(
         targetValue = level,
         animationSpec = tween(90),
         label = "microphone level",
-    )
-    val scale = animateFloatAsState(
-        targetValue = if (state.visible) 1.12f else 1f,
-        animationSpec = tween(220),
-        label = "Siri activation",
-    )
-    val idleShade = animateFloatAsState(
-        targetValue = if (state.visible) 0f else .30f,
-        animationSpec = tween(220),
-        label = "Siri idle shade",
     )
     val angle = if (state.phase == SiriPhase.THINKING) {
         rememberInfiniteTransition(label = "Siri thinking").animateFloat(
@@ -315,7 +308,7 @@ internal fun SiriLayer(
     buttonBottom: Dp,
     tabVisible: Boolean,
     launch: () -> Unit,
-    content: @Composable (Dp) -> Unit,
+    content: @Composable (lift: Dp, idleMicrophone: @Composable () -> Unit) -> Unit,
 ) {
     val state by session.state.collectAsStateWithLifecycle()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -336,8 +329,31 @@ internal fun SiriLayer(
         label = "Siri panel lift",
     )
     val shade by animateFloatAsState(if (state.visible) .27f else 0f, tween(280), label = "Siri backdrop")
-    content(lift)
-    if (state.visible || lift > 0.dp) {
+    val scale = animateFloatAsState(
+        targetValue = if (state.visible) 1.12f else 1f,
+        animationSpec = tween(220),
+        label = "Siri activation",
+    )
+    val idleShade = animateFloatAsState(
+        targetValue = if (state.visible) 0f else .30f,
+        animationSpec = tween(220),
+        label = "Siri idle shade",
+    )
+    val panelShowing = state.visible || lift > 0.dp
+    @Composable
+    fun Microphone() {
+        Box(
+            Modifier.fillMaxWidth().height(screenHeight)
+                .padding(end = trailingWidth, bottom = buttonBottom),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            SiriOrb(session, state, Modifier, scale, idleShade, onClick = launch)
+        }
+    }
+    content(lift) {
+        if (tabVisible && !panelShowing) Microphone()
+    }
+    if (panelShowing) {
         val panelHeight = (lift + navBottom).coerceAtMost(screenHeight)
         Box(Modifier.fillMaxWidth().height(screenHeight)) {
             Box(
@@ -354,15 +370,7 @@ internal fun SiriLayer(
                 onTranscriptHeightChanged = { transcriptHeight = it },
             )
         }
-    }
-    if (tabVisible || state.visible || lift > 0.dp) {
-        Box(
-            Modifier.fillMaxWidth().height(screenHeight)
-                .padding(end = trailingWidth, bottom = buttonBottom),
-            contentAlignment = Alignment.BottomCenter,
-        ) {
-            SiriOrb(session, state, Modifier, onClick = launch)
-        }
+        Microphone()
     }
     if (state.visible) BackHandler(onBack = session::close)
 }
