@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -36,6 +37,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -61,6 +64,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -69,6 +73,8 @@ import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -97,20 +103,22 @@ internal fun siriMicrophoneAction(session: SiriSession): () -> Unit {
     }
     if (dialog != 0) {
         val openSettings = dialog == 2
-        AlertDialog(
-            onDismissRequest = { dialog = 0 },
-            title = { Text("Siri 麦克风权限") },
-            text = { Text("允许使用麦克风后，Siri 才能听到你的请求。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    dialog = 0
-                    if (openSettings) context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.fromParts("package", context.packageName, null)))
-                    else request.launch(permission)
-                }) { Text(if (openSettings) "打开设置" else "继续") }
-            },
-            dismissButton = { TextButton(onClick = { dialog = 0 }) { Text("取消") } },
-        )
+        ScaledListText {
+            AlertDialog(
+                onDismissRequest = { dialog = 0 },
+                title = { Text("Siri 麦克风权限") },
+                text = { Text("允许使用麦克风后，Siri 才能听到你的请求。") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        dialog = 0
+                        if (openSettings) context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", context.packageName, null)))
+                        else request.launch(permission)
+                    }) { Text(if (openSettings) "打开设置" else "继续") }
+                },
+                dismissButton = { TextButton(onClick = { dialog = 0 }) { Text("取消") } },
+            )
+        }
     }
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner, session) {
@@ -366,6 +374,7 @@ private fun SiriTranscript(
     modifier: Modifier,
     onTranscriptHeightChanged: (Int) -> Unit,
 ) {
+    val scale = LocalListTextScale.current
     val scroll = rememberScrollState()
     LaunchedEffect(state.lines.size, fullScreen) {
         // If content is still being measured, wait for the actual scroll range.
@@ -392,20 +401,114 @@ private fun SiriTranscript(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (state.lines.isEmpty() && state.visible) {
-                Text("想听点什么？", color = Color.White, fontSize = 20.sp)
+                Text("想听点什么？", color = Color.White, fontSize = 20.sp * scale)
             }
             for (line in state.lines) {
-                Text(
-                    line.text,
-                    color = when {
-                        line.activity -> Color(0xFFAAA4AE)
-                        line.user -> Color(0xFFD9C3F4)
-                        else -> Color.White
-                    },
-                    fontSize = if (line.activity) 12.sp else 17.sp,
-                    modifier = Modifier.align(if (line.user) Alignment.End else Alignment.Start),
-                )
+                if (line.user) {
+                    Box(
+                        Modifier.align(Alignment.End).fillMaxWidth(.84f),
+                        contentAlignment = Alignment.CenterEnd,
+                    ) {
+                        SiriUserBubble(line.text, scale)
+                    }
+                } else {
+                    Text(
+                        line.text,
+                        color = if (line.activity) Color(0xFFAAA4AE) else Color.White,
+                        fontSize = (if (line.activity) 12.sp else 17.sp) * scale,
+                        lineHeight = (if (line.activity) 16.sp else 21.sp) * scale,
+                    )
+                }
             }
         }
     }
+}
+
+@Composable
+private fun SiriUserBubble(text: String, scale: Float) {
+    val outlineInset = .75.dp
+    val tailWidth = 7.dp
+    val shadowInset = 1.5.dp
+    val lineHeight = 20.sp * scale
+    val density = LocalDensity.current
+    val contentPadding = with(density) { (lineHeight / 4f).toDp() }
+    // The visible glyphs of the iOS 5 font sit below the center of its line box.
+    val glyphOffset = with(density) { (2.sp * scale).toDp() }
+    Text(
+        text,
+        color = Color.Black,
+        fontFamily = Ios5Sans,
+        fontSize = 17.sp * scale,
+        lineHeight = lineHeight,
+        style = LocalTextStyle.current.copy(
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
+            lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both),
+        ),
+        modifier = Modifier
+            .drawWithCache {
+                val left = outlineInset.toPx()
+                val top = outlineInset.toPx()
+                val right = size.width - tailWidth.toPx()
+                val bottom = size.height - shadowInset.toPx()
+                val height = bottom - top
+                val radius = minOf(13.dp.toPx(), height / 2f, (right - left) / 2f)
+                val tailTip = size.width - outlineInset.toPx()
+                val tailBase = right - radius * .51f
+                val outline = Path().apply {
+                    moveTo(left + radius, top)
+                    lineTo(right - radius, top)
+                    cubicTo(right - radius * .45f, top, right, top + radius * .45f, right, top + radius)
+                    lineTo(right, bottom - radius * .88f)
+                    cubicTo(right, bottom - radius * .48f, right + 1.5.dp.toPx(), bottom - .9.dp.toPx(), tailTip, bottom)
+                    cubicTo(tailTip - 3.dp.toPx(), bottom, tailBase + 1.dp.toPx(), bottom - .65.dp.toPx(),
+                        tailBase, bottom - 1.4.dp.toPx())
+                    cubicTo(tailBase - 2.dp.toPx(), bottom, right - radius, bottom, right - radius - 1.dp.toPx(), bottom)
+                    lineTo(left + radius, bottom)
+                    cubicTo(left + radius * .45f, bottom, left, bottom - radius * .45f, left, bottom - radius)
+                    lineTo(left, top + radius)
+                    cubicTo(left, top + radius * .45f, left + radius * .45f, top, left + radius, top)
+                    close()
+                }
+                // Reproduce the bright upper cap, darker waist and reflected light at the lower edge.
+                val fill = Brush.verticalGradient(
+                    0f to Color(0xFFE9DFF7),
+                    .19f to Color(0xFFD3BCEE),
+                    .44f to Color(0xFFB69BDB),
+                    .58f to Color(0xFFB297D8),
+                    .80f to Color(0xFFC6AEE8),
+                    1f to Color(0xFFEADFFA),
+                    startY = top,
+                    endY = bottom,
+                )
+                val capInset = 6.dp.toPx()
+                val capTop = top + 1.dp.toPx()
+                val capHeight = minOf(14.dp.toPx(), height * .46f)
+                val gloss = Brush.verticalGradient(
+                    0f to Color(0xFFF8F1FF),
+                    .22f to Color(0xFFE9DAFA),
+                    1f to Color(0xFFD1BAEF),
+                    startY = capTop,
+                    endY = capTop + capHeight,
+                )
+                val stroke = Stroke(.9.dp.toPx())
+                onDrawBehind {
+                    translate(top = .85.dp.toPx()) {
+                        drawPath(outline, Color.Black.copy(alpha = .30f))
+                    }
+                    drawPath(outline, fill)
+                    clipPath(outline) {
+                        drawRoundRect(
+                            gloss,
+                            topLeft = Offset(left + capInset, capTop),
+                            size = Size(right - left - 2 * capInset, capHeight),
+                            cornerRadius = CornerRadius(capHeight / 2),
+                        )
+                    }
+                    drawPath(outline, Color(0xFF79648F), style = stroke)
+                }
+            }
+            .padding(start = outlineInset, top = outlineInset, end = tailWidth, bottom = shadowInset)
+            .padding(contentPadding)
+            .offset(y = -glyphOffset),
+    )
 }
