@@ -34,7 +34,7 @@ python3 ReAct-playground/playground.py ReAct-playground/nostalgiaPod-music.sqlit
 
 | 工具 | 行为 |
 | --- | --- |
-| `search(query, expand=false, limit=50, offset=0)` | 全文搜索曲目标题、作品标题、乐章名、艺术家、专辑、作曲家和流派。查询支持嵌套 AND / OR。默认将匹配到的作品各返回一次，`expand=true` 返回单曲。 |
+| `search(query, expand=false, limit=50, offset=0)` | 全文搜索曲目标题、作品标题、乐章名、艺术家、专辑、作曲家和流派。查询使用单个字符串，支持 `&`、`|` 和括号，例如 `Chopin&(Raindrop|Prelude No. 15|Op. 28 No. 15)`，其中 `&` 优先于 `|`。默认将匹配到的作品各返回一次，`expand=true` 返回单曲。 |
 | `album_entries(entry_id, before=2, after=2, expand=false, limit=50, offset=0)` | 按当前视图返回锚点及其前后条目。前后数量可独立设置，`0` 只看锚点对应的内容，`"INF"` 延伸到该侧专辑边界。两侧均为 `"INF"` 时可分页查看整张专辑。默认按作品聚合。展开作品锚点时，前后范围从其首尾乐章算起。 |
 | `composition_tracks(composition_id, limit=50, offset=0)` | 按播放顺序查看作品里的曲目和乐章名。 |
 | `speak(text)` | 给出适合口头表达的简短答复或追问。 |

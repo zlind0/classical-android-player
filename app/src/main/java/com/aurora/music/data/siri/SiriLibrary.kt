@@ -9,7 +9,6 @@ import com.aurora.music.model.Song
 import com.aurora.titlemerge.MergeInput
 import com.aurora.titlemerge.MergedRow
 import com.aurora.titlemerge.mergeTracks
-import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import java.security.SecureRandom
 import java.text.Normalizer
@@ -103,7 +102,9 @@ internal class SiriLibrary(
     }
 
     fun search(args: JsonObject): Map<String, Any?> {
-        val matches = matcher(requireNotNull(args.get("query")) { "query is required." })
+        val query = args.get("query")?.takeIf { it.isJsonPrimitive }?.asJsonPrimitive
+        require(query?.isString == true) { "query must be a string, for example Chopin&(Raindrop|Prelude No. 15)." }
+        val matches = SearchExpression(query.asString).parse()
         val expand = args.get("expand")?.asBoolean ?: false
         val entries = documents.asSequence().filter { matches(it.second) }.map { (track, _) ->
             if (expand) track else groupByTrack[track.songs.first().id] ?: track
@@ -177,20 +178,50 @@ private fun normalize(text: String): String {
     return token.findAll(value).joinToString(" ", prefix = " ", postfix = " ") { it.value }
 }
 
-private fun matcher(query: JsonElement, depth: Int = 0): SearchMatcher {
-    require(depth <= 6) { "Search expression is nested too deeply." }
-    if (query.isJsonPrimitive && query.asJsonPrimitive.isString) {
-        val phrase = normalize(query.asString)
+private class SearchExpression(query: String) {
+    private val parts = Regex("[^()|&]+|[()|&]").findAll(query.also {
+        require(it.length <= 2000) { "Search expression is too long." }
+    }).map { it.value.trim() }.filter { it.isNotEmpty() }.toList()
+    private var index = 0
+
+    fun parse(): SearchMatcher {
+        val expression = alternatives(0)
+        require(index == parts.size) { "Expected an operator or a matching parenthesis." }
+        return expression
+    }
+
+    private fun alternatives(depth: Int): SearchMatcher {
+        val options = mutableListOf(conjunction(depth))
+        while (consume("|")) options += conjunction(depth)
+        return { fields -> options.any { it(fields) } }
+    }
+
+    private fun conjunction(depth: Int): SearchMatcher {
+        val terms = mutableListOf(operand(depth))
+        while (consume("&")) terms += operand(depth)
+        return { fields -> terms.all { it(fields) } }
+    }
+
+    private fun operand(depth: Int): SearchMatcher {
+        require(depth <= 12) { "Search expression is nested too deeply." }
+        if (consume("(")) {
+            val expression = alternatives(depth + 1)
+            require(consume(")")) { "Missing closing parenthesis in query." }
+            return expression
+        }
+        val part = parts.getOrNull(index)
+        require(part != null && part !in listOf(")", "&", "|")) { "Expected a search phrase in query." }
+        index++
+        val phrase = normalize(part)
         require(phrase.isNotBlank() && phrase.length <= 202) { "Use a nonempty search phrase." }
         return { fields -> fields.any { phrase in it } }
     }
-    val obj = query.asJsonObject
-    val (operator, operands) = obj.entrySet().single()
-    require(operator == "and" || operator == "or") { "Use and/or search expressions." }
-    val terms = operands.asJsonArray
-    require(terms.size() in 1..8) { "Use 1–8 operands." }
-    val children = terms.map { matcher(it, depth + 1) }
-    return { fields -> if (operator == "and") children.all { it(fields) } else children.any { it(fields) } }
+
+    private fun consume(symbol: String): Boolean {
+        if (parts.getOrNull(index) != symbol) return false
+        index++
+        return true
+    }
 }
 
 private fun JsonObject.int(key: String, default: Int): Int = get(key)?.asString?.toInt() ?: default

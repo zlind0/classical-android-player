@@ -30,6 +30,7 @@ internal suspend fun recordSiri(
     context: Context,
     finish: () -> Boolean,
     onLevel: (Float) -> Unit,
+    onStarted: suspend () -> Unit,
 ): ByteArray = withContext(Dispatchers.IO) {
     check(ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
         PackageManager.PERMISSION_GRANTED) { "请允许 Siri 使用麦克风。" }
@@ -50,6 +51,8 @@ internal suspend fun recordSiri(
     try {
         check(recorder.state == AudioRecord.STATE_INITIALIZED) { "麦克风无法录音。" }
         recorder.startRecording()
+        check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "麦克风无法录音。" }
+        onStarted()
         while (!finish() && frames < rate * 30) {
             currentCoroutineContext().ensureActive()
             val count = recorder.read(samples, 0, samples.size)

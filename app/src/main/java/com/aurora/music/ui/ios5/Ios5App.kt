@@ -366,7 +366,7 @@ fun Ios5App() {
     val playerVM: PlayerViewModel = viewModel()
     val siriScope = rememberCoroutineScope()
     val siri = remember(container, playerVM) {
-        com.aurora.music.data.siri.SiriSession(context.applicationContext, container, siriScope) { songs, tail, queued ->
+        com.aurora.music.data.siri.SiriSession(context.applicationContext, container, siriScope, setMusicPaused = playerVM::setSiriMusicPaused) { songs, tail, queued ->
             playerVM.applySiriSelection(songs, tail, queued)
         }
     }

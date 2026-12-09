@@ -3,18 +3,19 @@ package com.aurora.music.data.siri
 import android.content.Context
 import com.aurora.music.data.AiTaskId
 import com.aurora.music.data.AiTaskPrefs
+import com.aurora.music.data.SiriToolHintMode
 import com.aurora.music.data.AppContainer
 import com.aurora.music.data.llm.LlmGenerationPrefs
 import com.aurora.music.data.remote.ChatMessage
 import com.aurora.music.model.Song
 import com.google.gson.Gson
 import com.google.gson.JsonObject
-import com.google.gson.JsonParser
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,6 +37,7 @@ internal class SiriSession(
     private val context: Context,
     private val container: AppContainer,
     private val scope: CoroutineScope,
+    private val setMusicPaused: (token: String, paused: Boolean) -> Unit,
     private val playback: suspend (List<Song>, List<Song>, Boolean) -> Boolean,
 ) {
     private val gson = Gson()
@@ -109,27 +111,42 @@ internal class SiriSession(
     private suspend fun hear(): String {
         finishRecording = false
         phase(SiriPhase.LISTENING)
-        val pcm = recordSiri(context, { finishRecording }, { _level.value = it })
-        if (pcm.isEmpty()) return ""
-        phase(SiriPhase.THINKING)
+        val pauseWhileListening = container.settingsStore.aiTaskPrefs(AiTaskId.SIRI).first().siriPauseMusicWhileListening
+        var pauseToken: String? = null
         try {
-            container.siriHistory.recording(sessionId, pcm)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            android.util.Log.w("Siri", "Cannot save recording", error)
+            val pcm = recordSiri(context, { finishRecording }, { _level.value = it }) {
+                if (pauseWhileListening) withContext(Dispatchers.Main.immediate) {
+                    val token = UUID.randomUUID().toString()
+                    pauseToken = token
+                    setMusicPaused(token, true)
+                }
+            }
+            if (pcm.isEmpty()) return ""
+            phase(SiriPhase.THINKING)
+            try {
+                container.siriHistory.recording(sessionId, pcm)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.w("Siri", "Cannot save recording", error)
+            }
+            return transcribeSiri(container, pcm)
+        } finally {
+            pauseToken?.let { token ->
+                withContext(NonCancellable + Dispatchers.Main.immediate) {
+                    setMusicPaused(token, false)
+                }
+            }
         }
-        return transcribeSiri(container, pcm)
     }
 
     private suspend fun respond(text: String): Boolean {
         val prefs = container.settingsStore.aiTaskPrefs(AiTaskId.SIRI).first()
-        if (messages.isEmpty()) {
-            val prompt = withContext(Dispatchers.IO) {
-                context.assets.open("siri_prompt.txt").bufferedReader().use { it.readText() }
-            }
-            messages += ChatMessage("system", prompt)
+        val template = withContext(Dispatchers.IO) {
+            context.assets.open("siri_prompt.txt").bufferedReader().use { it.readText() }
         }
+        val system = ChatMessage("system", siriPrompt(template, prefs.siriToolHintMode))
+        if (messages.isEmpty()) messages += system else messages[0] = system
         messages += ChatMessage("user", text)
         var searches = 0
         var answered = false
@@ -138,11 +155,17 @@ internal class SiriSession(
             phase(SiriPhase.THINKING)
             val raw = generate(prefs)
             val response = raw.substringAfterLast("</think>").trim()
-            val command = runCatching {
-                JsonParser.parseString(response.removePrefix("```json").removePrefix("```JSON").removePrefix("```")
-                    .removeSuffix("```").trim()).asJsonObject
-            }.getOrNull()
-            messages += ChatMessage("assistant", response)
+            val parsed = parseSiriCommand(response)
+            val command = parsed?.json
+            val announce = prefs.siriToolHintMode.shouldAnnounce(command)
+            messages += ChatMessage("assistant", command?.toString() ?: response)
+            val preamble = parsed?.preamble?.take(800).orEmpty()
+            if (preamble.isNotBlank()) {
+                line(preamble)
+                log("显示", preamble)
+                answered = true
+                if (announce) readAloud(preamble, prefs)
+            }
             if (command?.get("done")?.toString() == "true" && answered) return false
             val name = command?.get("action")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
             val args = command?.get("args")?.takeIf { it.isJsonObject }?.asJsonObject
@@ -153,26 +176,19 @@ internal class SiriSession(
                     "search", "album_entries", "composition_tracks" -> {
                         check(searches < prefs.maxLibrarySteps) { "Lookup budget exhausted. Answer using your observations." }
                         searches++
-                        lookup(name, args)
+                        lookup(name, args, showHint = command?.get("show_hint")?.toString() != "false")
                     }
                     "display", "speak" -> {
+                        require(name != "speak" || prefs.siriToolHintMode == SiriToolHintMode.OFF) {
+                            "Use display for text or put one short spoken sentence before the JSON command."
+                        }
                         val reply = args.get("text").asString.trim()
                         require(reply.isNotBlank() && reply.length <= if (name == "speak") 320 else 8000) {
                             "Provide a short spoken reply or use display for details."
                         }
                         line(reply)
                         answered = true
-                        if (name == "speak") {
-                            phase(SiriPhase.SPEAKING)
-                            try {
-                                playSiriSpeech(container.ttsWorker.synthSiri(reply, prefs.siriVoice, prefs.siriRate))
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (error: Exception) {
-                                line("内置语音播放失败", activity = true)
-                                log("语音", error.message.orEmpty())
-                            }
-                        }
+                        if (name == "speak") readAloud(reply, prefs)
                         mapOf("shown" to true)
                     }
                     "listen" -> {
@@ -211,14 +227,18 @@ internal class SiriSession(
         return false
     }
 
-    private suspend fun lookup(name: String, args: JsonObject): Map<String, Any?> {
+    private suspend fun lookup(
+        name: String, args: JsonObject, showHint: Boolean,
+    ): Map<String, Any?> {
         val current = library ?: SiriLibrary.load(container).also { library = it }
-        val label = when (name) {
-            "search" -> "搜索了“${searchLabel(args.get("query"))}”"
-            "album_entries" -> "浏览了专辑“${current.albumName(args)}”"
-            else -> "查看了作品的乐章"
+        if (showHint) {
+            val label = when (name) {
+                "search" -> "搜索了“${args.get("query")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()}”"
+                "album_entries" -> "浏览了专辑“${current.albumName(args)}”"
+                else -> "查看了作品的乐章"
+            }
+            line(label, activity = true)
         }
-        line(label, activity = true)
         return withContext(Dispatchers.Default) {
             when (name) {
                 "search" -> current.search(args)
@@ -228,12 +248,18 @@ internal class SiriSession(
         }
     }
 
-    private fun searchLabel(query: com.google.gson.JsonElement?): String = when {
-        query == null -> ""
-        query.isJsonPrimitive -> query.asString
-        query.isJsonArray -> query.asJsonArray.joinToString(" · ") { searchLabel(it) }
-        query.isJsonObject -> query.asJsonObject.entrySet().joinToString(" · ") { searchLabel(it.value) }
-        else -> ""
+    private suspend fun readAloud(text: String, prefs: AiTaskPrefs) {
+        phase(SiriPhase.SPEAKING)
+        try {
+            playSiriSpeech(container.ttsWorker.synthSiri(text, prefs.siriVoice, prefs.siriRate))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            line("内置语音播放失败", activity = true)
+            log("语音", error.message.orEmpty())
+        } finally {
+            if (_state.value.visible) phase(SiriPhase.THINKING)
+        }
     }
 
     private suspend fun generate(task: AiTaskPrefs): String {

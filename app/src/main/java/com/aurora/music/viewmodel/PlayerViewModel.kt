@@ -1253,6 +1253,14 @@ class PlayerViewModel(private val app: Application) : AndroidViewModel(app) {
         )
     }
 
+    internal fun setSiriMusicPaused(token: String, paused: Boolean) {
+        val action = if (paused) PlaybackService.CMD_SIRI_PAUSE_MUSIC else PlaybackService.CMD_SIRI_RESUME_MUSIC
+        controller?.sendCustomCommand(
+            SessionCommand(action, android.os.Bundle.EMPTY),
+            android.os.Bundle().apply { putString("token", token) },
+        )
+    }
+
     /** 歌曲介绍临时暂停音乐：不触发卸载，介绍结束再恢复。 */
     fun pauseForIntro() {
         controller?.sendCustomCommand(

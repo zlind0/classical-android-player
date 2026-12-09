@@ -124,6 +124,8 @@ object AiTranslationMode {
     fun label(mode: String) = if (mode == ASR_TEXT) "读取本地字幕文字后翻译" else "多模态模型直接听音频"
 }
 
+enum class SiriToolHintMode { OFF, AI, ON }
+
 /**
  * 一个 AI 子任务的配置。
  *
@@ -153,6 +155,8 @@ data class AiTaskPrefs(
     /** 有声书翻译：在播放页翻译层底部显示模型 / 切片状态，并输出诊断日志。 */
     val debugInfo: Boolean = false,
     val maxLibrarySteps: Int = 15,
+    val siriToolHintMode: SiriToolHintMode = SiriToolHintMode.AI,
+    val siriPauseMusicWhileListening: Boolean = true,
     val siriRate: Float = 1.10f,
     val siriVoice: String = "zh-CN-XiaoxiaoNeural",
     /**

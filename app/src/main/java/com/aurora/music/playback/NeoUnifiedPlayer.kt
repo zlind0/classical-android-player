@@ -1,6 +1,7 @@
 package com.aurora.music.playback
 
 import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.aurora.music.data.AppContainer
@@ -49,6 +50,7 @@ class NeoUnifiedPlayer(
     private var autoResume = false
     private var interrupted = false
     private var introPausedMusic = false
+    private var siriPause: Pair<String, MediaItem>? = null
     private var unloading = false
     private var foreground = UnifiedChannel.MUSIC
     private var snapshot: MusicSnapshot? = null
@@ -186,6 +188,7 @@ class NeoUnifiedPlayer(
     }
 
     fun pause() {
+        siriPause = null
         autoResume = false
         interrupted = false
         if (castPlaying) {
@@ -240,6 +243,7 @@ class NeoUnifiedPlayer(
     // ---- 音乐通道 ----
 
     fun musicPlay() {
+        siriPause = null
         if (!musicLoaded) loadMusic()
         if (musicLoaded) {
             musicArmed = false
@@ -256,6 +260,7 @@ class NeoUnifiedPlayer(
      * - 书没播 → 只暂停，保留装载，全局播放可恢复。
      */
     fun musicPause() {
+        siriPause = null
         if (bookPlaying) {
             unloadMusic()
         } else if (musicEffectivelyPlaying()) {
@@ -273,6 +278,7 @@ class NeoUnifiedPlayer(
     fun musicUnload() = unloadMusic()
 
     private fun unloadMusic() {
+        siriPause = null
         if (!musicLoaded) return
         snapshot = MusicSnapshot(
             items = List(music.mediaItemCount) { music.getMediaItemAt(it) },
@@ -312,6 +318,23 @@ class NeoUnifiedPlayer(
         musicLoaded = true
         snapshot = null
         publish()
+    }
+
+    fun pauseMusicForSiri(token: String) {
+        if (!music.playWhenReady || !musicEffectivelyPlaying()) return
+        val item = music.currentMediaItem ?: return
+        if (runCatching { music.pause() }.isSuccess) siriPause = token to item
+    }
+
+    fun resumeMusicForSiri(token: String) {
+        val pause = siriPause ?: return
+        if (pause.first != token) return
+        siriPause = null
+        if (musicLoaded && !introPausedMusic && music.currentMediaItem == pause.second &&
+            !music.playWhenReady && music.playbackState != Player.STATE_ENDED
+        ) {
+            runCatching { music.play() }
+        }
     }
 
     /** 歌曲介绍临时暂停音乐：不触发卸载，介绍结束再恢复。 */
@@ -454,6 +477,7 @@ class NeoUnifiedPlayer(
     }
 
     fun onTaskRemoved() {
+        siriPause = null
         musicLoaded = false
         musicPlaying = false
         musicArmed = false

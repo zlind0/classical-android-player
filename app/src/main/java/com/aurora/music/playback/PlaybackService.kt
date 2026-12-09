@@ -1616,6 +1616,8 @@ class PlaybackService : MediaLibraryService() {
                 .add(SessionCommand(CMD_MUSIC_SEEK, Bundle.EMPTY))
                 .add(SessionCommand(CMD_MUSIC_PAUSE_TEMP, Bundle.EMPTY))
                 .add(SessionCommand(CMD_MUSIC_RESUME_TEMP, Bundle.EMPTY))
+                .add(SessionCommand(CMD_SIRI_PAUSE_MUSIC, Bundle.EMPTY))
+                .add(SessionCommand(CMD_SIRI_RESUME_MUSIC, Bundle.EMPTY))
                 .add(SessionCommand(CMD_INTRO_ARM, Bundle.EMPTY))
                 .add(SessionCommand(CMD_BOOK_STARTED, Bundle.EMPTY))
                 .add(SessionCommand(CMD_UNIFIED_TOGGLE, Bundle.EMPTY))
@@ -1647,6 +1649,8 @@ class PlaybackService : MediaLibraryService() {
                 CMD_MUSIC_SOLO -> neo?.takeSessionForMusic()
                 CMD_MUSIC_PAUSE_TEMP -> neo?.pauseMusicForIntro()
                 CMD_MUSIC_RESUME_TEMP -> neo?.resumeMusicForIntro()
+                CMD_SIRI_PAUSE_MUSIC -> args.getString("token")?.let { neo?.pauseMusicForSiri(it) }
+                CMD_SIRI_RESUME_MUSIC -> args.getString("token")?.let { neo?.resumeMusicForSiri(it) }
                 CMD_INTRO_ARM -> {
                     // 换队列之前先声明目标曲：随后的 PLAYLIST_CHANGED 据此走介绍而不是 onManualSkip。
                     val id = customCommand.customExtras.getString("mediaId").orEmpty()
@@ -2146,6 +2150,8 @@ class PlaybackService : MediaLibraryService() {
         const val CMD_MUSIC_SEEK = "com.aurora.music.MUSIC_SEEK"
         const val CMD_MUSIC_PAUSE_TEMP = "com.aurora.music.MUSIC_PAUSE_TEMP"
         const val CMD_MUSIC_RESUME_TEMP = "com.aurora.music.MUSIC_RESUME_TEMP"
+        const val CMD_SIRI_PAUSE_MUSIC = "com.aurora.music.SIRI_PAUSE_MUSIC"
+        const val CMD_SIRI_RESUME_MUSIC = "com.aurora.music.SIRI_RESUME_MUSIC"
         const val CMD_INTRO_ARM = "com.aurora.music.INTRO_ARM"
         const val CMD_BOOK_STARTED = "com.aurora.music.BOOK_STARTED"
         const val CMD_UNIFIED_TOGGLE = "com.aurora.music.UNIFIED_TOGGLE"

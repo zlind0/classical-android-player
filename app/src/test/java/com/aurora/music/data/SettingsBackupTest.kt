@@ -105,7 +105,7 @@ class SettingsBackupTest {
     @Test
     fun siriTaskRestoresExplicitValuesAndResetsToImplicitDefaults() {
         val tasks = stringPreferencesKey("ai_tasks")
-        val json = """{"siri":{"debugInfo":false,"maxLibrarySteps":23,"siriVoice":"zh-CN-XiaoxiaoNeural","siriRate":1.25}}"""
+        val json = """{"siri":{"debugInfo":false,"maxLibrarySteps":23,"siriToolHintMode":"AI","siriPauseMusicWhileListening":false,"siriVoice":"zh-CN-XiaoxiaoNeural","siriRate":1.25}}"""
         val gson = Gson()
         val source = mutablePreferencesOf(tasks to json)
         val target = mutablePreferencesOf(tasks to """{"siri":{"debugInfo":true,"maxLibrarySteps":5}}""")
@@ -116,6 +116,8 @@ class SettingsBackupTest {
         val defaults = gson.fromJson(gson.toJson(mutablePreferencesOf().toBackup()), PrefsBackup::class.java)
         target.restoreBackup(defaults, replace = true)
         assertNull(target[tasks])
+        assertEquals(SiriToolHintMode.ON, AiTaskPrefs().siriToolHintMode)
+        assertEquals(true, AiTaskPrefs().siriPauseMusicWhileListening)
     }
 
     @Test

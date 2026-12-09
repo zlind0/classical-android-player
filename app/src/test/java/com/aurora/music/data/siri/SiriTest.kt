@@ -2,12 +2,15 @@ package com.aurora.music.data.siri
 
 import com.aurora.music.data.SavedStackEntry
 import com.aurora.music.data.SavedUiState
+import com.aurora.music.data.SiriToolHintMode
 import com.aurora.music.data.normalizeUiState
 import com.aurora.music.model.Song
 import com.aurora.music.navigation.Ios5Routes
 import com.google.gson.JsonParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class SiriTest {
@@ -43,6 +46,54 @@ class SiriTest {
     }
 
     @Test
+    fun spokenHintsAndSpeakToolAreMutuallyExclusive() {
+        val template = "Tools:\n{{VOICE_TOOL}}- display(text)\n{{VOICE_GUIDANCE}}"
+        val hints = siriPrompt(template, SiriToolHintMode.ON)
+        assertTrue("speak(" !in hints)
+        assertTrue("display(text)" in hints)
+        val separateVoiceTool = siriPrompt(template, SiriToolHintMode.OFF)
+        assertTrue("speak(text)" in separateVoiceTool)
+        val command = requireNotNull(parseSiriCommand("""{"announce":true,"done":true}""")).json
+        assertTrue(SiriToolHintMode.AI.shouldAnnounce(command))
+        assertTrue(!SiriToolHintMode.AI.shouldAnnounce(null))
+        assertTrue(!SiriToolHintMode.OFF.shouldAnnounce(command))
+        assertTrue(SiriToolHintMode.ON.shouldAnnounce(null))
+    }
+
+    @Test
+    fun acceptsPreambleAndOneToolCallWithoutSpeakingJson() {
+        val response = """我来找肖邦那首雨滴前奏曲。
+
+            ```json
+            {"action":"search","args":{"query":"Chopin&(Raindrop|Prelude No. 15|Op. 28 No. 15)"}}
+            ```
+        """.trimIndent()
+        val parsed = requireNotNull(parseSiriCommand(response))
+        assertEquals("我来找肖邦那首雨滴前奏曲。", parsed.preamble)
+        assertEquals("search", parsed.json.get("action").asString)
+        assertEquals("Chopin&(Raindrop|Prelude No. 15|Op. 28 No. 15)",
+            parsed.json.getAsJsonObject("args").get("query").asString)
+        assertNull(parseSiriCommand(response + """{"action":"listen","args":{}}"""))
+    }
+
+    @Test
+    fun searchExpressionsRespectPrecedenceAndRejectIncompleteSyntax() {
+        val songs = listOf(
+            Song("1", "Prelude No. 15", "Chopin", "Album", "", 240),
+            Song("2", "Prelude No. 15", "Bach", "Album", "", 240),
+            Song("3", "Raindrop", "Debussy", "Album", "", 240),
+        )
+        val library = SiriLibrary(songs, false, { true }, 0)
+        fun titles(query: String): List<String> {
+            val args = com.google.gson.JsonObject().apply { addProperty("query", query) }
+            return (library.search(args)["entries"] as List<*>).map { (it as Map<*, *>)["title"].toString() }
+        }
+        assertEquals(listOf("Prelude No. 15"), titles("Chopin&(Raindrop|Prelude No. 15|Op. 28 No. 15)"))
+        assertEquals(listOf("Prelude No. 15", "Raindrop"), titles("Chopin&Prelude No. 15|Raindrop"))
+        assertThrows(IllegalArgumentException::class.java) { titles("Chopin&(Raindrop|)") }
+    }
+
+    @Test
     fun groupedSearchUsesShortIdsAndResolvesTheWholeWorkInAlbumOrder() {
         val work = "Piano Concerto No. 3 in C minor, Op. 37"
         val songs = listOf("I. Allegro con brio", "II. Largo", "III. Rondo").mapIndexed { index, movement ->
@@ -50,7 +101,7 @@ class SiriTest {
                 albumId = "album:concertos", composer = "Béethoven", trackNumber = index + 1, discNumber = 1)
         }
         val library = SiriLibrary(songs, false, { true }, 0)
-        val query = JsonParser.parseString("""{"query":{"and":["Beethoven",{"or":["No. 3","Op. 37"]}]}}""").asJsonObject
+        val query = JsonParser.parseString("""{"query":"Beethoven&(No. 3|Op. 37)"}""").asJsonObject
         val group = (library.search(query)["entries"] as List<*>).single() as Map<*, *>
         val id = group["id"].toString()
         assertTrue(id.matches(Regex("[0-9a-z]{6}")))
