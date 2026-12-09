@@ -798,4 +798,8 @@
     <string name="appearance_floating_grant">Grant</string>
     <string name="perms_overlay">Display over other apps</string>
     <string name="perms_overlay_sub">Needed for the background floating window</string>
+    <string name="siri_export">Export local music database</string>
+    <string name="siri_export_description">Save a SQLite snapshot of the current local music source. It contains track metadata and file paths.</string>
+    <string name="siri_export_done">Music database exported.</string>
+    <string name="siri_export_busy">Exporting music database…</string>
 </resources>

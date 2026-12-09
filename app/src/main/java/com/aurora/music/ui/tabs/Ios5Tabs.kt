@@ -553,6 +553,8 @@ fun SettingsTab(
                     Ios5CellDivider()
                     Ios5Cell(title = "权限", onClick = { onOpen(Ios5Routes.SETTINGS_PERMISSIONS) })
                     Ios5CellDivider()
+                    Ios5Cell(title = "Siri", onClick = { onOpen(Ios5Routes.SETTINGS_SIRI) })
+                    Ios5CellDivider()
                     Ios5Cell(title = "备份与还原", onClick = { onOpen(Ios5Routes.SETTINGS_BACKUP) })
                     Ios5CellDivider()
                     Ios5Cell(title = "关于", onClick = { onOpen(Ios5Routes.SETTINGS_ABOUT) })

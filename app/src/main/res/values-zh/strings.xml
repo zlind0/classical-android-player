@@ -795,4 +795,8 @@
     <string name="appearance_floating_grant">去开</string>
     <string name="perms_overlay">悬浮窗权限</string>
     <string name="perms_overlay_sub">后台悬浮窗需要此权限</string>
+    <string name="siri_export">导出本地音乐数据库</string>
+    <string name="siri_export_description">将当前本地音乐来源保存为 SQLite 快照，包含曲目元数据和文件路径。</string>
+    <string name="siri_export_done">音乐数据库已导出。</string>
+    <string name="siri_export_busy">正在导出音乐数据库…</string>
 </resources>

@@ -95,6 +95,16 @@ class AppContainer(context: Context) {
         .addMigrations(MediastoreDb.MIGRATION_4_5)
         .fallbackToDestructiveMigration().build()
 
+    fun exportLocalMusicDatabase(destination: android.net.Uri) {
+        val fromFiles = librarySource.value == LibrarySource.FILE
+        val database = if (fromFiles) filesDb else mediastoreDb
+        musicRoots.ensureRootsLoaded()
+        exportMusicLibrary(
+            appContext, database.openHelper.readableDatabase, fromFiles, destination,
+            musicRoots.roots.value, musicRoots.mergeNoiseMax.value,
+        )
+    }
+
     // MEDIASTORE 栈：DB 快照 → 内存；MediaStore 查询只在首次同步/手动重同步时发生
     val localLibrary = LocalLibrary(
         appContext,

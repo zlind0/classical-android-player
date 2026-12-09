@@ -91,6 +91,7 @@ object Ios5Routes {
     const val SETTINGS_ABOUT = "settings_about"
     const val SETTINGS_SONIC = "settings_sonic"
     const val SETTINGS_PERMISSIONS = "settings_permissions"
+    const val SETTINGS_SIRI = "settings_siri"
     const val SETTINGS_BACKUP = "settings_backup"
     const val SETTINGS_SOURCES = "settings_sources"
     const val SETTINGS_EBOOK_SOURCES = "settings_ebook_sources"

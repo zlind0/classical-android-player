@@ -121,6 +121,7 @@ fun defaultTitleForRoute(route: String): String {
         Ios5Routes.SETTINGS_ABOUT -> "关于"
         Ios5Routes.SETTINGS_SONIC -> "音色分析"
         Ios5Routes.SETTINGS_PERMISSIONS -> "权限"
+        Ios5Routes.SETTINGS_SIRI -> "Siri"
         Ios5Routes.SETTINGS_BACKUP -> "备份与还原"
         Ios5Routes.SETTINGS_SOURCES -> "音乐来源"
         Ios5Routes.SETTINGS_EBOOK_SOURCES -> "电子书来源"

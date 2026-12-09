@@ -1527,6 +1527,12 @@ fun Ios5App() {
                                         onBack = { tabNav.pop() },
                                     )
                                 }
+                                Ios5Routes.SETTINGS_SIRI -> {
+                                    com.aurora.music.ui.screens.settings.SiriSettingsScreen(
+                                        onBack = { tabNav.pop() },
+                                        confirm = { confirm(it) },
+                                    )
+                                }
                                 Ios5Routes.SETTINGS_BACKUP -> {
                                     com.aurora.music.ui.screens.settings.BackupScreen(
                                         contentPadding = PaddingValues(0.dp),
