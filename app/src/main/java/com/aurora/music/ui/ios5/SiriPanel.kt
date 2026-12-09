@@ -74,7 +74,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -429,21 +431,38 @@ private fun SiriUserBubble(text: String, scale: Float) {
     val outlineInset = .75.dp
     val tailWidth = 7.dp
     val shadowInset = 1.5.dp
-    val lineHeight = 20.sp * scale
+    val baseLineHeight = 20.sp
+    val lineHeight = baseLineHeight * scale
     val density = LocalDensity.current
+    val baseDensity = Density(density.density, fontScale = 1f)
+    val textStyle = LocalTextStyle.current.copy(
+        fontFamily = Ios5Sans,
+        fontSize = 17.sp,
+        lineHeight = baseLineHeight,
+        platformStyle = PlatformTextStyle(includeFontPadding = false),
+        lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both),
+    )
+    val textMeasurer = rememberTextMeasurer()
+    val singleLineHeight = textMeasurer.measure(
+        text = text,
+        style = textStyle,
+        softWrap = false,
+        maxLines = 1,
+        density = baseDensity,
+    ).size.height
+    val singleLineBubbleHeight = with(baseDensity) {
+        singleLineHeight + 2 * (baseLineHeight / 4f).toDp().roundToPx() +
+            outlineInset.roundToPx() + shadowInset.roundToPx()
+    }
     val contentPadding = with(density) { (lineHeight / 4f).toDp() }
     // The visible glyphs of the iOS 5 font sit below the center of its line box.
     val glyphOffset = with(density) { (2.sp * scale).toDp() }
     Text(
         text,
         color = Color.Black,
-        fontFamily = Ios5Sans,
         fontSize = 17.sp * scale,
         lineHeight = lineHeight,
-        style = LocalTextStyle.current.copy(
-            platformStyle = PlatformTextStyle(includeFontPadding = false),
-            lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both),
-        ),
+        style = textStyle,
         modifier = Modifier
             .drawWithCache {
                 val left = outlineInset.toPx()
@@ -469,20 +488,25 @@ private fun SiriUserBubble(text: String, scale: Float) {
                     cubicTo(left, top + radius * .45f, left + radius * .45f, top, left + radius, top)
                     close()
                 }
-                // Reproduce the bright upper cap, darker waist and reflected light at the lower edge.
+                val referenceHeight = minOf(height, singleLineBubbleHeight - top - shadowInset.toPx())
+                val referenceFraction = referenceHeight / height
+                // Keep both halves of the single-line gradient and repeat its midpoint in between.
+                val midpointColor = Color(0xFFB499DA)
                 val fill = Brush.verticalGradient(
                     0f to Color(0xFFE9DFF7),
-                    .19f to Color(0xFFD3BCEE),
-                    .44f to Color(0xFFB69BDB),
-                    .58f to Color(0xFFB297D8),
-                    .80f to Color(0xFFC6AEE8),
+                    .19f * referenceFraction to Color(0xFFD3BCEE),
+                    .44f * referenceFraction to Color(0xFFB69BDB),
+                    .50f * referenceFraction to midpointColor,
+                    (1f - .50f * referenceFraction) to midpointColor,
+                    (1f - .42f * referenceFraction) to Color(0xFFB297D8),
+                    (1f - .20f * referenceFraction) to Color(0xFFC6AEE8),
                     1f to Color(0xFFEADFFA),
                     startY = top,
                     endY = bottom,
                 )
                 val capInset = 6.dp.toPx()
                 val capTop = top + 1.dp.toPx()
-                val capHeight = minOf(14.dp.toPx(), height * .46f)
+                val capHeight = minOf(14.dp.toPx(), referenceHeight * .46f)
                 val gloss = Brush.verticalGradient(
                     0f to Color(0xFFF8F1FF),
                     .22f to Color(0xFFE9DAFA),
@@ -502,6 +526,7 @@ private fun SiriUserBubble(text: String, scale: Float) {
                             topLeft = Offset(left + capInset, capTop),
                             size = Size(right - left - 2 * capInset, capHeight),
                             cornerRadius = CornerRadius(capHeight / 2),
+                            alpha = 0.8f
                         )
                     }
                     drawPath(outline, Color(0xFF79648F), style = stroke)
