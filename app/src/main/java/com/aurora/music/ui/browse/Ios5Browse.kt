@@ -402,6 +402,8 @@ fun Ios5Detail(
     onPlaySongs: (List<Song>, Int) -> Unit,
     onPlayCollection: (kind: String, id: String) -> Unit,
     onShuffleCollection: (kind: String, id: String) -> Unit,
+    focusSongId: String? = null,
+    onTrackFocused: () -> Unit = {},
 ) {
     val vm: DetailViewModel = viewModel()
     // 冷启动恢复深页时曲库可能还没就绪：曲库源/重载计数一变就重取，避免停在空列表。
@@ -441,8 +443,18 @@ fun Ios5Detail(
                         is AlbumRow.Group -> "g:${row.items.first().index}:${row.major}"
                     }
                 }
+                val listState = com.aurora.music.ui.rememberPersistentLazyListState("detail:$kind|$id")
+                val focusedChild = focusAlbumTrack(
+                    listState = listState,
+                    songId = focusSongId.takeIf { kind == "album" },
+                    rows = mergeRows,
+                    firstTrackIndex = 2 + if (d.albums.isEmpty()) 0 else 1 + d.albums.size,
+                    groupKey = mergeKey,
+                    expandGroup = { mergeExpanded += it },
+                    onFocused = onTrackFocused,
+                )
                 LazyColumn(
-                    state = com.aurora.music.ui.rememberPersistentLazyListState("detail:$kind|$id"),
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 16.dp),
                 ) {
@@ -564,6 +576,9 @@ fun Ios5Detail(
                                                     Ios5SongRow(
                                                         sub, subItem.song.id == player.current.id, player.isPlaying,
                                                         showArtwork = false, showSubtitle = false,
+                                                        modifier = albumTrackFocusModifier(
+                                                            focusedChild, subItem.song.id, onTrackFocused,
+                                                        ),
                                                     ) {
                                                         onPlaySongs(d.tracks, subItem.index)
                                                     }

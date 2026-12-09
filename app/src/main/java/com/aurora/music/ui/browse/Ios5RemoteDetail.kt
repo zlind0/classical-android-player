@@ -90,6 +90,8 @@ fun Ios5RemoteDetail(
     /** “所有歌曲”页：隐藏艺人头部卡片，只保留播放操作和曲目列表。 */
     isArtistSongs: Boolean = false,
     onOpenArtistSongs: () -> Unit = {},
+    focusSongId: String? = null,
+    onTrackFocused: () -> Unit = {},
 ) {
     val downloads = (LocalContext.current.applicationContext as AuroraApplication).container.remoteDownloads
     // 从专辑列表直接进来时 singleAlbum 就是当前专辑；从艺人页点专辑会导航到新的 album 路由。
@@ -119,8 +121,18 @@ fun Ios5RemoteDetail(
         if (songCount == 0) {
             Ios5Empty("这里没有歌曲")
         } else {
+            val listState = com.aurora.music.ui.rememberPersistentLazyListState(listStateKey)
+            val focusedChild = focusAlbumTrack(
+                listState = listState,
+                songId = focusSongId.takeIf { album != null },
+                rows = mergedRows,
+                firstTrackIndex = 2 + if (albums.isEmpty()) 0 else 1 + albums.size,
+                groupKey = ::remoteCompositionKey,
+                expandGroup = { expanded += it },
+                onFocused = onTrackFocused,
+            )
             LazyColumn(
-                state = com.aurora.music.ui.rememberPersistentLazyListState(listStateKey),
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 16.dp),
             ) {
@@ -270,6 +282,8 @@ fun Ios5RemoteDetail(
                             rows = mergedRows,
                             player = player,
                             expanded = expanded,
+                            focusedChild = focusedChild,
+                            onTrackFocused = onTrackFocused,
                             onToggle = { key ->
                                 expanded = if (key in expanded) expanded - key else expanded + key
                             },
@@ -316,10 +330,15 @@ private fun Song.bufferProgress(player: PlayerUiState): Float? =
     }
 
 /** 远程专辑的合并行：与本地专辑详情的“大标题可展开 + 小标题连播”一致。 */
+private fun remoteCompositionKey(row: AlbumRow.Group): String =
+    "rg:${row.items.first().index}:${row.major}"
+
 private fun LazyListScope.remoteMergedAlbumRows(
     rows: List<AlbumRow>,
     player: PlayerUiState,
     expanded: Set<String>,
+    focusedChild: String?,
+    onTrackFocused: () -> Unit,
     onToggle: (String) -> Unit,
     onPlayAt: (Int) -> Unit,
     deviceId: String,
@@ -332,7 +351,7 @@ private fun LazyListScope.remoteMergedAlbumRows(
     while (i < rows.size) {
         when (val row = rows[i]) {
             is AlbumRow.Group -> {
-                val key = "rg:${row.items.first().index}:${row.major}"
+                val key = remoteCompositionKey(row)
                 val open = key in expanded
                 val hasCurrent = row.items.any { it.song.id == player.current.id }
                 val rowPlayable = available || row.items.any { it.song.streamUrl.startsWith("file:") }
@@ -402,6 +421,9 @@ private fun LazyListScope.remoteMergedAlbumRows(
                                         showSubtitle = false,
                                         remote = true,
                                         openProgress = sub.song.bufferProgress(player),
+                                        modifier = albumTrackFocusModifier(
+                                            focusedChild, sub.song.id, onTrackFocused,
+                                        ),
                                     ) { onPlayAt(sub.index) }
                                 }
                             }

@@ -110,6 +110,7 @@ import com.aurora.music.ui.player.Ios5PlayerPage
 import com.aurora.music.ui.player.Ios5LandscapeAudiobookTransport
 import com.aurora.music.ui.player.Ios5LandscapeCastTransport
 import com.aurora.music.ui.player.NowPlayingMode
+import com.aurora.music.ui.player.openCurrentAlbumOnClick
 import com.aurora.music.ui.player.toPlayerUiState
 import com.aurora.music.ui.search.Ios5SearchPage
 import com.aurora.music.ui.songtranslation.LocalSongTranslation
@@ -790,6 +791,42 @@ fun Ios5App() {
         )
     }
 
+    var albumTrackFocus by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val currentSong = playerState.current
+    val currentRemoteAlbum = remember(
+        currentSong.id, currentSong.albumId, currentSong.artist, currentSong.album, cachedRemoteLibraries,
+    ) {
+        if (!currentSong.id.startsWith("remote:")) {
+            null
+        } else {
+            val deviceId = currentSong.id.removePrefix("remote:").substringBeforeLast(':')
+            val lib = cachedRemoteLibraries.firstOrNull { it.deviceId == deviceId }
+            val albumKey = com.aurora.music.data.cast.remoteAlbumKey(
+                currentSong.albumId, currentSong.artist, currentSong.album,
+            )
+            val album = lib?.albums?.firstOrNull { album ->
+                album.id == "remote-album:$deviceId:$albumKey" &&
+                    album.songs.any { it.id == currentSong.id }
+            } ?: lib?.albums?.firstOrNull { album -> album.songs.any { it.id == currentSong.id } }
+            if (lib != null && album != null) lib to album else null
+        }
+    }
+    val onOpenCurrentAlbum: (() -> Unit)? = when {
+        receivingCast || !playerState.hasTrack || playerState.abookId != null -> null
+        currentSong.id.startsWith("remote:") && currentRemoteAlbum == null -> null
+        currentRemoteAlbum == null && currentSong.albumId.isBlank() -> null
+        else -> ({
+            if (currentRemoteAlbum != null) {
+                openRemoteAlbum(currentRemoteAlbum.first, currentRemoteAlbum.second)
+            } else {
+                remoteBrowsing = false
+                openDetail("album", currentSong.albumId, currentSong.album)
+            }
+            albumTrackFocus = tabNav.currentEntry.id to currentSong.id
+            playerVM.setExpanded(false)
+        })
+    }
+
     fun openRemoteBook(entry: com.aurora.music.data.cast.RemoteEbookEntry) = scope.launch {
         remoteBrowsing = true
         val f = container.remoteLibrary.openEbook(entry)
@@ -889,7 +926,7 @@ fun Ios5App() {
         SiriLayer(
             session = siri,
             screenHeight = maxHeight,
-            trailingWidth = if (landscape) landscapePlayerWidth else 0.dp,
+            microphoneOnLeft = landscape,
             buttonBottom = navBottom + if (landscape) (60.dp - Ios5Dimens.TabHeight) / 2 else 0.dp,
             tabVisible = !tabCovered && (landscape || flip < .5f),
             launch = openSiri,
@@ -941,6 +978,10 @@ fun Ios5App() {
                     ) { entryId ->
                     val entry = tabNav.entryById(entryId) ?: return@PageTransitionHost
                     val parsed = remember(entry.route) { parseIos5Route(entry.route) }
+                    val trackFocus = albumTrackFocus?.takeIf { it.first == entry.id }
+                    val onTrackFocused = {
+                        if (albumTrackFocus == trackFocus) albumTrackFocus = null
+                    }
                     saveableStateHolder.SaveableStateProvider(entry.id) {
                         CompositionLocalProvider(
                             LocalViewModelStoreOwner provides navVm.ownerFor(entry.id, app),
@@ -1299,6 +1340,8 @@ fun Ios5App() {
                                                 songs = if (kind == "artistSongs") artist?.songs.orEmpty() else emptyList(),
                                                 albums = artistAlbumList.orEmpty(),
                                                 albumDetail = albumDetail,
+                                                focusSongId = trackFocus?.second,
+                                                onTrackFocused = onTrackFocused,
                                                 artistSongCount = artist?.songs?.size ?: 0,
                                                 available = lib.online,
                                                 player = playerState,
@@ -1430,6 +1473,8 @@ fun Ios5App() {
                                             onPlaySongs = { songs, i -> playerVM.playAll(songs, i) },
                                             onPlayCollection = { k, i -> playCollection(k, i) },
                                             onShuffleCollection = { k, i -> shuffleCollection(k, i) },
+                                            focusSongId = trackFocus?.second,
+                                            onTrackFocused = onTrackFocused,
                                         )
                                     }
                                 }
@@ -1934,7 +1979,8 @@ fun Ios5App() {
                                     com.aurora.music.ui.player.rememberMergedTitle(song)
                                 } else null
                                 Column(
-                                    Modifier.weight(1f).fillMaxHeight(),
+                                    Modifier.weight(1f).fillMaxHeight()
+                                        .openCurrentAlbumOnClick(onOpenCurrentAlbum),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.Center,
                                 ) {
@@ -2049,7 +2095,12 @@ fun Ios5App() {
                                 ),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Ios5TabBar(tabHighlight, showTopDivider = false, onNavigate = { navigateTopLevel(it) })
+                                Ios5TabBar(
+                                    tabHighlight,
+                                    onNavigate = { navigateTopLevel(it) },
+                                    showTopDivider = false,
+                                    microphoneOnLeft = true,
+                                )
                             }
                             Box(
                                 Modifier.width(panelWidth).fillMaxHeight().background(
@@ -2248,6 +2299,7 @@ fun Ios5App() {
                     Ios5PlayerPage(
                         state = playerState,
                         onCollapse = { playerVM.setExpanded(false) },
+                        onOpenCurrentAlbum = onOpenCurrentAlbum,
                         onTogglePlay = { playerVM.togglePlay() },
                         onNext = { playerVM.next() },
                         onPrevious = { playerVM.previous() },

@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -689,16 +690,22 @@ fun Ios5GradientIcon(
  * nav area; icons use the PSD grey / blue gradients.
  */
 @Composable
-fun Ios5TabBar(currentRoute: String?, onNavigate: (String) -> Unit, showTopDivider: Boolean = true) {
+fun Ios5TabBar(
+    currentRoute: String?,
+    onNavigate: (String) -> Unit,
+    showTopDivider: Boolean = true,
+    microphoneOnLeft: Boolean = false,
+) {
     Column(Modifier.fillMaxWidth()) {
         if (showTopDivider) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.35f)))
         }
         Row(
-            Modifier.fillMaxWidth().height(Ios5Dimens.TabHeight),
+            Modifier.fillMaxWidth().height(Ios5Dimens.TabHeight)
+                .absolutePadding(left = if (microphoneOnLeft) SiriButtonLeftMargin + SiriButtonSize else 0.dp),
         ) {
             ios5Tabs.forEachIndexed { index, tab ->
-                if (index == ios5Tabs.size / 2) {
+                if (!microphoneOnLeft && index == ios5Tabs.size / 2) {
                     Spacer(Modifier.width(SiriButtonSize))
                 }
                 val selected = currentRoute == tab.route
@@ -1577,6 +1584,7 @@ fun Ios5SongRow(
     remote: Boolean = false,
     /** 远程曲目正在等待首批数据时，云图标显示的缓冲进度；null = 未在打开。 */
     openProgress: Float? = null,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val remoteAvailable = LocalRemoteAvailable.current
@@ -1588,7 +1596,7 @@ fun Ios5SongRow(
     val available = song.available && remoteAvailable
     ScaledListText {
         Row(
-            Modifier.fillMaxWidth()
+            modifier.fillMaxWidth()
                 .clickable(enabled = available, onClick = onClick)
                 .alpha(if (available) 1f else 0.45f)
                 .padding(horizontal = 12.dp, vertical = 5.dp)

@@ -226,6 +226,9 @@ fun rememberMergedTitle(song: Song): Pair<String, String>? {
     return result
 }
 
+internal fun Modifier.openCurrentAlbumOnClick(onClick: (() -> Unit)?): Modifier =
+    if (onClick == null) this else clickable(onClickLabel = "打开专辑", role = Role.Button, onClick = onClick)
+
 /**
  * 播放页顶栏：艺人名绝对居中于整屏，左右按钮各自贴边。
  *
@@ -238,6 +241,7 @@ fun rememberMergedTitle(song: Song): Pair<String, String>? {
 private fun Ios5PlayerTopBar(
     artist: String,
     onCollapse: () -> Unit,
+    onOpenCurrentAlbum: (() -> Unit)?,
     modifier: Modifier = Modifier,
     trailing: @Composable () -> Unit,
 ) {
@@ -249,7 +253,11 @@ private fun Ios5PlayerTopBar(
             Box(Modifier.layoutId("back")) {
                 Ios5BackButton(iconOnly = true, onClick = onCollapse, dark = true)
             }
-            Box(Modifier.layoutId("artist")) {
+            Box(
+                Modifier.layoutId("artist")
+                    .openCurrentAlbumOnClick(onOpenCurrentAlbum),
+                contentAlignment = Alignment.Center,
+            ) {
                 Text(
                     artist.ifBlank { " " },
                     color = Color(0xFF9AA0AB),
@@ -273,9 +281,11 @@ private fun Ios5PlayerTopBar(
         val trailingPlaceable = measurables.first { it.layoutId == "trailing" }.measure(sideConstraints)
         // 两侧取较宽者对称预留，保证艺人名的中点正好是整栏中点
         val sideReserve = maxOf(backPlaceable.width, trailingPlaceable.width) + gapPx
+        val artistWidth = (barW - sideReserve * 2).coerceAtLeast(0)
         val artistPlaceable = measurables.first { it.layoutId == "artist" }.measure(
             Constraints(
-                maxWidth = (barW - sideReserve * 2).coerceAtLeast(0),
+                minWidth = if (onOpenCurrentAlbum == null) 0 else artistWidth,
+                maxWidth = artistWidth,
                 maxHeight = barH,
             ),
         )
@@ -310,6 +320,7 @@ fun Ios5PlayerPage(
     sourceCaption: String = "",
     onExitCast: (() -> Unit)? = null,
     onSeekFinished: (() -> Unit)? = null,
+    onOpenCurrentAlbum: (() -> Unit)? = null,
 ) {
     val song = state.current
     val context = LocalContext.current
@@ -407,6 +418,7 @@ fun Ios5PlayerPage(
             // 第一行：返回 | 艺人 | 队列/退出投屏（艺人名按整屏中线居中，不受两侧按钮宽度影响）
             Ios5PlayerTopBar(
                 artist = translatedText(song.artist),
+                onOpenCurrentAlbum = onOpenCurrentAlbum,
                 onCollapse = onCollapse,
                 modifier = Modifier.fillMaxWidth().height(topBarH + third).padding(horizontal = 8.dp),
             ) {
@@ -447,7 +459,9 @@ fun Ios5PlayerPage(
             // 标题区：固定高度锁定区域，单行时垂直居中，两行时压缩塞进同一空间。
             // 只优化原来标题的空间：艺人行/底边距不动，两行靠压行高+去间距塞下。
             Box(
-                Modifier.fillMaxWidth().height(titleAreaH).padding(horizontal = 16.dp),
+                Modifier.fillMaxWidth().height(titleAreaH)
+                    .openCurrentAlbumOnClick(onOpenCurrentAlbum)
+                    .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 if (merged != null) {

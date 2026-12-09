@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.absolutePadding
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -48,6 +49,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -144,6 +146,7 @@ internal fun siriMicrophoneAction(session: SiriSession): () -> Unit {
 }
 
 internal val SiriButtonSize = 62.dp
+internal val SiriButtonLeftMargin = SiriButtonSize / 2
 
 @Composable
 private fun SiriOrb(
@@ -304,7 +307,7 @@ private fun DrawScope.drawSiriMicrophone(radius: Float, level: Float) {
 internal fun SiriLayer(
     session: SiriSession,
     screenHeight: Dp,
-    trailingWidth: Dp,
+    microphoneOnLeft: Boolean,
     buttonBottom: Dp,
     tabVisible: Boolean,
     launch: () -> Unit,
@@ -344,8 +347,11 @@ internal fun SiriLayer(
     fun Microphone() {
         Box(
             Modifier.fillMaxWidth().height(screenHeight)
-                .padding(end = trailingWidth, bottom = buttonBottom),
-            contentAlignment = Alignment.BottomCenter,
+                .absolutePadding(
+                    left = if (microphoneOnLeft) SiriButtonLeftMargin else 0.dp,
+                    bottom = buttonBottom,
+                ),
+            contentAlignment = if (microphoneOnLeft) AbsoluteAlignment.BottomLeft else Alignment.BottomCenter,
         ) {
             SiriOrb(session, state, Modifier, scale, idleShade, onClick = launch)
         }
