@@ -14,6 +14,28 @@ import org.junit.Test
 
 class SettingsBackupTest {
     @Test
+    fun appleMusicIntroRoundTripsExplicitValuesAndOlderBackupDefault() {
+        val key = booleanPreferencesKey("apple_music_intro")
+        val source = mutablePreferencesOf()
+        val destination = mutablePreferencesOf(key to true)
+        val gson = Gson()
+        val olderBackup = gson.fromJson(gson.toJson(source.toBackup()), PrefsBackup::class.java)
+
+        for (enabled in listOf(true, false)) {
+            source[key] = enabled
+            val backup = gson.fromJson(gson.toJson(source.toBackup()), PrefsBackup::class.java)
+            destination[key] = !enabled
+            destination.restoreBackup(backup, replace = true)
+            assertEquals(enabled, destination[key])
+        }
+
+        destination[key] = true
+        destination.restoreBackup(olderBackup, replace = true)
+        assertEquals(false, destination[key] ?: false)
+        assertNull(destination[key])
+    }
+
+    @Test
     fun snapshotRoundTripsAllPreferenceTypesAndRestoresDefaults() {
         val source = mutablePreferencesOf(
             booleanPreferencesKey("sonic_auto_analyze") to true,

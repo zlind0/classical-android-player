@@ -321,6 +321,7 @@ class SettingsStore(private val context: Context) {
         /** 局域网介绍缓存同步：和同一局域网里的其他设备互相补齐解说词。 */
         val INTRO_LAN_SYNC = booleanPreferencesKey("intro_lan_sync")
         val INTRO_AUTO_ON_MANUAL_SKIP = booleanPreferencesKey("intro_auto_on_manual_skip")
+        val APPLE_MUSIC_INTRO = booleanPreferencesKey("apple_music_intro")
         val INTRO_ALWAYS_ON = booleanPreferencesKey("intro_always_on")
         val INTRO_COLD_START_MODE = stringPreferencesKey("intro_cold_start_mode")
         val INTRO_ANNOUNCED_COMPOSITIONS = stringSetPreferencesKey("intro_announced_compositions")
@@ -856,6 +857,14 @@ class SettingsStore(private val context: Context) {
             coldStartMode = IntroColdStartMode.fromDbValue(p[Keys.INTRO_COLD_START_MODE]),
         )
     }.distinctUntilChanged()
+
+    val appleMusicIntroEnabled: Flow<Boolean> = context.dataStore.data
+        .map { it[Keys.APPLE_MUSIC_INTRO] ?: false }
+        .distinctUntilChanged()
+
+    suspend fun setAppleMusicIntroEnabled(enabled: Boolean) = context.dataStore.edit {
+        it[Keys.APPLE_MUSIC_INTRO] = enabled
+    }
 
     /** 介绍常开（? ON）是否保持：跨进程重启持久化。 */
     val introAlwaysOn: Flow<Boolean> = context.dataStore.data

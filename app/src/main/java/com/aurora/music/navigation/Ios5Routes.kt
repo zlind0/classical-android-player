@@ -104,6 +104,7 @@ object Ios5Routes {
     const val SETTINGS_INTRO_MODEL = "settings_intro_model"
     const val SETTINGS_INTRO_PROMPT = "settings_intro_prompt"
     const val SETTINGS_INTRO_VOICE = "settings_intro_voice"
+    const val SETTINGS_APPLE_MUSIC_INTRO_HISTORY = "settings_apple_music_intro_history"
     const val SETTINGS_INTRO_LOG = "settings_intro_log"
     const val SETTINGS_INTRO_CACHE = "settings_intro_cache"
 

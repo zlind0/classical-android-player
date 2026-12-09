@@ -840,9 +840,26 @@ class SongIntroController(
         }
     }
 
-    private suspend fun produceIntro(prep: PreparedIntro) {
-        val prefs = store.songIntroPrefs.first()
-        prep.repeatIntervalMinutes = prefs.repeatIntervalMinutes
+    internal class IntroGenerator(
+        val label: String,
+        private val primary: suspend (List<ChatMessage>) -> String,
+        private val fallback: (suspend (List<ChatMessage>) -> String)?,
+    ) {
+        suspend fun <T> generate(systemPrompt: String, userJson: String, parse: (String) -> T): T =
+            withContext(Dispatchers.IO) {
+                val messages = listOf(ChatMessage("system", systemPrompt), ChatMessage("user", userJson))
+                try {
+                    parse(primary(messages))
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (error: Throwable) {
+                    val next = fallback ?: throw error
+                    parse(next(messages))
+                }
+            }
+    }
+
+    internal suspend fun resolveIntroGenerator(): IntroGenerator? {
         val task = store.aiTaskPrefs(AiTaskId.SONG_INTRO).first()
         val configs = store.onlineLlmConfigs.first()
         val mm = store.multimodalPrefs.first()
@@ -851,11 +868,7 @@ class SongIntroController(
         val spec = llmModels.pickUsable(mm.modelId)
         val localEnabled = task.localEnabled && spec != null
         val onlineEnabled = task.onlineEnabled && online != null
-        if (!localEnabled && !onlineEnabled) {
-            prep.configMissingMessage = "请先到 设置 → AI智能 → 模型配置 → 歌曲介绍 配置本地或在线模型"
-            prep.finish(null)
-            return
-        }
+        if (!localEnabled && !onlineEnabled) return null
         val localPrefs = spec?.let {
             LlmGenerationPrefs(
                 maxOutputTokens = task.maxTokens,
@@ -864,14 +877,62 @@ class SongIntroController(
                 useGpu = mm.useGpu,
             )
         }
-        val (resolvedTtsPrefs, _) = tts.resolvePrefs()
-        prep.ttsPrefs = resolvedTtsPrefs
-
         val baseModel = when {
             task.preferOnline && onlineEnabled -> "${online!!.name} · ${online.model}"
             localEnabled -> spec!!.shortTitle
             else -> "${online!!.name} · ${online.model}"
         }
+        suspend fun runOnline(messages: List<ChatMessage>): String {
+            val cfg = online ?: throw IllegalStateException("在线模型未配置")
+            val ctx = kotlinx.coroutines.currentCoroutineContext()
+            val out = StringBuilder()
+            onlineLlm.chatStream(
+                endpoint = cfg.endpoint,
+                apiKey = cfg.apiKey,
+                model = cfg.model,
+                messages = messages,
+                maxTokens = task.maxTokens,
+                temperature = task.temperature,
+            ) { delta ->
+                ctx.ensureActive()
+                out.append(delta)
+                true
+            }
+            return out.toString()
+        }
+
+        suspend fun runLocal(messages: List<ChatMessage>): String {
+            val model = spec ?: throw IllegalStateException("本地模型未下载")
+            val ctx = kotlinx.coroutines.currentCoroutineContext()
+            return localLlm.generate(
+                spec = model,
+                prefs = localPrefs ?: throw IllegalStateException("本地推理参数缺失"),
+                messages = messages,
+                onToken = { ctx.ensureActive() },
+            )
+        }
+
+        return when {
+            task.preferOnline && onlineEnabled ->
+                IntroGenerator(baseModel, ::runOnline, if (localEnabled) ::runLocal else null)
+            localEnabled ->
+                IntroGenerator(baseModel, ::runLocal, if (onlineEnabled) ::runOnline else null)
+            else -> IntroGenerator(baseModel, ::runOnline, null)
+        }
+    }
+
+    private suspend fun produceIntro(prep: PreparedIntro) {
+        val prefs = store.songIntroPrefs.first()
+        prep.repeatIntervalMinutes = prefs.repeatIntervalMinutes
+        val generator = resolveIntroGenerator()
+        if (generator == null) {
+            prep.configMissingMessage = "请先到 设置 → AI智能 → 模型配置 → 歌曲介绍 配置本地或在线模型"
+            prep.finish(null)
+            return
+        }
+        val baseModel = generator.label
+        val (resolvedTtsPrefs, _) = tts.resolvePrefs()
+        prep.ttsPrefs = resolvedTtsPrefs
         prep.startWarmWorker { prep.ttsPrefs ?: resolvedTtsPrefs }
 
         suspend fun callLlmJson(
@@ -879,71 +940,13 @@ class SongIntroController(
             userJson: String,
             needComposition: Boolean,
             currentMovementId: String? = null,
-        ): ParsedIntroResponse {
-            val messages = listOf(
-                ChatMessage("system", systemPrompt),
-                ChatMessage("user", userJson),
-            )
-
-            suspend fun runOnline(): String {
-                val cfg = online ?: throw IllegalStateException("在线模型未配置")
-                val ctx = kotlinx.coroutines.currentCoroutineContext()
-                val out = StringBuilder()
-                onlineLlm.chatStream(
-                    endpoint = cfg.endpoint,
-                    apiKey = cfg.apiKey,
-                    model = cfg.model,
-                    messages = messages,
-                    maxTokens = task.maxTokens,
-                    temperature = task.temperature,
-                ) { delta ->
-                    ctx.ensureActive()
-                    out.append(delta)
-                    true
-                }
-                return out.toString()
+        ): ParsedIntroResponse = generator.generate(systemPrompt, userJson) { raw ->
+            val parsed = parseIntroJsonResponse(raw)
+            if (needComposition) parsed.requireCompositionSections()
+            require(currentMovementId == null || currentMovementId in parsed.movements) {
+                "模型未返回当前乐章的介绍"
             }
-
-            suspend fun runLocal(): String {
-                val model = spec ?: throw IllegalStateException("本地模型未下载")
-                val ctx = kotlinx.coroutines.currentCoroutineContext()
-                return localLlm.generate(
-                    spec = model,
-                    prefs = localPrefs ?: throw IllegalStateException("本地推理参数缺失"),
-                    messages = messages,
-                    onToken = { ctx.ensureActive() },
-                )
-            }
-
-            suspend fun parseResponse(generate: suspend () -> String): ParsedIntroResponse {
-                val parsed = parseIntroJsonResponse(generate())
-                if (needComposition) parsed.requireCompositionSections()
-                require(currentMovementId == null || currentMovementId in parsed.movements) {
-                    "模型未返回当前乐章的介绍"
-                }
-                return parsed
-            }
-
-            suspend fun withFallback(
-                primary: suspend () -> String,
-                fallback: suspend () -> String,
-            ): ParsedIntroResponse = try {
-                parseResponse(primary)
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Throwable) {
-                parseResponse(fallback)
-            }
-
-            return withContext(Dispatchers.IO) {
-                if (task.preferOnline && onlineEnabled) {
-                    if (!localEnabled) parseResponse(::runOnline) else withFallback(::runOnline, ::runLocal)
-                } else if (localEnabled) {
-                    if (!onlineEnabled) parseResponse(::runLocal) else withFallback(::runLocal, ::runOnline)
-                } else {
-                    parseResponse(::runOnline)
-                }
-            }
+            parsed
         }
 
         try {

@@ -407,6 +407,7 @@ class AppContainer(context: Context) {
     val artistInfoClient = com.aurora.music.data.remote.ArtistInfoClient()
     val artistInfoStore = ArtistInfoStore(appContext)
 
+    internal val appleMusicIntroHistory = AppleMusicIntroHistory(appContext)
     val songIntroLog = SongIntroLogStore(appContext)
     val songIntroCache = SongIntroCacheDb(appContext)
     val translationLog = com.aurora.music.data.llm.TranslationLogStore(appContext)

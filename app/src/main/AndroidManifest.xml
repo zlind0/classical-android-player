@@ -130,6 +130,21 @@
             <!-- deliberately no USB_DEVICE_ATTACHED filter or android pops a chooser on every DAC plug -->
         </activity>
 
+        <service
+            android:name=".playback.AppleMusicNotificationListener"
+            android:exported="false"
+            android:label="Apple Music 歌曲介绍"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".playback.AppleMusicIntroService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
         <!-- 统一播放服务：音乐 + 听书 single service / single session（会话 player 按模式切换） -->
         <service
             android:name=".playback.PlaybackService"

@@ -350,6 +350,7 @@ class TtsWorker(
         restartPlayer: Boolean,
         text: String,
         prefs: UnifiedTtsPrefs,
+        beforePlayback: (() -> Unit)?,
     ): Pair<TtsAppendResult, Boolean> {
         if (!isSpeakable(text)) return (TtsAppendResult(0, SystemClock.elapsedRealtime()) to streamStarted)
         val chunks = Chunker.split(text).filter { isSpeakable(it) }
@@ -373,6 +374,7 @@ class TtsWorker(
                 if (!isCurrent(owner, gen)) throw CancellationException("tts superseded")
                 val p = playerOf(owner)
                 if (!started) {
+                    beforePlayback?.invoke()
                     // 只有「重新开播」（用户点播放/换段跳转）才 stop+重建队列；
                     // 连续朗读的下一句直接续接队列，避免每句销毁/重建 AudioTrack 与 DSP 链。
                     if (restartPlayer) p.startWavStream(wav) else p.appendWav(wav)
@@ -580,8 +582,12 @@ class TtsStream internal constructor(
     /** 本流代际：后台预热等附带任务凭它判断是否过期。 */
     val generation: Long get() = gen
 
-    suspend fun append(text: String, prefs: UnifiedTtsPrefs): TtsAppendResult {
-        val (res, st) = worker.appendInternal(owner, gen, started, restartPlayer, text, prefs)
+    suspend fun append(
+        text: String,
+        prefs: UnifiedTtsPrefs,
+        beforePlayback: (() -> Unit)? = null,
+    ): TtsAppendResult {
+        val (res, st) = worker.appendInternal(owner, gen, started, restartPlayer, text, prefs, beforePlayback)
         started = st
         if (res.totalMs > 0) enqueued = true
         return res
@@ -589,11 +595,13 @@ class TtsStream internal constructor(
 
     suspend fun awaitDone() {
         try {
-            worker.awaitInternal(owner, gen, enqueued)
+            awaitPlayback()
         } finally {
             close()
         }
     }
+
+    internal suspend fun awaitPlayback() = worker.awaitInternal(owner, gen, enqueued)
 
     /** 释放串行闸门；可重复调用。 */
     fun close() {

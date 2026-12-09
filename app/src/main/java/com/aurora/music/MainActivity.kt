@@ -15,12 +15,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.aurora.music.data.UiPrefs
 import com.aurora.music.data.ebook.EbookDebugLog
 import com.aurora.music.data.ebook.archive.isArchiveFile
 import com.aurora.music.data.ebook.isEbookFile
+import com.aurora.music.playback.AppleMusicIntroService
 import com.aurora.music.ui.AuroraApp
 import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5Typography
@@ -51,6 +54,13 @@ class MainActivity : ComponentActivity() {
         val container = (application as AuroraApplication).container
         handleRelayIntent(intent)
         handleEbookIntent(intent)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                container.settingsStore.appleMusicIntroEnabled.collect { enabled ->
+                    AppleMusicIntroService.refreshFromForeground(this@MainActivity, enabled)
+                }
+            }
+        }
         setContent {
             val uiPrefs by container.settingsStore.uiPrefs.collectAsStateWithLifecycle(initialValue = UiPrefs())
             CompositionLocalProvider(LocalListTextScale provides uiPrefs.largeFontScale) {
