@@ -84,12 +84,14 @@ object TrackArtworkCache {
 
     /** 内存命中才返回（同步快查，无 IO 阻塞）；未命中返回 ""，调用方用 song.artworkUrl。 */
     fun cachedSync(context: Context, song: Song): String {
+        if (song.trackArtworkUrl.isNotBlank()) return song.trackArtworkUrl
         if (song.id.isBlank()) return song.artworkUrl
         mem[song.id]?.let { return it }
         return ""
     }
 
     suspend fun resolve(context: Context, song: Song): String = withContext(Dispatchers.IO) {
+        if (song.trackArtworkUrl.isNotBlank()) return@withContext song.trackArtworkUrl
         if (song.id.isBlank()) return@withContext song.artworkUrl
         mem[song.id]?.let { return@withContext it }
         // 局域网远程曲目：内嵌图已经在发送端由 /media/songart 提供，不要在接收端

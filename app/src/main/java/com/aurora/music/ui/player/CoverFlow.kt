@@ -1,0 +1,372 @@
+package com.aurora.music.ui.player
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import com.aurora.music.data.AppContainer
+import com.aurora.music.data.CoverFlowAlbum
+import com.aurora.music.data.LibrarySource
+import com.aurora.music.data.cast.RemoteDeviceLibrary
+import com.aurora.music.data.coverFlowStartIndex
+import com.aurora.music.data.loadCoverFlowAlbums
+import com.aurora.music.model.Song
+import com.aurora.music.ui.components.Artwork
+import com.aurora.music.ui.components.TrackArtwork
+import com.aurora.music.ui.songtranslation.translatedText
+import com.aurora.music.viewmodel.PlayerUiState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.ceil
+
+internal data class CoverFlowEntry(
+    val source: LibrarySource,
+    val remote: RemoteDeviceLibrary?,
+    val song: Song?,
+    // Zero denotes the horizontal Tab entry, which has no portrait transition.
+    val quarterTurns: Int = 0,
+)
+
+@Composable
+internal fun CoverFlow(
+    entry: CoverFlowEntry,
+    portrait: CoverFlowPortraitFrame,
+    container: AppContainer,
+    player: PlayerUiState,
+    onClose: () -> Unit,
+    onPlay: (List<Song>, Int) -> Unit,
+) {
+    val context = LocalContext.current
+    var library by remember(entry) { mutableStateOf<List<CoverFlowAlbum>?>(null) }
+    var failed by remember(entry) { mutableStateOf(false) }
+    var active by remember(entry) { mutableStateOf(0) }
+    var target by remember(entry) { mutableFloatStateOf(0f) }
+    val scroll = remember(entry) { Animatable(0f) }
+    val position = scroll.asState()
+    var flipped by remember { mutableStateOf(false) }
+
+    LaunchedEffect(entry) {
+        try {
+            val loaded = loadCoverFlowAlbums(context.applicationContext, container, entry.source, entry.remote)
+            val index = coverFlowStartIndex(loaded, entry.song)
+            // Snap before publishing the cards so layout and hit-testing start at the same index.
+            scroll.snapTo(index.toFloat())
+            active = index
+            target = index.toFloat()
+            library = loaded
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            failed = true
+        }
+    }
+
+    var entrance by remember { mutableFloatStateOf(if (entry.quarterTurns == 0) 1f else 0f) }
+    LaunchedEffect(entry) {
+        if (entry.quarterTurns != 0) {
+            withFrameNanos { }
+            animate(0f, 1f, animationSpec = tween(520, easing = FastOutSlowInEasing)) { value, _ ->
+                entrance = value
+            }
+        }
+    }
+    val flip by animateFloatAsState(
+        if (flipped) 180f else 0f,
+        tween(360, easing = FastOutSlowInEasing),
+        label = "coverFlowFlip",
+    )
+    // Motion's unit-mass spring uses k = 150 and c = 30.
+    val scrollSpring = remember {
+        spring<Float>(dampingRatio = 1.2247449f, stiffness = 150f, visibilityThreshold = 0.001f)
+    }
+    LaunchedEffect(scroll) {
+        snapshotFlow { target }.collect { destination ->
+            if (scroll.targetValue != destination) {
+                launch { scroll.animateTo(destination, scrollSpring) }
+            }
+        }
+    }
+    fun back() {
+        if (flipped) flipped = false else onClose()
+    }
+    BackHandler { back() }
+
+    BoxWithConstraints(
+        Modifier.fillMaxSize().clipToBounds().background(Color.Black)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            ),
+    ) {
+        val density = LocalDensity.current
+        val side = minOf(maxHeight * 0.683f, maxWidth * 0.78f, 400.dp)
+        val centerGap = side * (250f / 400f)
+        val stackSpacing = side * (100f / 400f)
+        val dragStride = with(density) { (centerGap * 0.8f).toPx().coerceAtLeast(1f) }
+        val cards = library.orEmpty()
+        val selected = position.value.roundToInt().coerceIn(0, cards.lastIndex.coerceAtLeast(0))
+        val focused = cards.getOrNull(active)
+        val showEntryCover = entrance < 1f && portrait.ready && entry.quarterTurns != 0
+        val sideOpacity = if (entry.quarterTurns == 0) 1f
+            else ((entrance - 0.65f) / 0.35f).coerceIn(0f, 1f)
+
+        val radius = ceil((maxWidth / 2 + side) / (stackSpacing * (5f / 6f)).coerceAtLeast(1.dp)).toInt()
+        val start = (selected - radius).coerceAtLeast(0)
+        val end = (selected + radius).coerceAtMost(cards.lastIndex)
+        val sidePx = with(density) { side.toPx().coerceAtLeast(1f) }
+        val tapCard by rememberUpdatedState<(Int) -> Unit> { index ->
+            if (index == active && abs(index - position.value) < 0.02f) flipped = true
+            else {
+                active = index
+                target = index.toFloat()
+            }
+        }
+        val hitCard by rememberUpdatedState<(Offset, Offset) -> Int?> { point, center ->
+            val local = point - center + Offset(sidePx / 2, sidePx / 2)
+            (start..end).sortedBy { abs(it - position.value) }.firstOrNull {
+                CoverFlowProjection(it - position.value, sidePx).contains(local)
+            }
+        }
+        val gesturesEnabled = cards.isNotEmpty() && flip == 0f && entrance == 1f
+
+        Box(
+            Modifier.fillMaxSize().pointerInput(gesturesEnabled, flipped, cards.size, dragStride, sidePx) {
+                if (flipped) {
+                    fun outsideCover(point: Offset): Boolean =
+                        abs(point.x - size.width / 2f) > sidePx / 2f ||
+                            abs(point.y - size.height / 2f) > sidePx / 2f
+
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        if (outsideCover(down.position)) {
+                            val up = waitForUpOrCancellation()
+                            if (up != null && outsideCover(up.position)) {
+                                up.consume()
+                                flipped = false
+                            }
+                        }
+                    }
+                    return@pointerInput
+                }
+                if (!gesturesEnabled) return@pointerInput
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val threshold = 3.dp.toPx()
+                    var dragging = false
+                    var previous = down.position
+                    val history = ArrayDeque<Pair<Long, Float>>()
+                    history.addLast(down.uptimeMillis to down.position.x)
+                    while (true) {
+                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                        if (change.isConsumed) break
+                        if (!change.pressed) {
+                            if (dragging) {
+                                val last = history.last()
+                                val first = history.first()
+                                val elapsed = (last.first - first.first) / 1000f
+                                val velocity = if (elapsed > 0f && change.uptimeMillis - last.first <= 100) {
+                                    ((last.second - first.second) / elapsed).toDp().value
+                                } else 0f
+                                active = (target - velocity * 0.002f).roundToInt().coerceIn(0, cards.lastIndex)
+                                target = active.toFloat()
+                            } else {
+                                hitCard(change.position, Offset(size.width / 2f, size.height / 2f))?.let(tapCard)
+                            }
+                            change.consume()
+                            break
+                        }
+                        if (!dragging && abs(change.position.x - down.position.x) >= threshold) dragging = true
+                        if (dragging) {
+                            target -= (change.position.x - previous.x) / dragStride
+                            previous = change.position
+                            history.addLast(change.uptimeMillis to change.position.x)
+                            while (history.size > 2 && change.uptimeMillis - history.elementAt(1).first >= 100) {
+                                history.removeFirst()
+                            }
+                            change.consume()
+                        }
+                    }
+                    if (dragging) target = active.toFloat()
+                }
+            },
+            contentAlignment = Alignment.Center,
+        ) {
+            for (index in start..end) {
+                val album = cards[index]
+                key(album.albumId, album.tracks.first().id) {
+                    val distance = index - position.value
+                    val depth = abs(distance)
+                    val centerCard = index == selected
+                    val showingBack = centerCard && flip >= 90f
+                    val opacity = when {
+                        centerCard && showEntryCover -> 0f
+                        centerCard -> 1f
+                        else -> sideOpacity
+                    }
+                    Box(
+                        Modifier.zIndex(-depth).size(side)
+                            .graphicsLayer {
+                                rotationY = if (centerCard) flip else 0f
+                                alpha = opacity
+                                compositingStrategy = CompositingStrategy.ModulateAlpha
+                            }
+                            .drawWithContent {
+                                if (centerCard && flip != 0f) {
+                                    drawContent()
+                                } else {
+                                    val matrix = CoverFlowProjection(distance, sidePx).matrix(size.height)
+                                    val canvas = drawContext.canvas.nativeCanvas
+                                    val checkpoint = canvas.save()
+                                    canvas.concat(matrix)
+                                    drawContent()
+                                    canvas.restoreToCount(checkpoint)
+                                }
+                            },
+                    ) {
+                        if (showingBack) {
+                            CoverFlowTracks(
+                                album, entry, container, player, side,
+                                Modifier.graphicsLayer { rotationY = 180f },
+                                onPlay,
+                            )
+                        } else {
+                            CoverFlowArtwork(album, side, shadeOpacity = depth.coerceIn(0f, 1f) * 0.20f) {
+                                if (gesturesEnabled) tapCard(index)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (cards.isEmpty() && !showEntryCover && library == null && !failed) {
+                val song = entry.song
+                if (song != null) {
+                    TrackArtwork(song, Modifier.size(side))
+                    CircularProgressIndicator(
+                        Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(12.dp).size(20.dp),
+                        color = Color.White,
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    CircularProgressIndicator(color = Color.White)
+                }
+            } else if (library?.isEmpty() == true || failed) {
+                Text(if (failed) "无法载入资料库" else "当前资料库没有专辑", color = Color.White)
+            }
+        }
+        if (showEntryCover) {
+            with(density) {
+                portrait.AnimateIntoLandscape(
+                    entry.quarterTurns, entrance, side.toPx(), (maxHeight / 2).toPx(),
+                )
+            }
+        }
+
+        Box(Modifier.fillMaxSize().safeDrawingPadding().alpha(sideOpacity)) {
+            IconButton(onClick = ::back, modifier = Modifier.align(Alignment.TopStart)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, if (flipped) "返回封面" else "关闭 Cover Flow", tint = Color.White)
+            }
+            val title = focused?.title ?: entry.song?.album.orEmpty()
+            val artist = focused?.artist ?: entry.song?.artist.orEmpty()
+            Column(
+                Modifier.align(Alignment.BottomCenter).padding(horizontal = 48.dp, vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(translatedText(artist), color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(translatedText(title), color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoverFlowArtwork(
+    album: CoverFlowAlbum,
+    side: Dp,
+    shadeOpacity: Float,
+    onClick: () -> Unit,
+) {
+    val accent = album.tracks.first().accent
+    val corner = side * 0.03f
+    val shape = RoundedCornerShape(corner)
+    Artwork(
+        album.artworkUrl, accent,
+        Modifier.size(side).clip(shape)
+            .border(1.dp, Color.White.copy(alpha = 0.10f), shape)
+            .drawWithContent {
+                drawContent()
+                if (shadeOpacity > 0f) drawRect(Color.Black.copy(alpha = shadeOpacity))
+            }
+            .semantics {
+                contentDescription = album.title
+                role = Role.Button
+                onClick {
+                    onClick()
+                    true
+                }
+            },
+        avatarCorner = corner,
+    )
+}

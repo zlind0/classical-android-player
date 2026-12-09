@@ -605,14 +605,11 @@ class RemoteLibraryManager(
         val cacheIds = relayCacheIds[cached.deviceId]
         val payload = if (cacheIds != null) filterWireForCache(cached.payload, cacheIds) else cached.payload
         val entries = LinkedHashSet<Pair<String, String>>()
-        // 专辑封面 = 该专辑第一首的内嵌图；按 UI 的分组方式取一次即可。
-        val seenAlbums = HashSet<String>()
+        val seenArtwork = HashSet<String>()
         payload.music.forEach { track ->
-            if (track.hasArt && track.id.isNotBlank() && seenAlbums.add(artGroupKey(track))) {
-                val key = track.mediaKey
-                if (localArtwork(track) == null) {
-                    entries += songArtworkKey(track) to "$base/media/songart?id=${enc(key)}"
-                }
+            val group = artworkIdentity(track).ifBlank { artGroupKey(track) }
+            if (track.hasArt && track.id.isNotBlank() && seenArtwork.add(group) && localArtwork(track) == null) {
+                entries += songArtworkKey(track) to "$base/media/songart?id=${enc(track.mediaKey)}"
             }
         }
         payload.ebooks.filter { it.hasCover }.forEach {
@@ -927,6 +924,9 @@ class RemoteLibraryManager(
                     album = d.album.ifBlank { s.album },
                     albumId = d.albumId.ifBlank { s.albumId },
                     artworkUrl = d.artworkUrl.ifBlank { s.artworkUrl },
+                    trackArtworkUrl = s.trackArtworkUrl,
+                    artworkMd5 = s.artworkMd5,
+                    artworkKey = s.artworkKey,
                     durationSec = d.durationSec.takeIf { it > 0 } ?: s.durationSec,
                     clipStartMs = if (d.clipStartMs == 0L && d.clipEndMs == 0L) s.clipStartMs else d.clipStartMs,
                     clipEndMs = if (d.clipStartMs == 0L && d.clipEndMs == 0L) s.clipEndMs else d.clipEndMs,
@@ -2383,8 +2383,14 @@ class RemoteLibraryManager(
         TrackArtworkCache.contentUriIfValid(appContext, it)
     }
 
-    private fun songArtworkKey(track: RemoteTrackWire): String =
-        track.artMd5?.let { "songart|${track.mediaKey}|$it" } ?: "songart|${track.mediaKey}"
+    private fun artworkIdentity(track: RemoteTrackWire): String =
+        track.artMd5.orEmpty().ifBlank { track.artKey.orEmpty() }
+
+    private fun songArtworkKey(track: RemoteTrackWire): String = when {
+        !track.artMd5.isNullOrBlank() -> "songart|${track.mediaKey}|${track.artMd5}"
+        !track.artKey.isNullOrBlank() -> "songart|hash|${track.artKey}"
+        else -> "songart|${track.mediaKey}"
+    }
 
     private fun projectAlbums(
         sid: String, base: String, tracks: List<RemoteTrackWire>, pathOrder: Boolean,
@@ -2392,13 +2398,18 @@ class RemoteLibraryManager(
         val mergeById = HashMap<String, Boolean>()
         // 专辑封面用「该专辑第一首有封面的曲目」同一个文件：同一张专辑的所有曲目
         // 共享一个封面缓存键，切网后整张专辑都不用重新下载，预取也只需取一次。
-        val artByGroup = HashMap<String, String>()
+        val artByGroup = HashMap<String, Pair<String, String?>>()
+        val artByHash = HashMap<String, String>()
         tracks.forEach { track ->
             if (track.hasArt && track.id.isNotBlank()) {
-                artByGroup.getOrPut(artGroupKey(track)) {
-                    val mediaKey = track.mediaKey
-                    val url = "$base/media/songart?id=${URLEncoder.encode(mediaKey, "UTF-8")}"
-                    localArtwork(track) ?: RemoteArtCache.cachedOrRemote(appContext, sid, songArtworkKey(track), url)
+                val groupKey = artGroupKey(track)
+                val hash = artworkIdentity(track).takeIf { it.isNotBlank() }
+                if (groupKey !in artByGroup || (hash != null && hash !in artByHash)) {
+                    val url = "$base/media/songart?id=${URLEncoder.encode(track.mediaKey, "UTF-8")}"
+                    val artwork = artByHash[hash] ?: localArtwork(track)
+                        ?: RemoteArtCache.cachedOrRemote(appContext, sid, songArtworkKey(track), url)
+                    artByGroup.putIfAbsent(groupKey, artwork to hash)
+                    if (hash != null) artByHash.putIfAbsent(hash, artwork)
                 }
             }
         }
@@ -2409,12 +2420,15 @@ class RemoteLibraryManager(
                 Base64.URL_SAFE or Base64.NO_WRAP,
             )
             mergeById[id] = t.mergeTitles
+            val albumArtwork = artByGroup[artGroupKey(t)]
             Song(
                 id = id,
                 title = t.title.ifBlank { t.id },
                 artist = t.artist,
                 album = t.album,
-                artworkUrl = artByGroup[artGroupKey(t)].orEmpty(),
+                artworkUrl = albumArtwork?.first.orEmpty(),
+                trackArtworkUrl = artByHash[artworkIdentity(t)].orEmpty(),
+                artworkKey = artworkIdentity(t).ifBlank { albumArtwork?.second.orEmpty() },
                 durationSec = t.durationSec,
                 // 虚拟 URL：使用共享 mediaKey，同文件多章与局域网/中继切换共用一份缓存。
                 streamUrl = RemoteUrls.music(sid, t.mediaKey),

@@ -44,6 +44,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Book
+import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -118,6 +119,7 @@ import com.aurora.music.ui.songtranslation.LocalSongTranslation
 import com.aurora.music.ui.songtranslation.translatedSong
 import com.aurora.music.ui.songtranslation.translatedText
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.aurora.music.navigation.Ios5Tab
 import com.aurora.music.navigation.ios5Tabs
 import com.aurora.music.ui.components.Artwork
 import androidx.compose.ui.res.stringResource
@@ -655,6 +657,7 @@ fun Ios5BarKey(
 
 private val tabIcons: Map<String, ImageVector> = mapOf(
     "首页" to Icons.Filled.Home,
+    "Cover Flow" to Icons.Filled.Collections,
     "歌单" to Icons.AutoMirrored.Filled.QueueMusic,
     "视频" to Icons.Filled.Videocam,
     "艺人" to Icons.Filled.Mic,
@@ -663,6 +666,9 @@ private val tabIcons: Map<String, ImageVector> = mapOf(
     "更多" to Icons.Filled.GridView,
     "设置" to Icons.Filled.Settings,
 )
+
+private val coverFlowTab = Ios5Tab("cover_flow", "Cover Flow")
+private val coverFlowTabs = ios5Tabs.take(1) + coverFlowTab + ios5Tabs.drop(1)
 
 /** Icon painted with a vertical gradient (iOS5 tab glyphs). */
 @Composable
@@ -695,7 +701,9 @@ fun Ios5TabBar(
     onNavigate: (String) -> Unit,
     showTopDivider: Boolean = true,
     microphoneOnLeft: Boolean = false,
+    onOpenCoverFlow: (() -> Unit)? = null,
 ) {
+    val tabs = if (onOpenCoverFlow == null) ios5Tabs else coverFlowTabs
     Column(Modifier.fillMaxWidth()) {
         if (showTopDivider) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.35f)))
@@ -704,8 +712,8 @@ fun Ios5TabBar(
             Modifier.fillMaxWidth().height(Ios5Dimens.TabHeight)
                 .absolutePadding(left = if (microphoneOnLeft) SiriButtonLeftMargin + SiriButtonSize else 0.dp),
         ) {
-            ios5Tabs.forEachIndexed { index, tab ->
-                if (!microphoneOnLeft && index == ios5Tabs.size / 2) {
+            tabs.forEachIndexed { index, tab ->
+                if (!microphoneOnLeft && index == tabs.size / 2) {
                     Spacer(Modifier.width(SiriButtonSize))
                 }
                 val selected = currentRoute == tab.route
@@ -723,7 +731,10 @@ fun Ios5TabBar(
                                 )
                             }
                         }
-                        .clickable { onNavigate(tab.route) },
+                        .clickable {
+                            if (tab.route == coverFlowTab.route) onOpenCoverFlow?.invoke()
+                            else onNavigate(tab.route)
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     Column(

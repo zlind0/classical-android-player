@@ -24,6 +24,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -84,7 +87,7 @@ class LocalLibrary(
     private val treeSnapshot = FileTreeSnapshot(File(context.filesDir, "mediastore_tree.json"))
     private val mergeAlgoVersionFile = File(context.filesDir, "mediastore_merge_algo_version")
 
-    override var songs: List<Song> = emptyList(); private set
+    @Volatile override var songs: List<Song> = emptyList(); private set
     @Volatile var albums: List<Album> = emptyList(); private set
     @Volatile var artists: List<Artist> = emptyList(); private set
     private var byId: Map<String, Song> = emptyMap()
@@ -98,9 +101,62 @@ class LocalLibrary(
 
     // 合并表只在专辑详情/播放页用到：库重建完成后在后台补算，
     // 不占首屏时间（原来是同步读第二张全表 + 每专辑一次 Gson 解析）。
-    private val mergeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val libraryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mergeMutex = Mutex()
     @Volatile private var mergeJob: Job? = null
+
+    private class ArtworkIndex(val source: List<Song>) {
+        @Volatile var tracks = source
+        lateinit var job: Job
+    }
+
+    private var artworkIndex: ArtworkIndex? = null
+
+    @Synchronized
+    private fun trackArtworkIndex(): ArtworkIndex {
+        val source = songs
+        artworkIndex?.let { index ->
+            if (index.source === source) return index
+            index.job.cancel()
+        }
+        val index = ArtworkIndex(source)
+        index.job = libraryScope.launch {
+            // MediaStore's album URI is shared. Read one physical file for all its CUE
+            // tracks and share the resulting artwork index between browsing and LAN serving.
+            val files = source.groupBy { it.path.ifBlank { it.streamUrl.ifBlank { it.id } } }
+            val batches = files.values.chunked(((files.size + 3) / 4).coerceAtLeast(1))
+            index.tracks = coroutineScope {
+                batches.map { batch ->
+                    async {
+                        batch.flatMap { tracks ->
+                            val track = tracks.firstOrNull { it.available } ?: tracks.first()
+                            val url = track.trackArtworkUrl.ifBlank {
+                                if (track.available) TrackArtworkCache.resolve(context, track)
+                                else track.artworkUrl
+                            }
+                            val hash = TrackArtworkCache.embeddedMd5(context, url).orEmpty()
+                            tracks.map { song ->
+                                val artwork = if (hash.isNotBlank()) url else song.artworkUrl.ifBlank { url }
+                                song.copy(trackArtworkUrl = artwork, artworkMd5 = hash)
+                            }
+                        }
+                    }
+                }.awaitAll().flatten()
+            }
+        }
+        artworkIndex = index
+        return index
+    }
+
+    /** LAN catalog requests get the current snapshot while the first artwork pass runs. */
+    fun sharedSongsWithTrackArtwork(): List<Song> = trackArtworkIndex().tracks
+
+    suspend fun songsWithTrackArtwork(): List<Song> {
+        ensureLoaded()
+        val index = trackArtworkIndex()
+        index.job.join()
+        return index.tracks
+    }
 
     @Volatile private var dirOf: Map<String, String> = emptyMap()
     @Volatile private var cuePathById: Map<String, String> = emptyMap()
@@ -382,7 +438,7 @@ class LocalLibrary(
         availSongs: List<Song>,
     ) {
         mergeJob?.cancel()
-        mergeJob = mergeScope.launch {
+        mergeJob = libraryScope.launch {
             mergeMutex.withLock {
                 runCatching {
                     val storedMerges = dao.allMerges()
@@ -437,6 +493,8 @@ class LocalLibrary(
             artist = artist,
             album = album,
             artworkUrl = artworkUrl,
+            trackArtworkUrl = TrackArtworkCache.contentUri(context, artMd5),
+            artworkMd5 = artMd5,
             durationSec = durationSec,
             accent = accentFor(mediaId),
             streamUrl = streamUrl,

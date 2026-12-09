@@ -695,6 +695,7 @@ fun ScannedTrack.toSong(): Song {
         artist = artistDisplayName(artist),
         album = albumDisplayName(album),
         artworkUrl = artworkUrl,
+        artworkMd5 = artMd5,
         durationSec = durationSec,
         // 查询时不做 File.exists() 预检（大库下是全表 stat 风暴）；
         // 文件真没了由播放报错时标 unavailable + 跳过

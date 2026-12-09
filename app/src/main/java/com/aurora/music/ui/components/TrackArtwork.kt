@@ -42,7 +42,7 @@ fun TrackArtwork(
     // 上层新图目标 (songId, url)，url 空 = 无；底层已确认显示的 URL（"" = 默认图）
     var top by remember { mutableStateOf("" to "") }
     var bottomUrl by remember { mutableStateOf("") }
-    LaunchedEffect(song.id, song.artworkUrl, song.path, song.streamUrl) {
+    LaunchedEffect(song.id, song.artworkUrl, song.trackArtworkUrl, song.path, song.streamUrl) {
         val sync = TrackArtworkCache.cachedSync(context, song)
         val url = if (sync.isNotBlank()) sync else TrackArtworkCache.resolve(context, song)
         // 取消后不再写状态，防止慢 IO 把旧歌结果盖到新歌上
@@ -112,7 +112,7 @@ fun rememberTrackArtworkUrl(song: Song): String {
     if (song.id.isBlank()) return song.artworkUrl
     val context = LocalContext.current
     var displayed by remember { mutableStateOf("" to "") }
-    LaunchedEffect(song.id, song.artworkUrl, song.path, song.streamUrl) {
+    LaunchedEffect(song.id, song.artworkUrl, song.trackArtworkUrl, song.path, song.streamUrl) {
         val sync = TrackArtworkCache.cachedSync(context, song)
         if (sync.isNotBlank()) {
             displayed = song.id to sync

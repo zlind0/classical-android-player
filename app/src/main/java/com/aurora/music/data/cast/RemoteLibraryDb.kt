@@ -34,9 +34,9 @@ internal data class RemoteLibrarySnapshot(
  */
 internal object RemoteLibraryDb {
 
-    private const val SCHEMA_VERSION = 11
+    private const val SCHEMA_VERSION = 12
     private const val TRACK_COLUMNS = "id, title, artist, album, albumId, artistId, durationSec, " +
-        "trackNumber, discNumber, hasArt, mergeTitles, path, startMs, endMs, mediaId, artMd5"
+        "trackNumber, discNumber, hasArt, mergeTitles, path, startMs, endMs, mediaId, artMd5, artKey"
     private const val DB_EXT = ".db"
 
     fun file(dir: File, deviceId: String): File = File(dir, safeId(deviceId) + DB_EXT)
@@ -242,7 +242,7 @@ internal object RemoteLibraryDb {
                 albumId = getString(4), artistId = getString(5), durationSec = getInt(6),
                 trackNumber = getInt(7), discNumber = getInt(8), hasArt = getInt(9) != 0,
                 mergeTitles = getInt(10) != 0, path = getString(11), startMs = getLong(12),
-                endMs = getLong(13), mediaId = getString(14), artMd5 = getString(15),
+                endMs = getLong(13), mediaId = getString(14), artMd5 = getString(15), artKey = getString(16),
             ))
         }
     }
@@ -301,6 +301,7 @@ internal object RemoteLibraryDb {
                     track.put("endMs", t.endMs)
                     track.put("mediaId", t.mediaId)
                     track.put("artMd5", t.artMd5)
+                    track.put("artKey", t.artKey)
                     track.put("browseAlbumKey", artGroupKey(t))
                     track.put("browseArtist", remoteArtistName(t.artist))
                     it.insert("tracks", null, track)
@@ -447,8 +448,15 @@ internal object RemoteLibraryDb {
                         db.setTransactionSuccessful()
                         return db
                     }
+                    11 -> {
+                        db.execSQL("ALTER TABLE tracks ADD COLUMN artKey TEXT")
+                        db.version = SCHEMA_VERSION
+                        db.setTransactionSuccessful()
+                        return db
+                    }
                     10 -> {
                         db.execSQL("ALTER TABLE tracks ADD COLUMN artMd5 TEXT")
+                        db.execSQL("ALTER TABLE tracks ADD COLUMN artKey TEXT")
                         db.version = SCHEMA_VERSION
                         db.setTransactionSuccessful()
                         return db
@@ -469,6 +477,7 @@ internal object RemoteLibraryDb {
                         }
                         createMusicBrowseIndexes(db)
                         db.execSQL("ALTER TABLE tracks ADD COLUMN artMd5 TEXT")
+                        db.execSQL("ALTER TABLE tracks ADD COLUMN artKey TEXT")
                         db.version = SCHEMA_VERSION
                         db.setTransactionSuccessful()
                         return db
@@ -491,7 +500,7 @@ internal object RemoteLibraryDb {
                         "artistId TEXT NOT NULL, durationSec INTEGER NOT NULL, trackNumber INTEGER NOT NULL, " +
                         "discNumber INTEGER NOT NULL, hasArt INTEGER NOT NULL, mergeTitles INTEGER NOT NULL, " +
                         "path TEXT NOT NULL, startMs INTEGER NOT NULL, endMs INTEGER NOT NULL, " +
-                        "mediaId TEXT NOT NULL, artMd5 TEXT, browseAlbumKey TEXT NOT NULL, browseArtist TEXT NOT NULL)",
+                        "mediaId TEXT NOT NULL, artMd5 TEXT, artKey TEXT, browseAlbumKey TEXT NOT NULL, browseArtist TEXT NOT NULL)",
                 )
                 db.execSQL(
                     "CREATE TABLE ebook_roots (" +

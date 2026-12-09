@@ -75,9 +75,9 @@ class LocalLibraryHttpProvider(
                 startMs = it.clipStartMs,
                 endMs = it.clipEndMs,
                 mediaId = mediaIdOf(it),
-                artMd5 = if (mediaIdOf(it).isBlank()) {
-                    TrackArtworkCache.embeddedMd5(appContext, servedArtworkUri(it))
-                } else null,
+                artMd5 = it.artworkMd5.ifBlank {
+                    TrackArtworkCache.embeddedMd5(appContext, servedArtworkUri(it)).orEmpty()
+                }.takeIf { hash -> hash.isNotBlank() },
             )
         }
         val ebookList = ebooks.distinctBy { it.path }.filter { it.path.isNotBlank() }.map {
@@ -165,9 +165,9 @@ class LocalLibraryHttpProvider(
                 startMs = it.clipStartMs,
                 endMs = it.clipEndMs,
                 mediaId = mediaIdOf(it),
-                artMd5 = if (mediaIdOf(it).isBlank()) {
-                    TrackArtworkCache.embeddedMd5(appContext, servedArtworkUri(it))
-                } else null,
+                artMd5 = it.artworkMd5.ifBlank {
+                    TrackArtworkCache.embeddedMd5(appContext, servedArtworkUri(it)).orEmpty()
+                }.takeIf { hash -> hash.isNotBlank() },
             )
         }
         val ebookList = ebooks.distinctBy { it.path }.filter { it.path.isNotBlank() }.map {
@@ -396,7 +396,9 @@ class LocalLibraryHttpProvider(
     }
 
     private fun servedArtworkUri(song: Song): String =
-        TrackArtworkCache.cachedSync(appContext, song).ifBlank { song.artworkUrl }
+        song.trackArtworkUrl.ifBlank {
+            TrackArtworkCache.cachedSync(appContext, song).ifBlank { song.artworkUrl }
+        }
 
     private fun sendArtForSong(out: OutputStream, song: Song) {
         val uri = servedArtworkUri(song)

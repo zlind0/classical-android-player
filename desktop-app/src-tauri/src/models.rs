@@ -93,6 +93,8 @@ pub struct TrackDto {
     pub track_number: i64,
     pub disc_number: i64,
     pub has_art: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub art_key: Option<String>,
     pub merge_titles: bool,
     pub path: String,
     pub file_name: String,
@@ -220,6 +222,8 @@ pub struct WireTrack {
     pub track_number: i64,
     pub disc_number: i64,
     pub has_art: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub art_key: Option<String>,
     pub merge_titles: bool,
     pub path: String,
     /// Library root that owns this track. Used by relay folder ACLs.

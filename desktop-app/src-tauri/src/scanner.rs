@@ -113,7 +113,7 @@ struct PreparedTrack {
     size: i64,
     mtime: i64,
     from_video: bool,
-    art_dir: Option<PathBuf>,
+    art_key: Option<String>,
     start_ms: i64,
     end_ms: i64,
     media_id: String,
@@ -140,14 +140,15 @@ fn collect_music<F: Fn(ScanProgress)>(
     progress: &F,
 ) -> (
     Vec<MusicItem>,
-    HashMap<PathBuf, Option<ArtBlob>>,
+    HashMap<String, ArtBlob>,
     Vec<String>,
 ) {
     let files = collect_files(root_path, util::is_media_ext);
     let total = files.len() as i64;
     let folder_mode = root.music_mode.as_deref() == Some(MODE_FOLDER);
     let mut items = Vec::with_capacity(files.len());
-    let mut dir_arts: HashMap<PathBuf, Option<ArtBlob>> = HashMap::new();
+    let mut directory_art = HashMap::new();
+    let mut artwork = HashMap::new();
     let mut dir_candidates: HashMap<PathBuf, Vec<CueAudioCandidate>> = HashMap::new();
     for file in &files {
         let dir = Path::new(&file.path)
@@ -277,8 +278,15 @@ fn collect_music<F: Fn(ScanProgress)>(
             file_duration_ms = duration_sec * 1000;
         }
 
-        let has_art = remember_art(&mut dir_arts, &dir, tag_ref.and_then(|t| t.picture.clone()));
-        let art_dir = if has_art { Some(dir.clone()) } else { None };
+        let embedded = tag_ref.and_then(|tags| tags.picture.clone())
+            .map(|picture| remember_music_art(&mut artwork, root.id, picture));
+        let fallback = directory_art.entry(dir.clone()).or_insert_with(|| {
+            util::dir_cover(&dir).map(|picture| remember_music_art(&mut artwork, root.id, picture))
+        });
+        if fallback.is_none() {
+            *fallback = embedded.clone();
+        }
+        let art_key = embedded.or_else(|| fallback.clone());
         let media_id = format!("f:{}:{}", root.id, &util::sha1_hex(file.path.as_bytes())[..16]);
 
         let chapter_set = if from_video {
@@ -348,7 +356,7 @@ fn collect_music<F: Fn(ScanProgress)>(
                         })
                 };
                 items.push(MusicItem::Track(Box::new(PreparedTrack {
-                    art_dir: art_dir.clone(),
+                    art_key: art_key.clone(),
                     path: file.path.clone(),
                     rel_path: file.rel_path.clone(),
                     file_name: file.file_name.clone(),
@@ -373,7 +381,7 @@ fn collect_music<F: Fn(ScanProgress)>(
             }
         } else {
             items.push(MusicItem::Track(Box::new(PreparedTrack {
-                art_dir,
+                art_key,
                 path: file.path.clone(),
                 rel_path: file.rel_path.clone(),
                 file_name: file.file_name.clone(),
@@ -405,23 +413,17 @@ fn collect_music<F: Fn(ScanProgress)>(
         scanned: total,
         total,
     });
-    (items, dir_arts, errors)
+    (items, artwork, errors)
 }
 
-fn remember_art(
-    dir_arts: &mut HashMap<PathBuf, Option<ArtBlob>>,
-    dir: &Path,
-    embedded: Option<(String, Vec<u8>)>,
-) -> bool {
-    let entry = dir_arts
-        .entry(dir.to_path_buf())
-        .or_insert_with(|| util::dir_cover(dir).map(|(mime, data)| ArtBlob { mime, data }));
-    if entry.is_none() {
-        if let Some((mime, data)) = embedded {
-            *entry = Some(ArtBlob { mime, data });
-        }
-    }
-    entry.is_some()
+fn remember_music_art(
+    artwork: &mut HashMap<String, ArtBlob>,
+    root_id: i64,
+    (mime, data): (String, Vec<u8>),
+) -> String {
+    let key = format!("music:{root_id}:{}", util::sha1_hex(&data));
+    artwork.entry(key.clone()).or_insert(ArtBlob { mime, data });
+    key
 }
 
 // ------------------------------------------------------------ write batching
@@ -475,40 +477,23 @@ where
     Ok(value)
 }
 
-fn write_music_art(
-    db: &Db,
-    root: &RootInfo,
-    dir_arts: HashMap<PathBuf, Option<ArtBlob>>,
-) -> Result<()> {
-    // Album covers first so track rows can point at stable keys.
-    let mut pending: Vec<(String, ArtBlob)> = dir_arts
-        .into_iter()
-        .filter_map(|(dir, blob)| {
-            blob.map(|blob| (format!("album:{}:{}", root.id, path_key(&dir)), blob))
-        })
-        .collect();
-    while !pending.is_empty() {
-        let batch: Vec<(String, ArtBlob)> = pending.drain(..pending.len().min(ART_CHUNK)).collect();
+fn write_music_art(db: &Db, artwork: HashMap<String, ArtBlob>) -> Result<()> {
+    let mut pending = artwork.into_iter();
+    loop {
+        let batch: Vec<_> = pending.by_ref().take(ART_CHUNK).collect();
+        if batch.is_empty() {
+            return Ok(());
+        }
         with_write_tx(db, |tx| {
             for (key, blob) in batch {
-                // Only replace when the bytes changed, to keep rescans cheap.
-                let same: Option<i64> = tx
-                    .query_row("SELECT size FROM art WHERE key = ?1", params![key], |row| {
-                        row.get(0)
-                    })
-                    .ok();
-                if same == Some(blob.data.len() as i64) {
-                    continue;
-                }
                 tx.execute(
-                    "INSERT OR REPLACE INTO art(key, mime, data, size) VALUES (?1, ?2, ?3, ?4)",
+                    "INSERT OR IGNORE INTO art(key, mime, data, size) VALUES (?1, ?2, ?3, ?4)",
                     params![key, blob.mime, blob.data, blob.data.len() as i64],
                 )?;
             }
             Ok(())
         })?;
     }
-    Ok(())
 }
 
 fn write_music_batch(
@@ -560,10 +545,7 @@ fn write_music_batch(
                 )?;
             }
             MusicItem::Track(track) => {
-                let art_key = track
-                    .art_dir
-                    .as_ref()
-                    .map(|dir| format!("album:{}:{}", root.id, path_key(dir)));
+                let art_key = &track.art_key;
                 statement.execute(params![
                     root.id,
                     track.path,
@@ -617,9 +599,9 @@ fn finish_music(
     )? as i64;
 
     tx.execute(
-        "DELETE FROM art WHERE key LIKE ?1
-         AND key NOT IN (SELECT art_key FROM tracks WHERE root_id = ?2 AND art_key IS NOT NULL)",
-        params![format!("album:{}:%", root.id), root.id],
+        "DELETE FROM art WHERE (key LIKE ?1 OR key LIKE ?2)
+         AND key NOT IN (SELECT art_key FROM tracks WHERE root_id = ?3 AND art_key IS NOT NULL)",
+        params![format!("album:{}:%", root.id), format!("music:{}:%", root.id), root.id],
     )?;
     Ok(())
 }
@@ -1395,7 +1377,8 @@ fn load_existing(conn: &Connection, root: &RootInfo) -> Result<Existing> {
     match root.kind.as_str() {
         KIND_MUSIC => {
             let mut stmt = conn.prepare(
-                "SELECT path, size, mtime, cue_path, cue_mtime FROM tracks WHERE root_id = ?1",
+                "SELECT path, size, mtime, cue_path, cue_mtime FROM tracks
+                 WHERE root_id = ?1 AND (art_key IS NULL OR art_key NOT LIKE 'album:%')",
             )?;
             let mut rows = stmt.query(params![root.id])?;
             let mut map = HashMap::new();
@@ -1477,7 +1460,7 @@ where
         // Collection (walking the filesystem + reading tags) happens without
         // holding the database lock so the HTTP server keeps answering.
         enum Collected {
-            Music(Vec<MusicItem>, HashMap<PathBuf, Option<ArtBlob>>),
+            Music(Vec<MusicItem>, HashMap<String, ArtBlob>),
             Audiobooks(Vec<PreparedBook>),
             Books(Vec<BookItem>),
             Videos(Vec<VideoEntry>),
@@ -1485,10 +1468,10 @@ where
 
         let collected = match root.kind.as_str() {
             KIND_MUSIC => {
-                let (items, dir_arts, errors) =
+                let (items, artwork, errors) =
                     collect_music(&root, &root_path, music_existing, &progress);
                 summary.errors = errors;
-                Collected::Music(items, dir_arts)
+                Collected::Music(items, artwork)
             }
             KIND_AUDIOBOOK => {
                 let (books, errors) = collect_audiobooks(&root, &root_path, &progress);
@@ -1512,8 +1495,8 @@ where
         // one, so adding a root or a `/library/*` request never has to wait for
         // a whole big directory to be written.
         let item_count = match collected {
-            Collected::Music(items, dir_arts) => {
-                write_music_art(db, &root, dir_arts)?;
+            Collected::Music(items, artwork) => {
+                write_music_art(db, artwork)?;
                 let count = write_batched(db, items, |tx, batch| {
                     write_music_batch(tx, &root, token, music_existing, batch, &mut summary)
                 })?;
@@ -1709,6 +1692,46 @@ mod tests {
         assert_eq!(stats.tracks, 3);
         assert_eq!(stats.video_tracks, 1);
         assert!(stats.library_version > 0);
+    }
+
+    #[test]
+    fn exports_content_identifiers_for_distinct_track_covers() {
+        use lofty::config::WriteOptions;
+        use lofty::picture::{MimeType, Picture, PictureType};
+        use lofty::tag::{Tag, TagExt, TagType};
+
+        let base = scratch_dir("scan-track-covers");
+        let root_dir = base.join("library");
+        let photos = [vec![0xff, 0xd8, 1], vec![0xff, 0xd8, 2]];
+        for (index, cover) in [0, 1, 0].into_iter().enumerate() {
+            let path = root_dir.join(format!("{}.wav", index + 1));
+            write_file(&path, &wav_bytes());
+            let mut tag = Tag::new(TagType::Id3v2);
+            tag.push_picture(
+                Picture::unchecked(photos[cover].clone())
+                    .pic_type(PictureType::CoverFront)
+                    .mime_type(MimeType::Jpeg)
+                    .build(),
+            );
+            tag.save_to_path(&path, WriteOptions::default()).unwrap();
+        }
+        let db = Db::open(&base.join("library.db")).unwrap();
+        let root = db::add_root(
+            &db.lock(), root_dir.to_str().unwrap(), KIND_MUSIC, Some(MODE_FOLDER), None, false,
+        ).unwrap();
+        scan_root(&db, root.id, false, |_| {}).unwrap();
+
+        let conn = db.lock();
+        let snapshot = db::wire_snapshot(&conn, "device", "Music Library").unwrap();
+        let tracks = snapshot.music;
+        assert_eq!(tracks.len(), 3);
+        assert!(tracks.iter().all(|track| track.art_key.is_some()));
+        assert_eq!(tracks[0].art_key, tracks[2].art_key);
+        assert_ne!(tracks[0].art_key, tracks[1].art_key);
+        for (track, cover) in tracks.iter().zip([0, 1, 0]) {
+            let (_, bytes) = db::track_art(&conn, &track.media_id).unwrap().unwrap();
+            assert_eq!(bytes, photos[cover]);
+        }
     }
 
     #[test]

@@ -321,6 +321,8 @@ fun Ios5PlayerPage(
     onExitCast: (() -> Unit)? = null,
     onSeekFinished: (() -> Unit)? = null,
     onOpenCurrentAlbum: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    artworkModifier: Modifier = Modifier,
 ) {
     val song = state.current
     val context = LocalContext.current
@@ -371,7 +373,7 @@ fun Ios5PlayerPage(
         // 根吃掉所有点按：背景不挡触摸，没有这层，点封面会漏到后面内容面的列表行上导致切歌。
         // 根背景用黑底渐变的末端色：灰条/底栏的 dp 预算和真实内容高度有 1~6dp 漂移，
         // 万一最底下露出一条缝，也是黑的，不会像原来那样露出一道白边。
-        Modifier.fillMaxSize().background(Color(0xFF14161B))
+        modifier.fillMaxSize().background(Color(0xFF14161B))
             .clickable(
                 indication = null,
                 interactionSource = remember { MutableInteractionSource() },
@@ -614,7 +616,7 @@ fun Ios5PlayerPage(
         ) {
             TrackArtwork(
                 song,
-                Modifier.size(coverSide),
+                artworkModifier.size(coverSide),
                 fullQuality = true,
             )
         }

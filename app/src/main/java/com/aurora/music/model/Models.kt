@@ -38,6 +38,9 @@ data class Song(
     // 有声书 m4b 内嵌章节：文件内播放区间（毫秒）。endMs = 0 表示播到文件末尾。
     val clipStartMs: Long = 0L,
     val clipEndMs: Long = 0L,
+    val trackArtworkUrl: String = "",
+    val artworkMd5: String = "",
+    val artworkKey: String = "",
 )
 
 data class Album(

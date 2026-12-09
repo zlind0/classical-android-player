@@ -2,6 +2,7 @@ package com.aurora.music.ui.ios5
 
 import android.app.Activity
 import android.app.Application
+import android.content.res.Configuration
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -52,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -67,8 +69,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -86,6 +92,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.aurora.music.AuroraApplication
 import com.aurora.music.R
 import com.aurora.music.data.AudioPrefs
+import com.aurora.music.data.LibrarySource
+import com.aurora.music.data.video.autoRotateEnabled
 import com.aurora.music.navigation.Ios5Routes
 import com.aurora.music.navigation.Ios5TabNavViewModel
 import com.aurora.music.navigation.Ios5TabNavigator
@@ -104,6 +112,9 @@ import com.aurora.music.ui.browse.Ios5GroupDetail
 import com.aurora.music.ui.browse.Ios5GroupsBrowse
 import com.aurora.music.ui.browse.Ios5SongsBrowse
 import com.aurora.music.ui.browse.searchScopeFor
+import com.aurora.music.ui.player.CoverFlow
+import com.aurora.music.ui.player.CoverFlowEntry
+import com.aurora.music.ui.player.CoverFlowPortraitFrame
 import com.aurora.music.ui.player.Ios5MiniStrip
 import com.aurora.music.ui.player.Ios5AudiobookPlayerPage
 import com.aurora.music.ui.player.Ios5PlayerPage
@@ -389,6 +400,9 @@ fun Ios5App() {
     val browseVM: Ios5BrowseViewModel = viewModel()
 
     val playerState by playerVM.state.collectAsStateWithLifecycle()
+    val librarySource by container.librarySource.collectAsStateWithLifecycle()
+    val castSender by container.ebookCast.senderState.collectAsStateWithLifecycle()
+    val castOutput by container.ebookCast.state.collectAsStateWithLifecycle()
     // 投屏接收：音频接收并入统一播放页；电子书接收和 AirPlay 视频镜像仍走各自浮层。
     val receiveState by container.castReceiver.state.collectAsStateWithLifecycle()
     val standardCastState by container.castHub.state.collectAsStateWithLifecycle()
@@ -876,6 +890,12 @@ fun Ios5App() {
         return
     }
 
+    var coverFlowEntry by remember { mutableStateOf<CoverFlowEntry?>(null) }
+    val portraitLayer = rememberGraphicsLayer()
+    val coverFlowPortrait = remember(portraitLayer) { CoverFlowPortraitFrame(portraitLayer) }
+    val display = LocalView.current.display
+    val orientation = LocalConfiguration.current.orientation
+
     CompositionLocalProvider(
         LocalSongTranslation provides container.songTranslation,
     ) {
@@ -923,6 +943,62 @@ fun Ios5App() {
             receiveState is com.aurora.music.data.cast.CastReceiveState.Incoming ||
             receiveState is com.aurora.music.data.cast.CastReceiveState.Ebook ||
             airPlayPlaying?.video != null || abookBubble != null || landscapeSleepBubble
+
+        val remoteSongDevice = currentSong.id.takeIf { it.startsWith("remote:") }
+            ?.removePrefix("remote:")?.substringBeforeLast(':')
+        val playingRemote = cachedRemoteLibraries.firstOrNull { it.deviceId == remoteSongDevice }
+        val playingLocalSource = when {
+            currentSong.id.startsWith("file:") -> LibrarySource.FILE
+            currentSong.id.substringBefore('#').toLongOrNull() != null -> LibrarySource.MEDIastore
+            else -> null
+        }
+        val localMusicPage = playerState.expanded && playerState.hasTrack && playerState.abookId == null &&
+            (playingRemote != null || playingLocalSource != null) && !tabCovered &&
+            receiveState is com.aurora.music.data.cast.CastReceiveState.Idle && !receivingCast &&
+            !castSender.active && castOutput.mode == com.aurora.music.data.ebook.EbookCastMode.OFF
+
+        val rotation = display?.rotation
+        var portraitRotation by remember { mutableStateOf<Int?>(null) }
+        val previousRotation = portraitRotation
+        val quarterTurns = if (rotation == null || previousRotation == null) 0
+            else (rotation - previousRotation + 4) % 4
+        val rotationEntry = if (
+            landscape && orientation == Configuration.ORIENTATION_LANDSCAPE &&
+            quarterTurns % 2 == 1 && localMusicPage && coverFlowEntry == null && autoRotateEnabled(context)
+        ) {
+            CoverFlowEntry(
+                playingLocalSource ?: librarySource, playingRemote, currentSong,
+                if (quarterTurns == 1) 1 else -1,
+            )
+        } else null
+
+        SideEffect {
+            if (!landscape && orientation == Configuration.ORIENTATION_PORTRAIT) {
+                portraitRotation = rotation.takeIf { localMusicPage }
+                if (coverFlowEntry != null) coverFlowEntry = null
+            } else if (landscape && orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                if (rotationEntry != null) coverFlowEntry = rotationEntry
+                portraitRotation = null
+            }
+        }
+
+        fun openCoverFlowFromTab() {
+            val playback = playerVM.state.value
+            val current = playback.current.takeIf { playback.hasTrack && playback.abookId == null }
+            val playingDeviceId = current?.id?.takeIf { it.startsWith("remote:") }
+                ?.removePrefix("remote:")?.substringBeforeLast(':')
+            val route = parseIos5Route(tabNav.currentRoute)
+            val deviceId = if (route.base == "ios5_remote_group") route.query["device"] else playingDeviceId
+            val remote = deviceId?.let { id ->
+                container.remoteLibrary.cachedLibraries.value.firstOrNull { it.deviceId == id } ?: return
+            }
+            val source = when {
+                current?.id?.startsWith("file:") == true -> LibrarySource.FILE
+                current?.id?.substringBefore('#')?.toLongOrNull() != null -> LibrarySource.MEDIastore
+                else -> container.librarySource.value
+            }
+            coverFlowEntry = CoverFlowEntry(source, remote, current.takeIf { deviceId == playingDeviceId })
+        }
         SiriLayer(
             session = siri,
             screenHeight = maxHeight,
@@ -2100,6 +2176,7 @@ fun Ios5App() {
                                     onNavigate = { navigateTopLevel(it) },
                                     showTopDivider = false,
                                     microphoneOnLeft = true,
+                                    onOpenCoverFlow = ::openCoverFlowFromTab,
                                 )
                             }
                             Box(
@@ -2298,6 +2375,13 @@ fun Ios5App() {
                     NowPlayingTranslationScope {
                     Ios5PlayerPage(
                         state = playerState,
+                        modifier = if (localMusicPage) {
+                            Modifier.onGloballyPositioned(coverFlowPortrait::setPage)
+                                .then(coverFlowPortrait.capture())
+                        } else Modifier,
+                        artworkModifier = if (localMusicPage) {
+                            Modifier.onGloballyPositioned(coverFlowPortrait::setCover)
+                        } else Modifier,
                         onCollapse = { playerVM.setExpanded(false) },
                         onOpenCurrentAlbum = onOpenCurrentAlbum,
                         onTogglePlay = { playerVM.togglePlay() },
@@ -2466,6 +2550,17 @@ fun Ios5App() {
             }
             if (landscapeSleepBubble) {
                 com.aurora.music.ui.player.SleepBubble(onDismiss = { landscapeSleepBubble = false })
+            }
+            val coverFlow = coverFlowEntry ?: rotationEntry
+            if (landscape && coverFlow != null && !tabCovered) {
+                CoverFlow(
+                    entry = coverFlow,
+                    portrait = coverFlowPortrait,
+                    container = container,
+                    player = playerState,
+                    onClose = { coverFlowEntry = null },
+                    onPlay = { songs, index -> playerVM.playAll(songs, index) },
+                )
             }
         }
         }

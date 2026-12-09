@@ -529,7 +529,7 @@ fn content_signature(conn: &Connection) -> Result<String> {
 
     let mut stmt = conn.prepare(
         "SELECT id, title, artist, album, path, duration_sec, track_no, disc_no,
-                from_video, has_art, size, mtime, start_ms, end_ms, media_id
+                from_video, has_art, size, mtime, start_ms, end_ms, media_id, COALESCE(art_key, '')
          FROM tracks ORDER BY id",
     )?;
     let mut rows = stmt.query([])?;
@@ -549,6 +549,7 @@ fn content_signature(conn: &Connection) -> Result<String> {
         feed_i64(&mut hasher, row.get(12)?);
         feed_i64(&mut hasher, row.get(13)?);
         feed_str(&mut hasher, &row.get::<_, String>(14)?);
+        feed_str(&mut hasher, &row.get::<_, String>(15)?);
     }
     drop(rows);
     drop(stmt);
@@ -868,8 +869,8 @@ pub fn remove_root(conn: &Connection, id: i64) -> Result<()> {
         params![id],
     )?;
     tx.execute(
-        "DELETE FROM art WHERE key LIKE ?1",
-        params![format!("album:{}:%", id)],
+        "DELETE FROM art WHERE key LIKE ?1 OR key LIKE ?2",
+        params![format!("album:{}:%", id), format!("music:{}:%", id)],
     )?;
     tx.execute(
         "DELETE FROM art WHERE key LIKE ?1",
@@ -899,8 +900,8 @@ pub fn clear_root_items(conn: &Connection, root_id: i64) -> Result<()> {
                 params![root_id],
             )?;
             tx.execute(
-                "DELETE FROM art WHERE key LIKE ?1",
-                params![format!("album:{}:%", root_id)],
+                "DELETE FROM art WHERE key LIKE ?1 OR key LIKE ?2",
+                params![format!("album:{}:%", root_id), format!("music:{}:%", root_id)],
             )?;
             tx.execute("DELETE FROM tracks WHERE root_id = ?1", params![root_id])?;
         }
@@ -973,7 +974,7 @@ pub fn load_tracks(conn: &Connection) -> Result<(bool, Vec<TrackDto>)> {
     let sql = format!(
         "SELECT t.id, t.title, t.artist, t.album, t.duration_sec, t.track_no, t.disc_no,
                 t.has_art, t.path, t.file_name, t.size, t.from_video, t.root_id,
-                t.start_ms, t.end_ms, t.media_id
+                t.start_ms, t.end_ms, t.media_id, t.art_key
          FROM tracks t JOIN roots r ON r.id = t.root_id
          ORDER BY {order}"
     );
@@ -1006,6 +1007,11 @@ pub fn load_tracks(conn: &Connection) -> Result<(bool, Vec<TrackDto>)> {
             track_number: row.get(5)?,
             disc_number: row.get(6)?,
             has_art: row.get::<_, i64>(7)? != 0,
+            art_key: row.get::<_, Option<String>>(16)?.and_then(|key| {
+                key.strip_prefix("music:")
+                    .and_then(|suffix| suffix.split_once(':'))
+                    .map(|(_, hash)| format!("sha1:{hash}"))
+            }),
             merge_titles: true,
             path: row.get(8)?,
             file_name: row.get(9)?,
@@ -1339,6 +1345,7 @@ pub fn wire_snapshot(
             track_number: t.track_number,
             disc_number: t.disc_number,
             has_art: t.has_art,
+            art_key: t.art_key,
             merge_titles: t.merge_titles,
             path: t.path,
             root_key: t.root_id.to_string(),

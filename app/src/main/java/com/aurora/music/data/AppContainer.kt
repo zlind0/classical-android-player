@@ -265,7 +265,7 @@ class AppContainer(context: Context) {
             castIdentity,
             musicProvider = {
                 if (_librarySource.value == LibrarySource.FILE) musicRoots.allSongs()
-                else localLibrary.songs
+                else localLibrary.sharedSongsWithTrackArtwork()
             },
             musicPathOrderProvider = { _librarySource.value == LibrarySource.FILE },
             mergeEnabledProvider = { song ->
