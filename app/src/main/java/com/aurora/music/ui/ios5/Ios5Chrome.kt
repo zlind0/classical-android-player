@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -664,7 +666,7 @@ fun Ios5GradientIcon(
  * nav area; icons use the PSD grey / blue gradients.
  */
 @Composable
-fun Ios5TabBar(currentRoute: String?, onNavigate: (String) -> Unit, showTopDivider: Boolean = true) {
+fun Ios5TabBar(currentRoute: String?, onNavigate: (String) -> Unit, showTopDivider: Boolean = true, onSiri: (() -> Unit)? = null) {
     Column(Modifier.fillMaxWidth()) {
         if (showTopDivider) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.35f)))
@@ -672,7 +674,14 @@ fun Ios5TabBar(currentRoute: String?, onNavigate: (String) -> Unit, showTopDivid
         Row(
             Modifier.fillMaxWidth().height(Ios5Dimens.TabHeight),
         ) {
-            ios5Tabs.forEach { tab ->
+            ios5Tabs.forEachIndexed { index, tab ->
+                if (index == ios5Tabs.size / 2 && onSiri != null) {
+                    Box(Modifier.width(62.dp).fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                        SiriOrb(com.aurora.music.data.siri.SiriPhase.READY, 0f,
+                            Modifier.wrapContentSize(Alignment.BottomCenter, unbounded = true).requiredSize(62.dp),
+                            onClick = onSiri)
+                    }
+                }
                 val selected = currentRoute == tab.route
                 Box(
                     Modifier.weight(1f).fillMaxSize()

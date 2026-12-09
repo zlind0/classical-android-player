@@ -103,6 +103,22 @@ class SettingsBackupTest {
     }
 
     @Test
+    fun siriTaskRestoresExplicitValuesAndResetsToImplicitDefaults() {
+        val tasks = stringPreferencesKey("ai_tasks")
+        val json = """{"siri":{"debugInfo":false,"maxLibrarySteps":23,"siriVoice":"zh-CN-XiaoxiaoNeural","siriRate":1.25}}"""
+        val gson = Gson()
+        val source = mutablePreferencesOf(tasks to json)
+        val target = mutablePreferencesOf(tasks to """{"siri":{"debugInfo":true,"maxLibrarySteps":5}}""")
+        val explicit = gson.fromJson(gson.toJson(source.toBackup()), PrefsBackup::class.java)
+        target.restoreBackup(explicit, replace = true)
+        assertEquals(json, target[tasks])
+
+        val defaults = gson.fromJson(gson.toJson(mutablePreferencesOf().toBackup()), PrefsBackup::class.java)
+        target.restoreBackup(defaults, replace = true)
+        assertNull(target[tasks])
+    }
+
+    @Test
     fun legacyBackupKeepsSettingsAbsentFromItsSnapshot() {
         val crossfade = intPreferencesKey("crossfade_sec")
         val sonic = booleanPreferencesKey("sonic_auto_analyze")

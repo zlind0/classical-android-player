@@ -32,7 +32,10 @@ object AiTaskId {
     const val SONG_INTRO = "song_intro"
     const val SONG_NAME_TRANSLATION = "song_name_translation"
 
+    const val SIRI = "siri"
+
     val all = listOf(
+        SIRI,
         AUDIOBOOK_SUBTITLE,
         AUDIOBOOK_TRANSLATION,
         EBOOK_TRANSLATION,
@@ -51,6 +54,7 @@ object AiTaskCatalog {
     )
 
     val entries = listOf(
+        Entry(AiTaskId.SIRI, "Siri", "语音曲库助手"),
         Entry(
             AiTaskId.AUDIOBOOK_SUBTITLE,
             "有声书字幕",
@@ -148,6 +152,9 @@ data class AiTaskPrefs(
     val pauseUntilFirst: Boolean = true,
     /** 有声书翻译：在播放页翻译层底部显示模型 / 切片状态，并输出诊断日志。 */
     val debugInfo: Boolean = false,
+    val maxLibrarySteps: Int = 15,
+    val siriRate: Float = 1.10f,
+    val siriVoice: String = "zh-CN-XiaoxiaoNeural",
     /**
      * 有声书翻译（读取字幕文字）：当前句自动放大字体的上限，100–300（%）。
      * 100 表示保持固定字号；大于 100 时当前句在 60% 高的中间区域里尽量放大。

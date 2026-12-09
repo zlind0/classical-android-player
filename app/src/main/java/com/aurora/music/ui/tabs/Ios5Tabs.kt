@@ -430,6 +430,7 @@ fun MoreTab(onOpenRoute: (String) -> Unit) {
                 Ios5SectionTitle("浏览音乐")
                 Ios5Group(Modifier.padding(horizontal = 12.dp)) {
                     val rows = listOf(
+                        "视频" to Ios5Routes.VIDEOS,
                         "歌单" to Ios5Routes.PLAYLISTS,
                         "歌曲" to Ios5Routes.MORE_SONGS,
                         "专辑" to Ios5Routes.MORE_ALBUMS,
@@ -552,8 +553,6 @@ fun SettingsTab(
                     Ios5Cell(title = "公网中继", subtitle = "PodRelay / 远程访问", onClick = { onOpen(Ios5Routes.SETTINGS_RELAY) })
                     Ios5CellDivider()
                     Ios5Cell(title = "权限", onClick = { onOpen(Ios5Routes.SETTINGS_PERMISSIONS) })
-                    Ios5CellDivider()
-                    Ios5Cell(title = "Siri", onClick = { onOpen(Ios5Routes.SETTINGS_SIRI) })
                     Ios5CellDivider()
                     Ios5Cell(title = "备份与还原", onClick = { onOpen(Ios5Routes.SETTINGS_BACKUP) })
                     Ios5CellDivider()

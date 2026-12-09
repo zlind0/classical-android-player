@@ -364,6 +364,13 @@ fun Ios5App() {
         feedReaderOpen = false
     }
     val playerVM: PlayerViewModel = viewModel()
+    val siriScope = rememberCoroutineScope()
+    val siri = remember(container, playerVM) {
+        com.aurora.music.data.siri.SiriSession(context.applicationContext, container, siriScope) { songs, tail, queued ->
+            playerVM.applySiriSelection(songs, tail, queued)
+        }
+    }
+    val openSiri = siriMicrophoneAction(siri)
     val browseVM: Ios5BrowseViewModel = viewModel()
 
     val playerState by playerVM.state.collectAsStateWithLifecycle()
@@ -863,8 +870,9 @@ fun Ios5App() {
         )
         // 翻转衬底永远是黑色：动画首尾两帧卡片仍带一点角度，边缘会露底，
         // 一旦中途改透明就会闪出白色。常驻黑底，静止时被不透明的卡片完全盖住。
+        SiriLayer(siri, maxHeight, openSiri) { lift ->
         Box(
-            Modifier.fillMaxSize().background(Color.Black),
+            Modifier.fillMaxSize().graphicsLayer { translationY = -lift.toPx() }.background(Color.Black),
         ) {
             // ---- 内容面：自带亚麻底，转起来是一张实卡，真空才露黑 ----
             // 抽成局部函数，竖屏翻转与横向双栏共用同一棵树，状态天然一致
@@ -1142,6 +1150,7 @@ fun Ios5App() {
                                 }
                                 Ios5Routes.VIDEOS -> {
                                     VideosTab(
+                                        onBack = { tabNav.pop() },
                                         onOpenRoot = { deviceId, rootKey, title ->
                                             remoteBrowsing = true
                                             tabNav.push(
@@ -1625,6 +1634,7 @@ fun Ios5App() {
                                         contentPadding = PaddingValues(0.dp),
                                         onBack = { tabNav.pop() },
                                         taskId = parsed.query["task"].orEmpty(),
+                                        onOpenSiriHistory = { tabNav.push(Ios5Routes.SETTINGS_SIRI) },
                                         onOpenPrompt = { tabNav.push(Ios5Routes.SETTINGS_INTRO_PROMPT) },
                                         onOpenVoice = { tabNav.push(Ios5Routes.SETTINGS_INTRO_VOICE) },
                                         onOpenLog = { tabNav.push(Ios5Routes.SETTINGS_INTRO_LOG) },
@@ -1768,7 +1778,7 @@ fun Ios5App() {
                                 )
                             }
                         }
-                        Ios5TabBar(tabHighlight, onNavigate = { navigateTopLevel(it) })
+                        Ios5TabBar(tabHighlight, onNavigate = { navigateTopLevel(it) }, onSiri = openSiri)
                     }
                 }
                 }
@@ -2010,7 +2020,7 @@ fun Ios5App() {
                                 ),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Ios5TabBar(tabHighlight, showTopDivider = false, onNavigate = { navigateTopLevel(it) })
+                                Ios5TabBar(tabHighlight, showTopDivider = false, onNavigate = { navigateTopLevel(it) }, onSiri = openSiri)
                             }
                             Box(
                                 Modifier.width(panelWidth).fillMaxHeight().background(
@@ -2375,6 +2385,7 @@ fun Ios5App() {
             if (landscapeSleepBubble) {
                 com.aurora.music.ui.player.SleepBubble(onDismiss = { landscapeSleepBubble = false })
             }
+        }
         }
       } // BoxWithConstraints 横竖屏分支结束
     }

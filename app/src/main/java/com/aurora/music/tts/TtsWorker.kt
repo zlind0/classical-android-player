@@ -272,6 +272,23 @@ class TtsWorker(
         return tp to false
     }
 
+    private val embeddedVoiceInstall = Mutex()
+
+    private suspend fun ensureEmbeddedVoice(code: String) = embeddedVoiceInstall.withLock {
+        msEngine.ensureVoice(code) { done, total, name -> _installing.value = Triple(done, total, name) }
+    }
+
+    internal suspend fun synthSiri(text: String, code: String, rate: Float): ByteArray {
+        val voice = MsVoices.byCode(code) ?: MsVoices.byCode(MsVoices.DEFAULT)!!
+        try {
+            ensureEmbeddedVoice(voice.code)
+        } finally {
+            _installing.value = null
+        }
+        val caller = kotlinx.coroutines.currentCoroutineContext()
+        return msEngine.synth(text, voice, rate, 1f) { !caller[kotlinx.coroutines.Job]!!.isActive }
+    }
+
     suspend fun listSystemEngines(): List<TtsEngineInfo> = withContext(Dispatchers.IO) {
         com.aurora.music.tts.listSystemEngines(appContext)
     }
@@ -422,9 +439,7 @@ class TtsWorker(
         if (!msEngine.isInstalled(voice.code)) {
             _installing.value = Triple(0, 1, voice.code)
             try {
-                msEngine.ensureVoice(voice.code) { done, total, name ->
-                    _installing.value = Triple(done, total, name)
-                }
+                ensureEmbeddedVoice(voice.code)
             } finally {
                 _installing.value = null
             }

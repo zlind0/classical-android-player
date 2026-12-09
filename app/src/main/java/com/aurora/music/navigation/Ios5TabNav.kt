@@ -87,6 +87,7 @@ fun defaultTitleForRoute(route: String): String {
     ios5Tabs.firstOrNull { it.route == route }?.let { return it.label }
     val parsed = parseIos5Route(route)
     return when (parsed.base) {
+        Ios5Routes.VIDEOS -> "视频"
         Ios5Routes.PLAYLISTS -> "歌单"
         Ios5Routes.MORE_SONGS -> "歌曲"
         Ios5Routes.MORE_ALBUMS -> "专辑"
@@ -121,7 +122,7 @@ fun defaultTitleForRoute(route: String): String {
         Ios5Routes.SETTINGS_ABOUT -> "关于"
         Ios5Routes.SETTINGS_SONIC -> "音色分析"
         Ios5Routes.SETTINGS_PERMISSIONS -> "权限"
-        Ios5Routes.SETTINGS_SIRI -> "Siri"
+        Ios5Routes.SETTINGS_SIRI -> "调试与导出"
         Ios5Routes.SETTINGS_BACKUP -> "备份与还原"
         Ios5Routes.SETTINGS_SOURCES -> "音乐来源"
         Ios5Routes.SETTINGS_EBOOK_SOURCES -> "电子书来源"

@@ -12,6 +12,7 @@ import androidx.room.Room
 import com.aurora.music.data.db.FilesDb
 import com.aurora.music.data.db.MediastoreDb
 import com.aurora.music.model.Song
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -521,6 +522,13 @@ class AppContainer(context: Context) {
     // 合成产物只留内存，播完即丢；介绍播报也走 DSP 链，不再直驱 AudioTrack。
     val ebookTtsPlayer = com.aurora.music.playback.EbookTtsPlayer(appContext, settingsStore, audioSessionId, duckable = true)
     val introTtsPlayer = com.aurora.music.playback.EbookTtsPlayer(appContext, settingsStore, audioSessionId)
+    internal val siriHistory = com.aurora.music.data.siri.SiriHistory(appContext).also { history ->
+        scope.launch {
+            settingsStore.aiTaskPrefs(AiTaskId.SIRI).map { it.debugInfo }.distinctUntilChanged()
+                .collect { history.setEnabled(it) }
+        }
+    }
+
     val ttsWorker = com.aurora.music.tts.TtsWorker(appContext, settingsStore, ebookTtsPlayer, introTtsPlayer)
     // 全局睡眠定时后台：电子书选项页与音乐页月亮气泡共用，进程活着就一直记着
     val sleepTimer: SleepTimerWorker = SleepTimerWorker().also {

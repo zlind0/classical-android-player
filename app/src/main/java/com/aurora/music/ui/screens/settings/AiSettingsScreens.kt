@@ -404,6 +404,7 @@ fun AiTaskSettingsScreen(
     onOpenTranslationLog: () -> Unit = {},
     onOpenSongTranslationEntries: () -> Unit = {},
     onOpenSongTranslationLog: () -> Unit = {},
+    onOpenSiriHistory: () -> Unit = {},
 ) {
     val container = (LocalContext.current.applicationContext as AuroraApplication).container
     val entry = AiTaskCatalog.entry(taskId)
@@ -432,6 +433,54 @@ fun AiTaskSettingsScreen(
     fun save(next: AiTaskPrefs) = scope.launch { container.settingsStore.setAiTask(taskId, next) }
 
     Ios5SettingsPage(title = entry.title, onBack = onBack) {
+        if (taskId == AiTaskId.SIRI) {
+            ios5Section("Siri") {
+                Ios5SliderRow(
+                    title = "每轮最多曲库查询",
+                    valueLabel = prefs.maxLibrarySteps.toString(),
+                    value = prefs.maxLibrarySteps.toFloat(),
+                    range = 1f..50f,
+                    steps = 48,
+                    onValueChangeFinished = {},
+                    onValueChange = { save(prefs.copy(maxLibrarySteps = it.roundToInt())) },
+                )
+                Ios5CellDivider()
+                Ios5SwitchRow(
+                    title = "调试信息",
+                    subtitle = "保留最近 20 次对话及录音。关闭时删除所有记录。",
+                    checked = prefs.debugInfo,
+                    onCheckedChange = { enabled ->
+                        scope.launch {
+                            if (!enabled) container.siriHistory.setEnabled(false)
+                            container.settingsStore.setAiTask(taskId, prefs.copy(debugInfo = enabled))
+                        }
+                    },
+                )
+                Ios5CellDivider()
+                AiNavRow("调试记录与曲库导出", "", onOpenSiriHistory)
+            }
+            ios5Section("语音") {
+                Ios5StaticText("语音识别跟随「本地模型」中的选择。")
+                Ios5CellDivider()
+                val voices = com.aurora.music.tts.MsVoices.ALL
+                Ios5SegmentRow(
+                    title = "内置语音",
+                    options = voices.map { it.showName },
+                    selected = voices.indexOfFirst { it.code == prefs.siriVoice }.coerceAtLeast(0),
+                    onSelect = { save(prefs.copy(siriVoice = voices[it].code)) },
+                )
+                Ios5CellDivider()
+                Ios5SliderRow(
+                    title = "语速",
+                    valueLabel = String.format(java.util.Locale.ROOT, "%.2f×", prefs.siriRate),
+                    value = prefs.siriRate,
+                    range = 0.5f..2f,
+                    steps = 29,
+                    onValueChangeFinished = {},
+                    onValueChange = { save(prefs.copy(siriRate = it)) },
+                )
+            }
+        }
         if (entry.placeholder) {
             ios5Section("状态") {
                 Ios5StaticText("这个任务的配置口子已经留好，功能会在后续版本接入。下面的模型与推理参数会被保存。")

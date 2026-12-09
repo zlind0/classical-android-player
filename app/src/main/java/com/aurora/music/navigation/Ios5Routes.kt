@@ -135,7 +135,6 @@ data class Ios5Tab(
 
 val ios5Tabs = listOf(
     Ios5Tab(Ios5Routes.HOME, "首页"),
-    Ios5Tab(Ios5Routes.VIDEOS, "视频"),
     Ios5Tab(Ios5Routes.ARTISTS, "艺人"),
     Ios5Tab(Ios5Routes.EBOOKS, "电子书"),
     Ios5Tab(Ios5Routes.AUDIOBOOKS, "有声书"),

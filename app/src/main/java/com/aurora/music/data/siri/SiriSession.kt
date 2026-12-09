@@ -1,0 +1,280 @@
+package com.aurora.music.data.siri
+
+import android.content.Context
+import com.aurora.music.data.AiTaskId
+import com.aurora.music.data.AiTaskPrefs
+import com.aurora.music.data.AppContainer
+import com.aurora.music.data.llm.LlmGenerationPrefs
+import com.aurora.music.data.remote.ChatMessage
+import com.aurora.music.model.Song
+import com.google.gson.Gson
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal enum class SiriPhase { READY, LISTENING, THINKING, SPEAKING }
+internal data class SiriLine(val text: String, val activity: Boolean = false, val user: Boolean = false)
+internal data class SiriState(
+    val visible: Boolean = false,
+    val phase: SiriPhase = SiriPhase.READY,
+    val lines: List<SiriLine> = emptyList(),
+)
+
+internal class SiriSession(
+    private val context: Context,
+    private val container: AppContainer,
+    private val scope: CoroutineScope,
+    private val playback: suspend (List<Song>, List<Song>, Boolean) -> Boolean,
+) {
+    private val gson = Gson()
+    private val _state = MutableStateFlow(SiriState())
+    val state = _state.asStateFlow()
+    private val _level = MutableStateFlow(0f)
+    val level = _level.asStateFlow()
+    private var job: Job? = null
+    private var sessionId = ""
+    private var library: SiriLibrary? = null
+    private val messages = mutableListOf<ChatMessage>()
+    @Volatile private var finishRecording = false
+
+    fun activate() {
+        if (_state.value.phase == SiriPhase.LISTENING) {
+            finishRecording = true
+            return
+        }
+        if (job?.isActive == true) return
+        if (!_state.value.visible) {
+            sessionId = UUID.randomUUID().toString()
+            library = null
+            messages.clear()
+            _state.value = SiriState(visible = true)
+        }
+        val activeSession = sessionId
+        job = scope.launch {
+            try {
+                while (true) {
+                    val text = hear()
+                    if (text.isBlank()) {
+                        line("没有听清。点麦克风再说一次。")
+                        break
+                    }
+                    line(text, user = true)
+                    log("用户", text)
+                    if (!respond(text)) break
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                line(error.message ?: "Siri 请求失败，请重试。")
+            } finally {
+                if (_state.value.visible && sessionId == activeSession) phase(SiriPhase.READY)
+            }
+        }
+    }
+
+    fun close() {
+        job?.cancel()
+        _state.value = SiriState()
+        _level.value = 0f
+    }
+
+    private fun phase(phase: SiriPhase) = _state.update { it.copy(phase = phase) }
+
+    private fun line(text: String, activity: Boolean = false, user: Boolean = false) {
+        _state.update { it.copy(lines = it.lines + SiriLine(text, activity, user)) }
+    }
+
+    private suspend fun log(kind: String, text: String) {
+        try {
+            container.siriHistory.event(sessionId, SiriDebugEvent(kind, text))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            android.util.Log.w("Siri", "Cannot save debug event", error)
+        }
+    }
+
+    private suspend fun hear(): String {
+        finishRecording = false
+        phase(SiriPhase.LISTENING)
+        val pcm = recordSiri(context, { finishRecording }, { _level.value = it })
+        if (pcm.isEmpty()) return ""
+        phase(SiriPhase.THINKING)
+        try {
+            container.siriHistory.recording(sessionId, pcm)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            android.util.Log.w("Siri", "Cannot save recording", error)
+        }
+        return transcribeSiri(container, pcm)
+    }
+
+    private suspend fun respond(text: String): Boolean {
+        val prefs = container.settingsStore.aiTaskPrefs(AiTaskId.SIRI).first()
+        if (messages.isEmpty()) {
+            val prompt = withContext(Dispatchers.IO) {
+                context.assets.open("siri_prompt.txt").bufferedReader().use { it.readText() }
+            }
+            messages += ChatMessage("system", prompt)
+        }
+        messages += ChatMessage("user", text)
+        var searches = 0
+        var answered = false
+        // Independent ceiling for invalid/presentation actions. It never consumes the lookup allowance.
+        repeat(prefs.maxLibrarySteps + 24) {
+            phase(SiriPhase.THINKING)
+            val raw = generate(prefs)
+            val response = raw.substringAfterLast("</think>").trim()
+            val command = runCatching {
+                JsonParser.parseString(response.removePrefix("```json").removePrefix("```JSON").removePrefix("```")
+                    .removeSuffix("```").trim()).asJsonObject
+            }.getOrNull()
+            messages += ChatMessage("assistant", response)
+            if (command?.get("done")?.toString() == "true" && answered) return false
+            val name = command?.get("action")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
+            val args = command?.get("args")?.takeIf { it.isJsonObject }?.asJsonObject
+            log("工具", "$name ${args ?: raw}")
+            val result = try {
+                requireNotNull(args) { "Return a tool action and an args object." }
+                when (name) {
+                    "search", "album_entries", "composition_tracks" -> {
+                        check(searches < prefs.maxLibrarySteps) { "Lookup budget exhausted. Answer using your observations." }
+                        searches++
+                        lookup(name, args)
+                    }
+                    "display", "speak" -> {
+                        val reply = args.get("text").asString.trim()
+                        require(reply.isNotBlank() && reply.length <= if (name == "speak") 320 else 8000) {
+                            "Provide a short spoken reply or use display for details."
+                        }
+                        line(reply)
+                        answered = true
+                        if (name == "speak") {
+                            phase(SiriPhase.SPEAKING)
+                            try {
+                                playSiriSpeech(container.ttsWorker.synthSiri(reply, prefs.siriVoice, prefs.siriRate))
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                line("内置语音播放失败", activity = true)
+                                log("语音", error.message.orEmpty())
+                            }
+                        }
+                        mapOf("shown" to true)
+                    }
+                    "listen" -> {
+                        check(answered) { "Ask the user a question before listening." }
+                        log("结果", "等待用户回复")
+                        return true
+                    }
+                    "play_tracks", "listen_queue" -> {
+                        val currentLibrary = requireNotNull(library) { "Look up music first." }
+                        val songs = currentLibrary.selection(args)
+                        val tail = currentLibrary.continuation(songs.last())
+                        val queued = name == "listen_queue"
+                        check(playback(songs, tail, queued)) { "音乐播放器暂不可用。" }
+                        line(if (queued) "已加入队列：${songs.first().title}" else "正在播放：${songs.first().title}")
+                        val output = currentLibrary.selectionResult(songs)
+                        if (!queued) {
+                            log("结果", gson.toJson(output))
+                            messages += ChatMessage("user", "Tool observation: music selection succeeded.")
+                            return false
+                        }
+                        answered = true
+                        output
+                    }
+                    else -> error("Unknown action. Use a listed tool.")
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                mapOf("error" to (error.message ?: "Tool failed."))
+            }
+            val observation = gson.toJson(result)
+            log("结果", observation)
+            messages += ChatMessage("user", "Tool observation (JSON data):\n$observation")
+        }
+        line("这次请求未完成。可以换一种说法再试。")
+        return false
+    }
+
+    private suspend fun lookup(name: String, args: JsonObject): Map<String, Any?> {
+        val current = library ?: SiriLibrary.load(container).also { library = it }
+        val label = when (name) {
+            "search" -> "搜索了“${searchLabel(args.get("query"))}”"
+            "album_entries" -> "浏览了专辑“${current.albumName(args)}”"
+            else -> "查看了作品的乐章"
+        }
+        line(label, activity = true)
+        return withContext(Dispatchers.Default) {
+            when (name) {
+                "search" -> current.search(args)
+                "album_entries" -> current.albumEntries(args)
+                else -> current.compositionTracks(args)
+            }
+        }
+    }
+
+    private fun searchLabel(query: com.google.gson.JsonElement?): String = when {
+        query == null -> ""
+        query.isJsonPrimitive -> query.asString
+        query.isJsonArray -> query.asJsonArray.joinToString(" · ") { searchLabel(it) }
+        query.isJsonObject -> query.asJsonObject.entrySet().joinToString(" · ") { searchLabel(it.value) }
+        else -> ""
+    }
+
+    private suspend fun generate(task: AiTaskPrefs): String {
+        val modelPrefs = container.settingsStore.multimodalPrefs.first()
+        val spec = container.llmModels.pickUsable(modelPrefs.modelId).takeIf { task.localEnabled }
+        val online = task.resolveOnline(container.settingsStore.onlineLlmConfigs.first()).takeIf { task.onlineEnabled }
+        val context = currentCoroutineContext()
+        suspend fun local(): String {
+            val model = requireNotNull(spec)
+            val tokens = container.settingsStore.localLlmContextTokens.first()[model.id] ?: modelPrefs.contextTokens
+            return container.llmClient.generate(
+                spec = model,
+                prefs = LlmGenerationPrefs(maxOutputTokens = task.maxTokens, contextTokens = tokens,
+                    temperature = task.temperature, useGpu = modelPrefs.useGpu),
+                messages = messages.toList(),
+                onToken = { context.ensureActive() },
+            )
+        }
+        suspend fun remote(): String {
+            val config = requireNotNull(online)
+            val output = StringBuilder()
+            container.onlineLlm.chatStream(config.endpoint, config.apiKey, config.model, messages.toList(),
+                task.maxTokens, task.temperature) {
+                context.ensureActive()
+                output.append(it)
+                true
+            }
+            return output.toString()
+        }
+        suspend fun fallback(first: suspend () -> String, second: suspend () -> String) = try {
+            first()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            second()
+        }
+        return when {
+            spec != null && online != null -> if (task.preferOnline) fallback(::remote, ::local) else fallback(::local, ::remote)
+            spec != null -> local()
+            online != null -> remote()
+            else -> error("请先在「AI智能 → Siri」启用可用的本地或在线大模型。")
+        }
+    }
+}

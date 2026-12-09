@@ -1162,6 +1162,9 @@ class SettingsStore(private val context: Context) {
         var lookAheadSec: Int? = null,
         var threads: Int? = null,
         var debugInfo: Boolean? = null,
+        var maxLibrarySteps: Int? = null,
+        var siriRate: Float? = null,
+        var siriVoice: String? = null,
         var autoFontScale: Int? = null,
         var localBatchSize: Int? = null,
         var onlineBatchSize: Int? = null,
@@ -1273,6 +1276,7 @@ class SettingsStore(private val context: Context) {
             localBatchSize = 10,
             onlineBatchSize = 100,
         )
+        AiTaskId.SIRI -> AiTaskPrefs(maxTokens = 2048, debugInfo = true)
         else -> AiTaskPrefs()
     }
 
@@ -1297,6 +1301,9 @@ class SettingsStore(private val context: Context) {
             lookAheadSec = (dto.lookAheadSec ?: base.lookAheadSec).coerceIn(20, 300),
             threads = (dto.threads ?: base.threads).coerceIn(1, 6),
             debugInfo = dto.debugInfo ?: base.debugInfo,
+            maxLibrarySteps = (dto.maxLibrarySteps ?: base.maxLibrarySteps).coerceIn(1, 50),
+            siriRate = (dto.siriRate ?: base.siriRate).coerceIn(0.5f, 2f),
+            siriVoice = dto.siriVoice ?: base.siriVoice,
             autoFontScale = (dto.autoFontScale ?: base.autoFontScale).coerceIn(100, 300),
             localBatchSize = (dto.localBatchSize ?: base.localBatchSize).coerceIn(5, 20),
             onlineBatchSize = (dto.onlineBatchSize ?: base.onlineBatchSize).coerceIn(50, 200),
@@ -1344,6 +1351,9 @@ class SettingsStore(private val context: Context) {
             lookAheadSec = prefs.lookAheadSec,
             threads = prefs.threads,
             debugInfo = prefs.debugInfo,
+            maxLibrarySteps = prefs.maxLibrarySteps,
+            siriRate = prefs.siriRate,
+            siriVoice = prefs.siriVoice,
             autoFontScale = prefs.autoFontScale,
             localBatchSize = prefs.localBatchSize,
             onlineBatchSize = prefs.onlineBatchSize,

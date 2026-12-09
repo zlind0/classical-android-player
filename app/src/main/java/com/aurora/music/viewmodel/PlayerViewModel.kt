@@ -773,9 +773,58 @@ class PlayerViewModel(private val app: Application) : AndroidViewModel(app) {
         )
         .build()
 
+    private data class SiriQueuePlan(val ids: List<String>, val requiredEnd: Int, val followsAlbum: Boolean)
+    private var siriQueuePlan: SiriQueuePlan? = null
+
+    internal suspend fun applySiriSelection(songs: List<Song>, albumTail: List<Song>, enqueue: Boolean): Boolean {
+        val c = controller ?: return false
+        if (songs.isEmpty()) return false
+        if (!enqueue || c.mediaItemCount == 0 || _state.value.abookId != null) {
+            val queue = songs + albumTail
+            playAll(queue)
+            siriQueuePlan = SiriQueuePlan(queue.map { it.id }, songs.size, followsAlbum = true)
+            return true
+        }
+
+        val currentIndex = c.currentMediaItemIndex
+        if (currentIndex !in 0 until c.mediaItemCount) return false
+        val original = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).mediaId }
+        val plan = siriQueuePlan?.takeIf {
+            currentIndex < it.requiredEnd && original.size <= it.ids.size &&
+                it.ids.subList(0, original.size) == original &&
+                (original.size == it.ids.size || queueFillJob?.isActive == true)
+        }
+        val currentSong = _state.value.current
+        val group = if (plan == null && currentSong.id.isNotBlank()) {
+            container.resolveMajorGroup(currentSong)?.items?.mapTo(HashSet()) { it.song.id }
+        } else null
+        // Resolving the composition may suspend while the controller advances.
+        if (controller !== c || c.currentMediaItemIndex != currentIndex ||
+            (0 until c.mediaItemCount).map { c.getMediaItemAt(it).mediaId } != original) return false
+        val edit = com.aurora.music.data.siri.planSiriQueueInsert(
+            original, currentIndex, plan?.requiredEnd, plan?.followsAlbum == true,
+            group.orEmpty(), songs.map { it.id }, albumTail.map { it.id },
+        )
+        if (edit.replaceRemainder) queueFillJob?.cancel()
+        val missingRequired = if (edit.insertAt > original.size) {
+            requireNotNull(plan).ids.subList(original.size, edit.insertAt).map { songById.getValue(it) }
+        } else emptyList()
+        val added = missingRequired + songs + (if (edit.replaceRemainder) albumTail else emptyList())
+        songById = songById + added.associateBy { it.id }
+        val insertion = minOf(original.size, edit.insertAt)
+        if (edit.replaceRemainder && insertion < c.mediaItemCount) c.removeMediaItems(insertion, c.mediaItemCount)
+        c.addMediaItems(insertion, added.map { toMediaItem(it) })
+        val prefix = if (missingRequired.isEmpty()) original.take(insertion) else requireNotNull(plan).ids.take(edit.insertAt)
+        siriQueuePlan = SiriQueuePlan(prefix + edit.remainingIds, edit.insertAt + songs.size, edit.replaceRemainder)
+        syncFromController()
+        return true
+    }
+
     fun playAll(songs: List<Song>, startIndex: Int = 0) {
         val c = controller ?: return
         if (songs.isEmpty()) return
+        siriQueuePlan = null
+        queueFillJob?.cancel()
         container.haptic()
         // 先把会话切回音乐 player：停书后会话可能还粘在 UnifiedPlayer（书的占位时间线）上，
         // 直接 setMediaItems 会落到书上，随后的 play 还会被当成“继续朗读”而开口读书。

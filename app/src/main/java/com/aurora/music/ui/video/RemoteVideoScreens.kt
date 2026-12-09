@@ -60,6 +60,7 @@ import kotlinx.coroutines.launch
  */
 @Composable
 fun VideosTab(
+    onBack: () -> Unit,
     onOpenRoot: (deviceId: String, rootKey: String, title: String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -68,7 +69,7 @@ fun VideosTab(
     val devices = libraries.filter { it.videoRoots.isNotEmpty() }
 
     Column(Modifier.fillMaxSize()) {
-        Ios5NavBar(title = "视频")
+        Ios5NavBar(title = "视频", onBack = onBack)
         LazyColumn(
             state = rememberPersistentLazyListState("tab:videos"),
             modifier = Modifier.fillMaxSize(),

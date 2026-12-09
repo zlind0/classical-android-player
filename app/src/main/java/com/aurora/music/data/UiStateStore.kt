@@ -85,11 +85,19 @@ internal fun normalizeUiState(
     var migrated = raw.navRoutes != null || raw.lastTab != null || raw.scroll != null || raw.expanded != null
     var readerPath = raw.readerPath.orEmpty()
 
+    val videoMoved = Ios5Routes.VIDEOS !in tabRoutes && Ios5Routes.MORE in tabRoutes
+    fun restoredTab(route: String?): String? =
+        if (videoMoved && route == Ios5Routes.VIDEOS) Ios5Routes.MORE else route?.takeIf { it in tabRoutes }
+
     val rawStacks = raw.tabStacks
     if (!rawStacks.isNullOrEmpty()) {
         val nextStacks = LinkedHashMap<String, List<SavedStackEntry>>()
         for (tab in tabs) {
-            val existing = rawStacks[tab.route].orEmpty()
+            val original = rawStacks[tab.route].orEmpty()
+            val existing = if (videoMoved && tab.route == Ios5Routes.MORE && raw.activeTab == Ios5Routes.VIDEOS) {
+                val more = original.firstOrNull()?.takeIf { it.route == tab.route } ?: newEntry(tab.route, tab.label)
+                listOf(more) + rawStacks[Ios5Routes.VIDEOS].orEmpty()
+            } else original
             val legacyReader = extractLegacyReaderPath(existing.map { it.route })
             if (readerPath.isBlank() && legacyReader != null) {
                 readerPath = legacyReader
@@ -127,7 +135,7 @@ internal fun normalizeUiState(
             }
             nextStacks[tab.route] = withRoot
         }
-        val active = raw.activeTab?.takeIf { it in tabRoutes } ?: defaultTab
+        val active = restoredTab(raw.activeTab) ?: defaultTab
         if (active != raw.activeTab || nextStacks.size != rawStacks.size) migrated = true
         val normalized = raw.copy(
             activeTab = active,
@@ -147,16 +155,19 @@ internal fun normalizeUiState(
         extractLegacyReaderPath(legacyRoutes)?.let { readerPath = it }
     }
     val filteredLegacy = legacyRoutes.filterNot { it.isBlank() || it.startsWith("ebook_reader") }
-    val active = filteredLegacy.lastOrNull { it in tabRoutes }
-        ?: raw.lastTab?.takeIf { it in tabRoutes }
-        ?: raw.activeTab?.takeIf { it in tabRoutes }
+    val active = filteredLegacy.asReversed().firstNotNullOfOrNull(::restoredTab)
+        ?: restoredTab(raw.lastTab)
+        ?: restoredTab(raw.activeTab)
         ?: defaultTab
 
     val nextStacks = LinkedHashMap<String, List<SavedStackEntry>>()
     for (tab in tabs) {
         if (tab.route == active && filteredLegacy.isNotEmpty()) {
-            val tabIdx = filteredLegacy.lastIndexOf(tab.route)
-            val tail = if (tabIdx >= 0) filteredLegacy.drop(tabIdx + 1) else filteredLegacy.filterNot { it in tabRoutes }
+            val tabIdx = filteredLegacy.indexOfLast { restoredTab(it) == tab.route }
+            val tail = if (tabIdx >= 0) {
+                val start = if (videoMoved && filteredLegacy[tabIdx] == Ios5Routes.VIDEOS) tabIdx else tabIdx + 1
+                filteredLegacy.drop(start)
+            } else filteredLegacy.filterNot { it in tabRoutes }
             val entries = mutableListOf(newEntry(tab.route, tab.label))
             tail.forEach { r ->
                 if (r !in tabRoutes) entries += newEntry(r)

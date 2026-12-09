@@ -7,6 +7,8 @@
          这里覆盖合并检查，让 23 的 App 仍能安装。 -->
     <uses-sdk tools:overrideLibrary="com.google.ai.edge.litertlm,com.github.awxkee.avifcoder" />
 
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
