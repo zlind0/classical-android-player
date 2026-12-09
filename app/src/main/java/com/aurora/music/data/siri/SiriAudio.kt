@@ -35,6 +35,7 @@ internal suspend fun recordSiri(
     check(ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
         PackageManager.PERMISSION_GRANTED) { "请允许 Siri 使用麦克风。" }
     val rate = 16000
+    val minimumFrames = rate * 4
     val channel = AudioFormat.CHANNEL_IN_MONO
     val encoding = AudioFormat.ENCODING_PCM_16BIT
     val minimum = AudioRecord.getMinBufferSize(rate, channel, encoding)
@@ -53,7 +54,7 @@ internal suspend fun recordSiri(
         recorder.startRecording()
         check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "麦克风无法录音。" }
         onStarted()
-        while (!finish() && frames < rate * 30) {
+        while (frames < rate * 30) {
             currentCoroutineContext().ensureActive()
             val count = recorder.read(samples, 0, samples.size)
             check(count > 0) { "麦克风录音已中断。" }
@@ -68,14 +69,16 @@ internal suspend fun recordSiri(
             pcm.write(chunk.array(), 0, count * 2)
             frames += count
             val rms = sqrt(sum / count).toFloat()
-            onLevel((rms * 9f).coerceIn(0f, 1f))
+            onLevel(siriMicrophoneLevel(rms, floor))
             if (rms > maxOf(0.012f, floor * 3)) {
                 activeFrames += count
                 lastVoice = frames
             } else {
                 floor = floor * 0.98f + rms * 0.02f
             }
-            if (activeFrames >= rate / 7 && frames - lastVoice > rate * 9 / 10) break
+            if (frames >= minimumFrames &&
+                (finish() || (activeFrames >= rate / 7 && frames - lastVoice > rate * 9 / 10))
+            ) break
             if (activeFrames < rate / 7 && frames >= rate * 8) break
         }
         pcm.toByteArray()
@@ -84,6 +87,12 @@ internal suspend fun recordSiri(
         recorder.release()
         onLevel(0f)
     }
+}
+
+internal fun siriMicrophoneLevel(rms: Float, noiseFloor: Float): Float {
+    val quiet = maxOf(.008f, noiseFloor * 2f)
+    val loud = maxOf(.09f, quiet * 4f)
+    return sqrt(((rms - quiet) / (loud - quiet)).coerceIn(0f, 1f))
 }
 
 internal suspend fun transcribeSiri(container: AppContainer, pcm: ByteArray): String = withContext(Dispatchers.IO) {

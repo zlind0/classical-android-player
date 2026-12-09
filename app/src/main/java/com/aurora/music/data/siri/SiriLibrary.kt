@@ -15,18 +15,21 @@ import java.text.Normalizer
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.random.Random
 
 internal class SiriLibrary(
     songs: List<Song>,
     fromFiles: Boolean,
     shouldMerge: (List<Song>) -> Boolean,
     noiseWords: Int,
+    private val searchRandom: Random = Random.Default,
 ) {
     private class Entry(val title: String, val songs: List<Song>, val minors: List<String>? = null)
     private data class Album(val tracks: List<Entry>, val grouped: List<Entry>)
     private val byId = mutableMapOf<String, Entry>()
     private val aliases = mutableMapOf<Entry, String>()
     private val random = SecureRandom()
+    private val searchShuffleSeeds = mutableMapOf<Pair<String, Boolean>, Long>()
     private val albumsByTrack = mutableMapOf<String, Album>()
     private val groupByTrack = mutableMapOf<String, Entry>()
     private val tracksById = mutableMapOf<String, Entry>()
@@ -73,12 +76,16 @@ internal class SiriLibrary(
 
     private fun entry(id: String): Entry = requireNotNull(byId[id]) { "Use a six-character ID from a lookup." }
 
-    private fun describe(entry: Entry): Map<String, Any> {
+    private fun describe(entry: Entry, includeArtistAndAlbum: Boolean = true): Map<String, Any> {
         val song = entry.songs.first()
         val result = linkedMapOf<String, Any>(
             "id" to alias(entry), "type" to if (entry.minors == null) "track" else "composition",
-            "title" to entry.title, "artist" to song.artist, "album" to song.album, "composer" to song.composer,
+            "title" to entry.title, "composer" to song.composer,
         )
+        if (includeArtistAndAlbum) {
+            result["artist"] = song.artist
+            result["album"] = song.album
+        }
         if (entry.minors != null) result["track_count"] = entry.songs.size
         else {
             result["disc_number"] = song.discNumber
@@ -91,25 +98,57 @@ internal class SiriLibrary(
         return result
     }
 
-    private fun page(entries: List<Entry>, args: JsonObject): Map<String, Any?> {
-        val limit = args.int("limit", 50)
+    private fun page(entries: List<Entry>, args: JsonObject, defaultLimit: Int): Pair<List<Entry>, Int?> {
+        val limit = args.int("limit", defaultLimit)
         val offset = args.int("offset", 0)
         require(limit in 1..100 && offset >= 0) { "Use limit 1–100 and a nonnegative offset." }
         val start = offset.coerceAtMost(entries.size)
         val end = start + limit.coerceAtMost(entries.size - start)
-        return mapOf("entries" to entries.subList(start, end).map(::describe),
-            "next_offset" to end.takeIf { it < entries.size })
+        return entries.subList(start, end) to end.takeIf { it < entries.size }
+    }
+
+    private fun entryPage(entries: List<Entry>, args: JsonObject): Map<String, Any?> {
+        val (items, nextOffset) = page(entries, args, defaultLimit = 50)
+        return mapOf("entries" to items.map { describe(it) }, "next_offset" to nextOffset)
     }
 
     fun search(args: JsonObject): Map<String, Any?> {
         val query = args.get("query")?.takeIf { it.isJsonPrimitive }?.asJsonPrimitive
         require(query?.isString == true) { "query must be a string, for example Chopin&(Raindrop|Prelude No. 15)." }
-        val matches = SearchExpression(query.asString).parse()
+        val randomize = args.get("random")?.asBoolean == true
+        val searchQuery = query.asString
+        val matches: SearchMatcher = if (randomize && searchQuery.isBlank()) {
+            { true }
+        } else {
+            SearchExpression(searchQuery).parse()
+        }
         val expand = args.get("expand")?.asBoolean ?: false
         val entries = documents.asSequence().filter { matches(it.second) }.map { (track, _) ->
             if (expand) track else groupByTrack[track.songs.first().id] ?: track
         }.distinct().toList()
-        return page(entries, args)
+        val ordered = if (randomize) {
+            val key = searchQuery.trim() to expand
+            // A new first page draws a new sample. Later pages reuse the same permutation.
+            if (args.int("offset", 0) == 0) searchShuffleSeeds.remove(key)
+            val seed = searchShuffleSeeds.getOrPut(key) { searchRandom.nextLong() }
+            entries.shuffled(Random(seed))
+        } else {
+            entries
+        }
+        val (items, nextOffset) = page(ordered, args, defaultLimit = 25)
+        val artists = items.groupBy { it.songs.first().artist }.map { (artist, artistEntries) ->
+            val albums = artistEntries.groupBy { entry ->
+                val song = entry.songs.first()
+                song.albumId to song.album
+            }.map { (albumKey, albumEntries) ->
+                mapOf(
+                    "album" to albumKey.second,
+                    "entries" to albumEntries.map { describe(it, includeArtistAndAlbum = false) },
+                )
+            }
+            mapOf("artist" to artist, "albums" to albums)
+        }
+        return mapOf("artists" to artists, "next_offset" to nextOffset)
     }
 
     fun albumName(args: JsonObject): String = entry(args.get("entry_id").asString).songs.first().album
@@ -117,7 +156,7 @@ internal class SiriLibrary(
     fun albumEntries(args: JsonObject): Map<String, Any?> {
         val anchor = entry(args.get("entry_id").asString)
         val firstSong = anchor.songs.first()
-        val album = albumsByTrack[firstSong.id] ?: return page(listOf(anchor), args)
+        val album = albumsByTrack[firstSong.id] ?: return entryPage(listOf(anchor), args)
         val expand = args.get("expand")?.asBoolean ?: false
         val entries = if (expand) album.tracks else album.grouped
         val first = if (expand) tracksById.getValue(firstSong.id) else groupByTrack[firstSong.id] ?: anchor
@@ -130,13 +169,13 @@ internal class SiriLibrary(
             require(value >= 0) { "$key must be nonnegative or INF." }
             return value.coerceAtMost(available)
         }
-        return page(entries.subList(start - count("before", start), end + count("after", entries.size - end)), args)
+        return entryPage(entries.subList(start - count("before", start), end + count("after", entries.size - end)), args)
     }
 
     fun compositionTracks(args: JsonObject): Map<String, Any?> {
         val group = entry(args.get("composition_id").asString)
         require(group.minors != null) { "Use a composition ID." }
-        return page(group.songs.map { tracksById.getValue(it.id) }, args)
+        return entryPage(group.songs.map { tracksById.getValue(it.id) }, args)
     }
 
     fun selection(args: JsonObject): List<Song> {

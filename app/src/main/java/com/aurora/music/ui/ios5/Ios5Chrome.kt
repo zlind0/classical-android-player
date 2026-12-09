@@ -21,8 +21,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.wrapContentSize
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -45,6 +43,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Book
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GridView
@@ -70,6 +69,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -129,6 +129,29 @@ import kotlin.math.roundToInt
 @Composable
 fun Ios5Backdrop(content: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize().background(Ios5Colors.linenBrush)) { content() }
+}
+
+@Composable
+internal fun Ios5RedCloseButton(
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier.size(36.dp)
+            .clip(CircleShape)
+            .background(Ios5Colors.buttonRedBrush)
+            .border(1.dp, Color.Black.copy(alpha = 0.55f), CircleShape)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            Icons.Filled.Close,
+            contentDescription,
+            tint = Color.White,
+            modifier = Modifier.size(20.dp),
+        )
+    }
 }
 
 // 横向合并顶栏的上报通道：主区页面的 Ios5NavBar 把标题/返回/搜索交出来，App 拼整条栏。
@@ -666,7 +689,7 @@ fun Ios5GradientIcon(
  * nav area; icons use the PSD grey / blue gradients.
  */
 @Composable
-fun Ios5TabBar(currentRoute: String?, onNavigate: (String) -> Unit, showTopDivider: Boolean = true, onSiri: (() -> Unit)? = null) {
+fun Ios5TabBar(currentRoute: String?, onNavigate: (String) -> Unit, showTopDivider: Boolean = true) {
     Column(Modifier.fillMaxWidth()) {
         if (showTopDivider) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.35f)))
@@ -675,12 +698,8 @@ fun Ios5TabBar(currentRoute: String?, onNavigate: (String) -> Unit, showTopDivid
             Modifier.fillMaxWidth().height(Ios5Dimens.TabHeight),
         ) {
             ios5Tabs.forEachIndexed { index, tab ->
-                if (index == ios5Tabs.size / 2 && onSiri != null) {
-                    Box(Modifier.width(62.dp).fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-                        SiriOrb(com.aurora.music.data.siri.SiriPhase.READY, 0f,
-                            Modifier.wrapContentSize(Alignment.BottomCenter, unbounded = true).requiredSize(62.dp),
-                            onClick = onSiri)
-                    }
+                if (index == ios5Tabs.size / 2) {
+                    Spacer(Modifier.width(SiriButtonSize))
                 }
                 val selected = currentRoute == tab.route
                 Box(

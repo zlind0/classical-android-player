@@ -35,7 +35,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Airplay
 import androidx.compose.material.icons.filled.Bedtime
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -110,6 +109,7 @@ import com.aurora.music.ui.components.formatTime
 import com.aurora.music.ui.ios5.Ios5BackButton
 import com.aurora.music.ui.ios5.Ios5BarKey
 import com.aurora.music.ui.ios5.Ios5Colors
+import com.aurora.music.ui.ios5.Ios5RedCloseButton
 import com.aurora.music.ui.ios5.Ios5Sans
 import com.aurora.music.ui.ios5.Ios5Slider
 import com.aurora.music.ui.ios5.Ios5SliderRow
@@ -411,7 +411,7 @@ fun Ios5PlayerPage(
                 modifier = Modifier.fillMaxWidth().height(topBarH + third).padding(horizontal = 8.dp),
             ) {
                 if (mode.isReceive) {
-                    Ios5ExitCastButton(onClick = { onExitCast?.invoke() })
+                    Ios5RedCloseButton(contentDescription = "退出投屏", onClick = { onExitCast?.invoke() })
                 } else {
                     val translation = LocalSongTranslation.current
                     if (translation != null) {
@@ -915,26 +915,6 @@ internal fun SleepBubble(onDismiss: () -> Unit) {
                 }
             }
         }
-    }
-}
-
-/** 接收投屏时的退出键：iOS5 红色圆形按钮 + 白色叉。 */
-@Composable
-internal fun Ios5ExitCastButton(onClick: () -> Unit) {
-    Box(
-        Modifier.size(36.dp)
-            .clip(CircleShape)
-            .background(Ios5Colors.buttonRedBrush)
-            .border(1.dp, Color.Black.copy(alpha = 0.55f), CircleShape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            Icons.Filled.Close,
-            "退出投屏",
-            tint = Color.White,
-            modifier = Modifier.size(20.dp),
-        )
     }
 }
 

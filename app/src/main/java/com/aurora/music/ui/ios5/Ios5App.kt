@@ -364,11 +364,25 @@ fun Ios5App() {
         feedReaderOpen = false
     }
     val playerVM: PlayerViewModel = viewModel()
+    fun currentNowPlayingState(): Pair<NowPlayingMode, com.aurora.music.viewmodel.PlayerUiState> {
+        val pod = container.castReceiver.state.value as? com.aurora.music.data.cast.CastReceiveState.Music
+        if (pod != null) return NowPlayingMode.POD_RECEIVE to pod.toPlayerUiState()
+        val air = container.castHub.state.value as? com.aurora.music.data.cast.receiver.CastReceiverState.Playing
+        if (air != null && air.video == null) return NowPlayingMode.AIRPLAY_RECEIVE to air.toPlayerUiState()
+        val local = playerVM.state.value.copy(positionSec = playerVM.progress.value.positionSec)
+        return (if (local.abookId == null) NowPlayingMode.MUSIC else NowPlayingMode.AUDIOBOOK) to local
+    }
     val siriScope = rememberCoroutineScope()
     val siri = remember(container, playerVM) {
-        com.aurora.music.data.siri.SiriSession(context.applicationContext, container, siriScope, setMusicPaused = playerVM::setSiriMusicPaused) { songs, tail, queued ->
-            playerVM.applySiriSelection(songs, tail, queued)
-        }
+        com.aurora.music.data.siri.SiriSession(
+            context.applicationContext, container, siriScope,
+            setMusicPaused = playerVM::setSiriMusicPaused,
+            nowPlaying = {
+                val (mode, player) = currentNowPlayingState()
+                com.aurora.music.data.siri.siriNowPlayingResult(mode.name, player)
+            },
+            playback = playerVM::applySiriSelection,
+        )
     }
     val openSiri = siriMicrophoneAction(siri)
     val browseVM: Ios5BrowseViewModel = viewModel()
@@ -460,15 +474,8 @@ fun Ios5App() {
             snackbarHostState.showSnackbar(message, duration = SnackbarDuration.Short)
         }
     }
-    fun currentNowPlayingSong(): com.aurora.music.model.Song {
-        val pod = container.castReceiver.state.value as? com.aurora.music.data.cast.CastReceiveState.Music
-        if (pod != null) return pod.song
-        val air = container.castHub.state.value as? com.aurora.music.data.cast.receiver.CastReceiverState.Playing
-        if (air != null && air.video == null) return air.toPlayerUiState().current
-        return playerState.current
-    }
     fun onIntroClick() {
-        val s = currentNowPlayingSong()
+        val s = currentNowPlayingState().second.current
         if (s.id.isNotEmpty()) container.songIntro.toggle(s)
     }
     fun onToggleDriveMode() {
@@ -520,7 +527,7 @@ fun Ios5App() {
     }
     LaunchedEffect(nowPlayingState.current.id) {
         if (container.receiveNowPlaying.snapshot() != null) {
-            container.songIntro.onSongChanged(currentNowPlayingSong().id)
+            container.songIntro.onSongChanged(currentNowPlayingState().second.current.id)
         }
     }
     // 网页投屏常驻（启动即开）：播放器状态与当前清单全局推给网页。
@@ -870,7 +877,23 @@ fun Ios5App() {
         )
         // 翻转衬底永远是黑色：动画首尾两帧卡片仍带一点角度，边缘会露底，
         // 一旦中途改透明就会闪出白色。常驻黑底，静止时被不透明的卡片完全盖住。
-        SiriLayer(siri, maxHeight, openSiri) { lift ->
+        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val landscapeTopBarHeight = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() +
+            (46f * LocalListTextScale.current).dp
+        val landscapePlayerWidth = (maxHeight - landscapeTopBarHeight - 60.dp - navBottom)
+            .coerceIn(0.dp, maxWidth)
+        val tabCovered = showQueue || isEbookReader || videoFeed != null ||
+            receiveState is com.aurora.music.data.cast.CastReceiveState.Incoming ||
+            receiveState is com.aurora.music.data.cast.CastReceiveState.Ebook ||
+            airPlayPlaying?.video != null || abookBubble != null || landscapeSleepBubble
+        SiriLayer(
+            session = siri,
+            screenHeight = maxHeight,
+            trailingWidth = if (landscape) landscapePlayerWidth else 0.dp,
+            buttonBottom = navBottom + if (landscape) (60.dp - Ios5Dimens.TabHeight) / 2 else 0.dp,
+            tabVisible = !tabCovered && (landscape || flip < .5f),
+            launch = openSiri,
+        ) { lift ->
         Box(
             Modifier.fillMaxSize().graphicsLayer { translationY = -lift.toPx() }.background(Color.Black),
         ) {
@@ -1778,7 +1801,7 @@ fun Ios5App() {
                                 )
                             }
                         }
-                        Ios5TabBar(tabHighlight, onNavigate = { navigateTopLevel(it) }, onSiri = openSiri)
+                        Ios5TabBar(tabHighlight, onNavigate = { navigateTopLevel(it) })
                     }
                 }
                 }
@@ -1796,11 +1819,7 @@ fun Ios5App() {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     // 右栏宽严格等于中部可用高度：进度条是透明浮层不占高度，
                     // 一分不扣全给封面，封面永远正方形铺满（极端窄屏时以宽度为上限兜底）
-                    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                    val topBarH = statusTop + (46f * metaScale).dp
-                    val bottomBarH = 60.dp + navBottom
-                    val middleH = (maxHeight - topBarH - bottomBarH).coerceAtLeast(0.dp)
-                    val panelWidth = minOf(middleH, maxWidth).coerceAtLeast(0.dp)
+                    val panelWidth = landscapePlayerWidth
                     Column(Modifier.fillMaxSize()) {
                     // 顶整条栏：左页面导航 + 右正在播放（黑底一通到底，字体行距压缩紧凑）
                     Column(
@@ -1951,7 +1970,8 @@ fun Ios5App() {
                                     }
                                 }
                                 if (receiveActive) {
-                                    com.aurora.music.ui.player.Ios5ExitCastButton(
+                                    Ios5RedCloseButton(
+                                        contentDescription = "退出投屏",
                                         onClick = {
                                             when {
                                                 podMusicReceive != null -> container.castReceiver.stop()
@@ -2020,7 +2040,7 @@ fun Ios5App() {
                                 ),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Ios5TabBar(tabHighlight, showTopDivider = false, onNavigate = { navigateTopLevel(it) }, onSiri = openSiri)
+                                Ios5TabBar(tabHighlight, showTopDivider = false, onNavigate = { navigateTopLevel(it) })
                             }
                             Box(
                                 Modifier.width(panelWidth).fillMaxHeight().background(

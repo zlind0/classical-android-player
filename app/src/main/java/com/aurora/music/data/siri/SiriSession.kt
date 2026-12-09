@@ -3,7 +3,6 @@ package com.aurora.music.data.siri
 import android.content.Context
 import com.aurora.music.data.AiTaskId
 import com.aurora.music.data.AiTaskPrefs
-import com.aurora.music.data.SiriToolHintMode
 import com.aurora.music.data.AppContainer
 import com.aurora.music.data.llm.LlmGenerationPrefs
 import com.aurora.music.data.remote.ChatMessage
@@ -38,6 +37,7 @@ internal class SiriSession(
     private val container: AppContainer,
     private val scope: CoroutineScope,
     private val setMusicPaused: (token: String, paused: Boolean) -> Unit,
+    private val nowPlaying: () -> Map<String, Any>,
     private val playback: suspend (List<Song>, List<Song>, Boolean) -> Boolean,
 ) {
     private val gson = Gson()
@@ -150,78 +150,90 @@ internal class SiriSession(
         messages += ChatMessage("user", text)
         var searches = 0
         var answered = false
-        // Independent ceiling for invalid/presentation actions. It never consumes the lookup allowance.
+        // Bound the number of model responses independently of the individual lookup budget.
         repeat(prefs.maxLibrarySteps + 24) {
             phase(SiriPhase.THINKING)
             val raw = generate(prefs)
             val response = raw.substringAfterLast("</think>").trim()
             val parsed = parseSiriCommand(response)
-            val command = parsed?.json
-            val announce = prefs.siriToolHintMode.shouldAnnounce(command)
-            messages += ChatMessage("assistant", command?.toString() ?: response)
-            val preamble = parsed?.preamble?.take(800).orEmpty()
-            if (preamble.isNotBlank()) {
+            messages += ChatMessage("assistant", parsed?.json?.toString() ?: response)
+            if (parsed == null || (parsed.calls.isEmpty() && !answered)) {
+                val error = if (parsed == null) {
+                    "Return a single tool call or a calls array of 1–8 calls. Put play_tracks or listen last."
+                } else {
+                    "Answer the user with display_or_speak before returning done."
+                }
+                val observation = gson.toJson(mapOf("error" to error))
+                log("结果", observation)
+                messages += ChatMessage("user", "Tool observation (JSON data):\n$observation")
+                return@repeat
+            }
+            if (parsed.calls.isEmpty()) return false
+
+            val preamble = parsed.preamble.take(800)
+            if (preamble.isNotBlank() && parsed.calls.first().action != "display_or_speak") {
                 line(preamble)
                 log("显示", preamble)
-                answered = true
-                if (announce) readAloud(preamble, prefs)
+                if (prefs.siriToolHintMode.shouldAnnounce(parsed.json)) readAloud(preamble, prefs)
             }
-            if (command?.get("done")?.toString() == "true" && answered) return false
-            val name = command?.get("action")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
-            val args = command?.get("args")?.takeIf { it.isJsonObject }?.asJsonObject
-            log("工具", "$name ${args ?: raw}")
-            val result = try {
-                requireNotNull(args) { "Return a tool action and an args object." }
-                when (name) {
-                    "search", "album_entries", "composition_tracks" -> {
-                        check(searches < prefs.maxLibrarySteps) { "Lookup budget exhausted. Answer using your observations." }
-                        searches++
-                        lookup(name, args, showHint = command?.get("show_hint")?.toString() != "false")
-                    }
-                    "display", "speak" -> {
-                        require(name != "speak" || prefs.siriToolHintMode == SiriToolHintMode.OFF) {
-                            "Use display for text or put one short spoken sentence before the JSON command."
+
+            val results = mutableListOf<Map<String, Any>>()
+            var listenAgain: Boolean? = null
+            for ((index, call) in parsed.calls.withIndex()) {
+                currentCoroutineContext().ensureActive()
+                val (name, args, showHint) = call
+                log("工具", "$name $args")
+                val result: Map<String, Any?> = try {
+                    when (name) {
+                        "search", "album_entries", "composition_tracks" -> {
+                            check(searches < prefs.maxLibrarySteps) { "Lookup budget exhausted. Answer using your observations." }
+                            searches++
+                            lookup(name, args, showHint)
                         }
-                        val reply = args.get("text").asString.trim()
-                        require(reply.isNotBlank() && reply.length <= if (name == "speak") 320 else 8000) {
-                            "Provide a short spoken reply or use display for details."
+                        "get_now_playing" -> nowPlaying()
+                        "display_or_speak" -> {
+                            val reply = parseSiriReply(args)
+                            line(reply.text)
+                            answered = true
+                            if (reply.speak) readAloud(reply.text, prefs)
+                            if (index == parsed.calls.lastIndex) listenAgain = false
+                            mapOf("shown" to true)
                         }
-                        line(reply)
-                        answered = true
-                        if (name == "speak") readAloud(reply, prefs)
-                        mapOf("shown" to true)
-                    }
-                    "listen" -> {
-                        check(answered) { "Ask the user a question before listening." }
-                        log("结果", "等待用户回复")
-                        return true
-                    }
-                    "play_tracks", "listen_queue" -> {
-                        val currentLibrary = requireNotNull(library) { "Look up music first." }
-                        val songs = currentLibrary.selection(args)
-                        val tail = currentLibrary.continuation(songs.last())
-                        val queued = name == "listen_queue"
-                        check(playback(songs, tail, queued)) { "音乐播放器暂不可用。" }
-                        line(if (queued) "已加入队列：${songs.first().title}" else "正在播放：${songs.first().title}")
-                        val output = currentLibrary.selectionResult(songs)
-                        if (!queued) {
-                            log("结果", gson.toJson(output))
-                            messages += ChatMessage("user", "Tool observation: music selection succeeded.")
-                            return false
+                        "listen" -> {
+                            check(answered) { "Ask the user a question before listening." }
+                            listenAgain = true
+                            mapOf("listening" to true)
                         }
-                        answered = true
-                        output
+                        "play_tracks", "listen_queue" -> {
+                            val currentLibrary = requireNotNull(library) { "Look up music first." }
+                            val songs = currentLibrary.selection(args)
+                            val tail = currentLibrary.continuation(songs.last())
+                            val queued = name == "listen_queue"
+                            check(playback(songs, tail, queued)) { "音乐播放器暂不可用。" }
+                            line(if (queued) "已加入队列：${songs.first().title}" else "正在播放：${songs.first().title}")
+                            val output = currentLibrary.selectionResult(songs)
+                            if (queued) answered = true else listenAgain = false
+                            mapOf("entries" to output)
+                        }
+                        else -> error("Unknown action. Use a listed tool.")
                     }
-                    else -> error("Unknown action. Use a listed tool.")
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    mapOf("error" to (error.message ?: "Tool failed."))
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                mapOf("error" to (error.message ?: "Tool failed."))
+                log("结果", gson.toJson(result))
+                results += mapOf("action" to name, "result" to result)
+                if ("error" in result) {
+                    for (skipped in parsed.calls.drop(index + 1)) {
+                        results += mapOf("action" to skipped.action, "skipped" to true)
+                    }
+                    break
+                }
             }
-            val observation = gson.toJson(result)
-            log("结果", observation)
+            val observation = gson.toJson(mapOf("results" to results))
             messages += ChatMessage("user", "Tool observation (JSON data):\n$observation")
+            listenAgain?.let { return it }
         }
         line("这次请求未完成。可以换一种说法再试。")
         return false
