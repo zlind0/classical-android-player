@@ -14,25 +14,30 @@ import org.junit.Test
 
 class SettingsBackupTest {
     @Test
-    fun appleMusicIntroRoundTripsExplicitValuesAndOlderBackupDefault() {
-        val key = booleanPreferencesKey("apple_music_intro")
+    fun introModesRoundTripExplicitValuesAndOlderBackupDefaults() {
+        val appleMusic = booleanPreferencesKey("apple_music_intro")
+        val alwaysOn = booleanPreferencesKey("intro_always_on")
         val source = mutablePreferencesOf()
-        val destination = mutablePreferencesOf(key to true)
+        val destination = mutablePreferencesOf(appleMusic to true, alwaysOn to true)
         val gson = Gson()
         val olderBackup = gson.fromJson(gson.toJson(source.toBackup()), PrefsBackup::class.java)
 
         for (enabled in listOf(true, false)) {
-            source[key] = enabled
+            source[appleMusic] = enabled
+            source[alwaysOn] = !enabled
             val backup = gson.fromJson(gson.toJson(source.toBackup()), PrefsBackup::class.java)
-            destination[key] = !enabled
+            destination[appleMusic] = !enabled
+            destination[alwaysOn] = enabled
             destination.restoreBackup(backup, replace = true)
-            assertEquals(enabled, destination[key])
+            assertEquals(enabled, destination[appleMusic])
+            assertEquals(!enabled, destination[alwaysOn])
         }
 
-        destination[key] = true
+        destination[appleMusic] = true
+        destination[alwaysOn] = true
         destination.restoreBackup(olderBackup, replace = true)
-        assertEquals(false, destination[key] ?: false)
-        assertNull(destination[key])
+        assertNull(destination[appleMusic])
+        assertNull(destination[alwaysOn])
     }
 
     @Test
@@ -138,7 +143,7 @@ class SettingsBackupTest {
         val defaults = gson.fromJson(gson.toJson(mutablePreferencesOf().toBackup()), PrefsBackup::class.java)
         target.restoreBackup(defaults, replace = true)
         assertNull(target[tasks])
-        assertEquals(SiriToolHintMode.ON, AiTaskPrefs().siriToolHintMode)
+        assertEquals(SiriToolHintMode.AI, AiTaskPrefs().siriToolHintMode)
         assertEquals(true, AiTaskPrefs().siriPauseMusicWhileListening)
     }
 

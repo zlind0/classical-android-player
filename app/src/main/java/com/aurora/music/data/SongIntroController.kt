@@ -4,6 +4,8 @@ import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.SystemClock
+import com.aurora.music.data.cast.ReceiveNowPlaying
+import com.aurora.music.data.cast.ReceiveSource
 import com.aurora.music.data.llm.LlmGenerationPrefs
 import com.aurora.music.data.llm.LlmModelStore
 import com.aurora.music.data.llm.service.LlmClient as LocalLlmClient
@@ -12,8 +14,10 @@ import com.aurora.music.data.remote.LlmClient
 import com.aurora.music.model.Song
 import com.aurora.music.tts.MsVoices
 import com.aurora.music.tts.TtsOwner
+import com.aurora.music.tts.TtsStream
 import com.aurora.music.tts.TtsWorker
 import com.aurora.music.tts.isSpeakable
+import com.google.gson.Gson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +27,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +43,7 @@ import kotlinx.coroutines.withContext
 import org.jaudiotagger.audio.AudioFileIO
 import org.jaudiotagger.tag.FieldKey
 import java.io.File
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicReference
 
@@ -148,6 +154,10 @@ class SongIntroController(
 
     var music: IntroMusicControl? = null
 
+    internal lateinit var castHistory: AppleMusicIntroHistory
+    internal var currentCast: (() -> ReceiveNowPlaying?)? = null
+    internal var setCastDuck: ((ReceiveNowPlaying, Boolean) -> Unit)? = null
+
     /** 查询曲目所属大作品分组（未合并返回 null）。 */
     var majorGroupResolver: (suspend (Song) -> MajorGroup?)? = null
 
@@ -155,6 +165,11 @@ class SongIntroController(
     var titleTranslator: ((String) -> String?)? = null
 
     private var job: Job? = null
+    private var castWasPlaying = false
+    private var castWasActive = false
+    private var attemptedCastTrack: CastIntroTrack? = null
+    private var activeCastTrack: CastIntroTrack? = null
+    private var externalNarration: Job? = null
     private var activeRunToken: Any? = null
     private var activeSongId: String = ""
     private var activeToken: Any? = null
@@ -185,6 +200,7 @@ class SongIntroController(
                     }
                     !on && cur == SongIntroMode.ALWAYS_ON -> {
                         publishState(mode = SongIntroMode.OFF)
+                        if (activeCastTrack != null) cancelCurrentPlaybackOnly()
                     }
                     else -> Unit
                 }
@@ -218,7 +234,7 @@ class SongIntroController(
     ) {
         val currentReq = activeRequestStarting ||
             (activePrep?.let { it.requesting && !it.producerDone.isCompleted } == true)
-        val nextSong = if (mode == SongIntroMode.ALWAYS_ON) trackedNextSong else null
+        val nextSong = if (mode == SongIntroMode.ALWAYS_ON && currentCast?.invoke() == null) trackedNextSong else null
         val nextPrep = if (nextSong != null) {
             prepared?.takeIf {
                 it.song.id == nextSong.id &&
@@ -399,8 +415,13 @@ class SongIntroController(
     fun toggle(song: Song) {
         when (_state.value.mode) {
             SongIntroMode.OFF -> {
-                if (song.id.isBlank()) return
-                startManual(song, SongIntroMode.ONCE)
+                val received = currentCast?.invoke()
+                if (received != null) {
+                    val track = received.introTrack() ?: return
+                    startManual(track.song, SongIntroMode.ONCE, track)
+                } else if (song.id.isNotBlank()) {
+                    startManual(song, SongIntroMode.ONCE)
+                }
             }
             SongIntroMode.ONCE -> {
                 // 不打断正在进行的一次性介绍，仅升级为常开，播完后保持常开
@@ -476,10 +497,11 @@ class SongIntroController(
             null
         }
         if (group == null) {
-            return readCompositionCache(song.title, prefs.cacheEnabled).isNotEmpty()
+            return readCompositionCache(song.title, song.introIdentity(), prefs.cacheEnabled).isNotEmpty()
         }
-        val comp = lookupCompositionCache(group.majorTitle, group.majorKey, prefs.cacheEnabled)
-        val move = lookupMovementCache(group.currentMinor.song.title, group.majorKey, prefs.cacheEnabled)
+        val workIdentity = group.introIdentity()
+        val comp = lookupCompositionCache(group, workIdentity, prefs.cacheEnabled)
+        val move = lookupMovementCache(group, group.currentIndex, workIdentity, prefs.cacheEnabled)
         return comp.isNotEmpty() && !move.isNullOrBlank()
     }
 
@@ -491,6 +513,7 @@ class SongIntroController(
 
     /** 常开模式下提前准备下一首曲目的介绍文本与 TTS 内存缓存。 */
     fun prefetchNext(song: Song) {
+        if (currentCast?.invoke() != null) return
         if (_state.value.mode != SongIntroMode.ALWAYS_ON || _state.value.busy || song.id.isBlank()) return
         if (hasPrefetchFor(song.id)) return
         clearPrefetch()
@@ -513,10 +536,11 @@ class SongIntroController(
         announceTitle: Boolean = false,
         onFinished: (shouldResumeMusic: Boolean) -> Unit,
     ) {
-        if (song.id.isBlank()) {
+        if (song.id.isBlank() || currentCast?.invoke() != null) {
             onFinished(true)
             return
         }
+        externalNarration?.cancel()
         val prev = job
         job = null
         activeSongId = ""
@@ -605,7 +629,8 @@ class SongIntroController(
      * 下一首的介绍尚未生成完毕时调用：先让歌曲正常播放，等介绍生成完成后再暂停歌曲并播报，播完恢复播放。
      */
     fun playWhenReadyIntro(song: Song, musicControl: IntroMusicControl) {
-        if (song.id.isBlank()) return
+        if (song.id.isBlank() || currentCast?.invoke() != null) return
+        externalNarration?.cancel()
         val prev = job
         job = null
         activeSongId = ""
@@ -705,6 +730,7 @@ class SongIntroController(
 
     /** 只取消当前正在播报的介绍，保留常开模式（用户手动点播放或关闭自动介绍下的手动切歌）。 */
     fun cancelCurrentPlaybackOnly() {
+        activeCastTrack = null
         activeRunToken = null
         activeSongId = ""
         activeToken = null
@@ -724,6 +750,7 @@ class SongIntroController(
 
     /** 手动切歌但不自动介绍时调用：停掉当前播报、废除旧预准备、按新曲修正当前大作品上下文。 */
     fun onManualSkip(newSong: Song?) {
+        if (activeCastTrack != null) return
         // 换队列（从专辑/列表点歌）产生的 transition 可能晚于新曲介绍的启动，
         // 这次事件属于同一首，不能取消刚起播的介绍。
         if (newSong != null && newSong.id.isNotBlank() && newSong.id == activeSongId) return
@@ -749,11 +776,38 @@ class SongIntroController(
         turnOffAlwaysOn()
     }
 
-    /** 投屏接收端切歌时中断正在进行的介绍播报。 */
-    fun onSongChanged(songId: String) {
-        if (!_state.value.busy) return
-        if (songId.isNotBlank() && songId == activeSongId) return
-        cancelCurrentPlaybackOnly()
+    internal data class CastIntroTrack(
+        val source: ReceiveSource,
+        val sender: String,
+        val song: Song,
+    )
+
+    internal fun ReceiveNowPlaying.introTrack(): CastIntroTrack? {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty() || cleanTitle.equals(source.label, ignoreCase = true)) return null
+        return CastIntroTrack(source, senderName, Song(id, cleanTitle, artist, album, "", 0))
+    }
+
+    /** Called by the receiver state collector, including when a session disappears. */
+    internal fun onCastPlaybackChanged(received: ReceiveNowPlaying?) {
+        val track = received?.introTrack()
+        if (attemptedCastTrack != track) attemptedCastTrack = null
+        val playing = received?.isPlaying == true
+        if (received != null && !castWasActive) {
+            externalNarration?.cancel()
+            if (_state.value.busy && activeCastTrack == null) cancelCurrentPlaybackOnly()
+        }
+        castWasActive = received != null
+        if (activeCastTrack != null && (activeCastTrack != track || (castWasPlaying && !playing))) {
+            job?.cancel()
+            activeCastTrack = null
+        }
+        castWasPlaying = playing
+        if (track != null && playing && _state.value.mode == SongIntroMode.ALWAYS_ON &&
+            attemptedCastTrack != track
+        ) {
+            startManual(track.song, SongIntroMode.ALWAYS_ON, track)
+        }
     }
 
     private fun clearSessionRamCache() {
@@ -782,6 +836,7 @@ class SongIntroController(
 
     private fun turnOffAlwaysOn() {
         scope.launch { store.setIntroAlwaysOn(false) }
+        activeCastTrack = null
         // 保留 activeToken：若此时正好有过渡介绍把新曲按在 0:00，取消后其 finally 仍会恢复音乐播放
         activeRunToken = null
         activeSongId = ""
@@ -794,7 +849,10 @@ class SongIntroController(
         runCatching { tts.stop(TtsOwner.INTRO) }
     }
 
-    private fun startManual(song: Song, initialMode: SongIntroMode) {
+    private fun startManual(song: Song, initialMode: SongIntroMode, castTrack: CastIntroTrack? = null) {
+        activeCastTrack = castTrack
+        if (castTrack != null) attemptedCastTrack = castTrack
+        externalNarration?.cancel()
         val prev = job
         job = null
         activeSongId = ""
@@ -805,11 +863,15 @@ class SongIntroController(
         val runToken = Any()
         activeRunToken = runToken
         activeSongId = song.id
-        activeRequestStarting = (initialMode == SongIntroMode.ONCE)
+        activeRequestStarting = castTrack != null || initialMode == SongIntroMode.ONCE
         publishState(mode = initialMode, busy = true, speaking = false)
         job = scope.launch {
             try {
                 prev?.cancelAndJoin()
+                if (castTrack != null) {
+                    playCastIntro(castTrack)
+                    return@launch
+                }
                 groupUpdateJob?.join()
                 val prep = PreparedIntro(
                     song,
@@ -823,8 +885,13 @@ class SongIntroController(
                     p.producerJob = scope.launch { produceIntro(p) }
                 }
                 consumeIntro(prep, lowerMusic = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _events.emit("介绍失败：${error.message ?: "请稍后重试"}")
             } finally {
                 if (activeRunToken === runToken) {
+                    activeCastTrack = null
                     activeRunToken = null
                     activePrep = null
                     activeRequestStarting = false
@@ -837,6 +904,91 @@ class SongIntroController(
                     if (finalMode == SongIntroMode.ALWAYS_ON) refreshNextSongCache()
                 }
             }
+        }
+    }
+
+    private suspend fun playCastIntro(track: CastIntroTrack) {
+        val received = currentCast?.invoke()?.takeIf { it.introTrack() == track }
+            ?: throw CancellationException("Cast track changed")
+        var ducked = false
+        playUnpredictable(
+            track = AppleMusicTrack(track.song.title, track.song.artist, track.song.album, ""),
+            history = castHistory,
+            beforePlayback = {
+                val current = currentCast?.invoke()
+                if (current?.introTrack() != track || (received.isPlaying && !current.isPlaying)) {
+                    throw CancellationException("Cast track changed or paused")
+                }
+                activeRequestStarting = false
+                publishState(speaking = true)
+                if (!ducked && current.isPlaying) {
+                    setCastDuck?.invoke(received, true)
+                    ducked = true
+                }
+            },
+            afterPlayback = { if (ducked) setCastDuck?.invoke(received, false) },
+            external = false,
+        )
+    }
+
+    internal suspend fun playUnpredictable(
+        track: AppleMusicTrack,
+        history: AppleMusicIntroHistory,
+        beforePlayback: () -> Unit,
+        afterPlayback: () -> Unit,
+        external: Boolean = true,
+    ) {
+        val narration = checkNotNull(currentCoroutineContext()[Job])
+        if (external) {
+            if (_state.value.busy || currentCast?.invoke()?.isPlaying == true) return
+            externalNarration = narration
+        }
+        try {
+            val generator = resolveIntroGenerator() ?: error("请先配置歌曲介绍模型")
+            val snapshot = history.snapshot()
+            val input = Gson().toJson(mapOf("track" to track, "previous_topics" to snapshot.topics))
+            val response = generator.generate(APPLE_MUSIC_INTRO_PROMPT, input, ::parseAppleMusicIntroResponse)
+            val completed = mutableListOf<String>()
+            var finished = false
+            try {
+                val (prefs, _) = tts.resolvePrefs()
+                for (section in response.sections) {
+                    withIntroStream { stream ->
+                        val audio = stream.append(section, prefs, beforePlayback)
+                        stream.awaitPlayback()
+                        currentCoroutineContext().ensureActive()
+                        check(stream.isAlive() && audio.totalMs > 0) { "语音合成失败" }
+                        completed += section
+                    }
+                }
+                finished = true
+            } finally {
+                afterPlayback()
+                if (completed.isNotEmpty()) {
+                    val entry = AppleMusicIntroEntry(
+                        timeMs = System.currentTimeMillis(),
+                        track = track,
+                        text = completed.joinToString("\n\n"),
+                        topics = if (finished) response.coveredTopics else emptyList(),
+                        interrupted = !finished,
+                    )
+                    withContext(NonCancellable) { history.record(snapshot, entry) }
+                }
+            }
+        } finally {
+            if (externalNarration === narration) externalNarration = null
+        }
+    }
+
+    private suspend fun withIntroStream(play: suspend (TtsStream) -> Unit) {
+        val stream = tts.openStream(TtsOwner.INTRO)
+        try {
+            play(stream)
+        } catch (error: Throwable) {
+            if (stream.isAlive()) tts.stop(TtsOwner.INTRO)
+            throw error
+        } finally {
+            stream.close()
         }
     }
 
@@ -963,7 +1115,8 @@ class SongIntroController(
 
             if (group == null) {
                 val cacheKey = prep.song.title.trim()
-                val cached = readCompositionCache(cacheKey, prefs.cacheEnabled)
+                val identity = prep.song.introIdentity()
+                val cached = readCompositionCache(cacheKey, identity, prefs.cacheEnabled)
                 if (cached.isNotEmpty()) {
                     prep.modelLabel = "缓存"
                     prep.userInput = cacheKey
@@ -1002,6 +1155,7 @@ class SongIntroController(
                     withContext(Dispatchers.IO) {
                         val entry = SongIntroCacheDb.Entry(
                             cacheKey, IntroKind.DETAILED, encodeIntroSections(sections), baseModel,
+                            identity = identity,
                         )
                         runCatching { cache?.putRequest(cacheKey, listOf(entry)) }
                     }
@@ -1014,10 +1168,11 @@ class SongIntroController(
             // 套曲（composition + movements）：一次 JSON 请求全部生成，各自入 DETAILED / BRIEF 缓存
             val majorKey = group.majorKey
 
-            var compositionSections = lookupCompositionCache(group.majorTitle, majorKey, prefs.cacheEnabled)
+            val workIdentity = group.introIdentity()
+            var compositionSections = lookupCompositionCache(group, workIdentity, prefs.cacheEnabled)
             val moveTexts = HashMap<Int, String>(group.items.size)
-            for ((idx, entry) in group.items.withIndex()) {
-                val m = lookupMovementCache(entry.song.title, majorKey, prefs.cacheEnabled)
+            for (idx in group.items.indices) {
+                val m = lookupMovementCache(group, idx, workIdentity, prefs.cacheEnabled)
                 if (!m.isNullOrBlank()) moveTexts[idx] = m
             }
 
@@ -1065,10 +1220,11 @@ class SongIntroController(
                 val cacheEntries = mutableListOf<SongIntroCacheDb.Entry>()
                 if (needComp) {
                     compositionSections = parsed.sections
-                    sessionCompositionIntros[group.majorTitle.trim()] = compositionSections
+                    sessionCompositionIntros[workIdentity] = compositionSections
                     if (prefs.cacheEnabled) {
                         cacheEntries += SongIntroCacheDb.Entry(
                             group.majorTitle, IntroKind.DETAILED, encodeIntroSections(compositionSections), baseModel,
+                            identity = workIdentity,
                         )
                     }
                 }
@@ -1076,12 +1232,13 @@ class SongIntroController(
                     val idx = encoded.idToMovementIndex[id] ?: continue
                     val entry = group.items.getOrNull(idx) ?: continue
                     moveTexts[idx] = text
-                    sessionMovementIntros[entry.song.title.trim()] = text
+                    sessionMovementIntros[group.movementIdentity(idx, workIdentity)] = text
                     if (prefs.cacheEnabled) {
                         cacheEntries += SongIntroCacheDb.Entry(
                             entry.song.title, IntroKind.BRIEF, text, baseModel,
                             movementTitle = entry.minorTitle,
                             movementIndex = idx,
+                            identity = group.movementIdentity(idx, workIdentity),
                         )
                     }
                 }
@@ -1115,39 +1272,56 @@ class SongIntroController(
         }
     }
 
-    private suspend fun lookupCompositionCache(
-        majorTitle: String,
-        majorKey: MajorKey,
-        cacheEnabled: Boolean,
-    ): List<IntroSection> {
-        val key = majorTitle.trim()
-        if (sessionCompositionKey == majorKey) {
-            sessionCompositionIntros[key]?.let { return it }
-        }
-        return readCompositionCache(key, cacheEnabled)
+    private fun normalizedIdentity(vararg fields: String): String {
+        val json = Gson().toJson(fields.map { it.trim().lowercase(Locale.ROOT) })
+        return MessageDigest.getInstance("SHA-256").digest(json.toByteArray()).joinToString("") { "%02x".format(it) }
     }
 
-    private suspend fun readCompositionCache(title: String, cacheEnabled: Boolean): List<IntroSection> {
+    private fun Song.introIdentity(): String =
+        if (artist.isBlank() || album.isBlank()) normalizedIdentity("track", title, artist, album, id)
+        else normalizedIdentity("track", title, artist, album)
+
+    private fun MajorGroup.introIdentity(): String =
+        normalizedIdentity("work", majorTitle, *items.map { it.song.introIdentity() }.toTypedArray())
+
+    private fun MajorGroup.movementIdentity(index: Int, workIdentity: String): String =
+        normalizedIdentity("movement", workIdentity, index.toString(), items[index].minorTitle)
+
+    private suspend fun lookupCompositionCache(
+        group: MajorGroup,
+        workIdentity: String,
+        cacheEnabled: Boolean,
+    ): List<IntroSection> {
+        val title = group.majorTitle.trim()
+        if (sessionCompositionKey == group.majorKey) {
+            sessionCompositionIntros[workIdentity]?.let { return it }
+        }
+        return readCompositionCache(title, workIdentity, cacheEnabled)
+    }
+
+    private suspend fun readCompositionCache(title: String, identity: String, cacheEnabled: Boolean): List<IntroSection> {
         if (!cacheEnabled || title.isBlank()) return emptyList()
         return withContext(Dispatchers.IO) {
-            runCatching { decodeIntroSections(cache?.get(title, IntroKind.DETAILED)) }
+            runCatching { decodeIntroSections(cache?.get(title, IntroKind.DETAILED, identity)) }
                 .getOrDefault(emptyList())
         }
     }
 
     private suspend fun lookupMovementCache(
-        songTitle: String,
-        majorKey: MajorKey,
+        group: MajorGroup,
+        index: Int,
+        workIdentity: String,
         cacheEnabled: Boolean,
     ): String? {
-        val k = songTitle.trim()
-        if (k.isEmpty()) return null
-        if (sessionCompositionKey == majorKey) {
-            sessionMovementIntros[k]?.takeIf { it.isNotBlank() }?.let { return it }
+        val title = group.items[index].song.title.trim()
+        val identity = group.movementIdentity(index, workIdentity)
+        if (title.isEmpty()) return null
+        if (sessionCompositionKey == group.majorKey) {
+            sessionMovementIntros[identity]?.takeIf { it.isNotBlank() }?.let { return it }
         }
         if (!cacheEnabled) return null
         return withContext(Dispatchers.IO) {
-            runCatching { cache?.get(k, IntroKind.BRIEF) }.getOrNull()
+            runCatching { cache?.get(title, IntroKind.BRIEF, identity) }.getOrNull()
         }
     }
 
@@ -1237,8 +1411,7 @@ class SongIntroController(
 
         try {
             val repeatIntervalMinutes = store.songIntroPrefs.first().repeatIntervalMinutes
-            val stream = tts.openStream(TtsOwner.INTRO)
-            try {
+            withIntroStream { stream ->
                 if (prelude.isNotEmpty() || waitHint != null) {
                     val ttsPrefs = prep.ttsPrefs ?: tts.resolvePrefs().first
                     for (s in prelude) {
@@ -1282,9 +1455,9 @@ class SongIntroController(
                 prep.producerDone.await()
                 prep.configMissingMessage?.let { msg ->
                     _events.emit(msg)
-                    return
+                    return@withIntroStream
                 }
-                stream.awaitDone()
+                stream.awaitPlayback()
                 if (!stream.isAlive()) throw CancellationException()
                 prep.error?.let { throw it }
 
@@ -1308,9 +1481,6 @@ class SongIntroController(
                         ),
                     )
                 }
-            } finally {
-                // 释放 TTS 串行闸门：intro 与听书共用一条队列，永不同时发声。
-                stream.close()
             }
         } catch (ce: CancellationException) {
             prep.cancel()

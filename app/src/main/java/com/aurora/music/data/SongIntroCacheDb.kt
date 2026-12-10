@@ -17,10 +17,9 @@ import kotlinx.coroutines.launch
 /**
  * 歌曲介绍文本缓存：独立 SQLite 文件 `song_intro_cache.db`。
  *
- * 按曲目标题（trim 后）与介绍类型（detailed / brief）联合主键存储：
- * 同一首曲子的「详细介绍」和「过渡式简略介绍」互不覆盖。
+ * Cache entries retain their display title and use a separate identity to disambiguate recordings.
  */
-class SongIntroCacheDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 2) {
+class SongIntroCacheDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, null, 3) {
 
     data class CacheStats(
         val detailed: Int = 0,
@@ -39,6 +38,7 @@ class SongIntroCacheDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, nu
         val requestTitle: String? = null,
         val movementTitle: String? = null,
         val movementIndex: Int? = null,
+        val identity: String = "",
     )
 
     /** 局域网合并结果：只统计真正新写入的条目。 */
@@ -70,7 +70,8 @@ class SongIntroCacheDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, nu
                 request_title TEXT,
                 movement_title TEXT,
                 movement_index INTEGER,
-                PRIMARY KEY (title, kind)
+                identity TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY (title, kind, identity)
             )
             """.trimIndent(),
         )
@@ -83,16 +84,27 @@ class SongIntroCacheDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, nu
             db.execSQL("ALTER TABLE song_intros ADD COLUMN movement_title TEXT")
             db.execSQL("ALTER TABLE song_intros ADD COLUMN movement_index INTEGER")
         }
+        if (oldVersion < 3) {
+            db.execSQL("ALTER TABLE song_intros RENAME TO song_intros_legacy")
+            onCreate(db)
+            db.execSQL(
+                """INSERT INTO song_intros
+                    (title, kind, content, model, updated_ms, request_id, request_title, movement_title, movement_index)
+                   SELECT title, kind, content, model, updated_ms, request_id, request_title, movement_title, movement_index
+                   FROM song_intros_legacy""",
+            )
+            db.execSQL("DROP TABLE song_intros_legacy")
+        }
     }
 
     fun normalizeTitleKey(title: String): String = title.trim()
 
-    fun get(title: String, kind: IntroKind): String? {
+    fun get(title: String, kind: IntroKind, identity: String): String? {
         val key = normalizeTitleKey(title)
         if (key.isEmpty()) return null
         return readableDatabase.rawQuery(
-            "SELECT content FROM song_intros WHERE title = ? AND kind = ?",
-            arrayOf(key, kind.dbValue),
+            "SELECT content FROM song_intros WHERE title = ? AND kind = ? AND identity = ?",
+            arrayOf(key, kind.dbValue, identity),
         ).use { c ->
             if (c.moveToFirst()) c.getString(0)?.takeIf { it.isNotBlank() } else null
         }
@@ -125,6 +137,7 @@ class SongIntroCacheDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, nu
                     val values = ContentValues().apply {
                         put("title", key)
                         put("kind", entry.kind.dbValue)
+                        put("identity", entry.identity)
                         put("content", text)
                         put("model", entry.model)
                         put("updated_ms", entry.updatedMs.takeIf { it > 0L } ?: now)
@@ -154,7 +167,7 @@ class SongIntroCacheDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, nu
     fun all(): List<Entry> {
         val out = ArrayList<Entry>()
         readableDatabase.rawQuery(
-            "SELECT title, kind, content, model, updated_ms, request_id, request_title, movement_title, movement_index FROM song_intros " +
+            "SELECT title, kind, content, model, updated_ms, request_id, request_title, movement_title, movement_index, identity FROM song_intros " +
                 "ORDER BY updated_ms DESC, title COLLATE NOCASE",
             null,
         ).use { c ->
@@ -174,13 +187,14 @@ class SongIntroCacheDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, nu
                     requestTitle = c.getString(6),
                     movementTitle = c.getString(7),
                     movementIndex = if (c.isNull(8)) null else c.getInt(8),
+                    identity = c.getString(9),
                 )
             }
         }
         return out
     }
 
-    fun update(title: String, kind: IntroKind, content: String) {
+    fun update(title: String, kind: IntroKind, content: String, identity: String) {
         val key = normalizeTitleKey(title)
         val text = content.trim()
         if (key.isEmpty() || text.isEmpty()) return
@@ -192,21 +206,21 @@ class SongIntroCacheDb(context: Context) : SQLiteOpenHelper(context, DB_NAME, nu
             writableDatabase.update(
                 "song_intros",
                 values,
-                "title = ? AND kind = ?",
-                arrayOf(key, kind.dbValue),
+                "title = ? AND kind = ? AND identity = ?",
+                arrayOf(key, kind.dbValue, identity),
             )
         }
         notifyChanged()
     }
 
-    fun delete(title: String, kind: IntroKind) {
+    fun delete(title: String, kind: IntroKind, identity: String) {
         val key = normalizeTitleKey(title)
         if (key.isEmpty()) return
         synchronized(writeLock) {
             writableDatabase.delete(
                 "song_intros",
-                "title = ? AND kind = ?",
-                arrayOf(key, kind.dbValue),
+                "title = ? AND kind = ? AND identity = ?",
+                arrayOf(key, kind.dbValue, identity),
             )
         }
         notifyChanged()

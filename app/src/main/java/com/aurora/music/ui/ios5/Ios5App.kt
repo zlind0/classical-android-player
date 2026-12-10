@@ -491,7 +491,7 @@ fun Ios5App() {
     }
     fun onIntroClick() {
         val s = currentNowPlayingState().second.current
-        if (s.id.isNotEmpty()) container.songIntro.toggle(s)
+        container.songIntro.toggle(s)
     }
     fun onToggleDriveMode() {
         scope.launch { container.settingsStore.toggleDspDriveMode() }
@@ -499,37 +499,9 @@ fun Ios5App() {
     val introState by container.songIntro.state.collectAsStateWithLifecycle()
     LaunchedEffect(Unit) {
         container.songIntro.music = object : com.aurora.music.data.IntroMusicControl {
-            override fun isPlaying(): Boolean {
-                val air = container.castHub.state.value
-                if (air is com.aurora.music.data.cast.receiver.CastReceiverState.Playing && air.video == null) {
-                    return air.playing
-                }
-                val pod = container.castReceiver.state.value
-                if (pod is com.aurora.music.data.cast.CastReceiveState.Music) return pod.playing
-                return playerVM.state.value.isPlaying
-            }
-
+            override fun isPlaying() = playerVM.state.value.isPlaying
             override fun pause() = playerVM.pauseForIntro()
             override fun resume() = playerVM.resumeForIntro()
-
-            override fun duckForIntro(): Boolean {
-                val air = container.castHub.state.value
-                if (air is com.aurora.music.data.cast.receiver.CastReceiverState.Playing && air.video == null) {
-                    container.castHub.setIntroDuck(true)
-                    return true
-                }
-                val pod = container.castReceiver.state.value
-                if (pod is com.aurora.music.data.cast.CastReceiveState.Music) {
-                    container.castReceiver.setIntroDuck(true)
-                    return true
-                }
-                return false
-            }
-
-            override fun unduckAfterIntro() {
-                container.castHub.setIntroDuck(false)
-                container.castReceiver.setIntroDuck(false)
-            }
         }
         container.songIntro.events.collect { confirm(it) }
     }
@@ -538,11 +510,6 @@ fun Ios5App() {
         songTranslationNotice?.let {
             confirm(it)
             container.songTranslation.clearNotice()
-        }
-    }
-    LaunchedEffect(nowPlayingState.current.id) {
-        if (container.receiveNowPlaying.snapshot() != null) {
-            container.songIntro.onSongChanged(currentNowPlayingState().second.current.id)
         }
     }
     // 网页投屏常驻（启动即开）：播放器状态与当前清单全局推给网页。

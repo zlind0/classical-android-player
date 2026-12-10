@@ -31,7 +31,10 @@ internal data class AppleMusicIntroEntry(
     val coveredTopics get() = (topics + retainedTopics.orEmpty()).distinct()
 }
 
-internal class AppleMusicIntroHistory(context: Context) {
+internal class AppleMusicIntroHistory(
+    context: Context,
+    fileName: String = "apple_music_intro_history.json",
+) {
     private data class Cache(
         val entries: List<AppleMusicIntroEntry> = emptyList(),
         val topics: List<String> = emptyList(),
@@ -39,7 +42,7 @@ internal class AppleMusicIntroHistory(context: Context) {
 
     data class ContextSnapshot(val revision: Long, val topics: List<String>)
 
-    private val file = AtomicFile(File(context.filesDir, "apple_music_intro_history.json"))
+    private val file = AtomicFile(File(context.filesDir, fileName))
     private val gson = Gson()
     private val mutex = Mutex()
     private var cache: Cache? = null

@@ -257,11 +257,6 @@ class FloatingWindowManager(
                     bookSentence = "",
                 )
             }
-            // 远程曲目不在本地库；切歌时中断正在进行的介绍，避免背景播报和远端新曲错位。
-            if (receive.id != lastSongId) {
-                lastSongId = receive.id
-                container.songIntro.onSongChanged(receive.id)
-            }
             return
         }
         val c = controller
@@ -496,23 +491,10 @@ class FloatingWindowManager(
      */
     private fun toggleIntro() {
         val intro = container.songIntro
-        val mode = intro.state.value.mode
-        if (mode != com.aurora.music.data.SongIntroMode.OFF) {
+        if (intro.state.value.mode != com.aurora.music.data.SongIntroMode.OFF ||
+            container.receiveNowPlaying.snapshot() != null
+        ) {
             intro.toggle(Song("", "", "", "", "", 0))
-            return
-        }
-        val receive = container.receiveNowPlaying.snapshot()
-        if (receive != null) {
-            intro.toggle(
-                Song(
-                    id = receive.id,
-                    title = receive.title.ifBlank { receive.source.label },
-                    artist = receive.artist.ifBlank { receive.senderName },
-                    album = receive.album,
-                    artworkUrl = receive.artUri,
-                    durationSec = (receive.durationMs / 1000L).toInt().coerceAtLeast(0),
-                ),
-            )
             return
         }
         val ms = container.musicState.value

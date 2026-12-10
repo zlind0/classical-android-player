@@ -602,6 +602,31 @@ class AppContainer(context: Context) {
      */
     val receiveNowPlaying = com.aurora.music.data.cast.ReceiveNowPlayingController(castReceiver, castHub)
 
+    init {
+        songIntro.castHistory = AppleMusicIntroHistory(appContext, "cast_intro_history.json")
+        songIntro.currentCast = receiveNowPlaying::snapshot
+        songIntro.setCastDuck = { received, ducked ->
+            when (received.source) {
+                com.aurora.music.data.cast.ReceiveSource.POD -> castReceiver.setIntroDuck(ducked)
+                com.aurora.music.data.cast.ReceiveSource.AIRPLAY -> castHub.setIntroDuck(ducked)
+            }
+        }
+        scope.launch(Dispatchers.Main.immediate) {
+            combine(
+                castReceiver.state,
+                castHub.state,
+                songIntro.state.map { it.mode }.distinctUntilChanged(),
+            ) { _, _, mode -> receiveNowPlaying.snapshot() to mode }
+                .distinctUntilChanged { old, new ->
+                    old.second == new.second &&
+                        (old.first == null) == (new.first == null) &&
+                        old.first?.isPlaying == new.first?.isPlaying &&
+                        with(songIntro) { old.first?.introTrack() == new.first?.introTrack() }
+                }
+                .collect { (received, _) -> songIntro.onCastPlaybackChanged(received) }
+        }
+    }
+
     /**
      * 标准投屏开始：只结束旧的 Pod 接收，避免两路投屏互相顶。
      * 本机音乐由 NeoUnifiedPlayer 的投屏通道接管（暂停但保留断点）；

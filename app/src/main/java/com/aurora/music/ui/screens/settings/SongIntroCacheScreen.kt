@@ -179,7 +179,7 @@ fun SongIntroCacheScreen(
                     }
                     if (text.isNotEmpty()) {
                         scope.launch(Dispatchers.IO) {
-                            db.update(current.title, current.kind, text)
+                            db.update(current.title, current.kind, text, current.identity)
                             withContext(Dispatchers.Main) {
                                 reload()
                                 editing = null
@@ -224,7 +224,7 @@ fun SongIntroCacheScreen(
                         Ios5CellDivider()
                         Ios5ActionRow("删除", danger = true) {
                             scope.launch(Dispatchers.IO) {
-                                db.delete(current.title, current.kind)
+                                db.delete(current.title, current.kind, current.identity)
                                 withContext(Dispatchers.Main) {
                                     reload()
                                     editing = null

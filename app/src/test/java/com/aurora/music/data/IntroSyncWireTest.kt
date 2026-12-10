@@ -54,7 +54,7 @@ class IntroSyncWireTest {
         val movement = SongIntroCacheDb.Entry(
             "French Suite No. 4: Allemande", IntroKind.BRIEF, "第一乐章介绍。", "model",
             requestId = "request-1", requestTitle = "French Suite No. 4",
-            movementTitle = "Allemande", movementIndex = 0,
+            movementTitle = "Allemande", movementIndex = 0, identity = "recording-and-movement",
         )
         val wire = listOf(composition, movement).map(IntroSyncWire::fromEntry)
         assertEquals("法国组曲介绍。", wire.first().content)

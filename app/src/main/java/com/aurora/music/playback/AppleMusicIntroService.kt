@@ -20,28 +20,20 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.aurora.music.AuroraApplication
 import com.aurora.music.MainActivity
-import com.aurora.music.data.APPLE_MUSIC_INTRO_PROMPT
-import com.aurora.music.data.AppleMusicIntroEntry
 import com.aurora.music.data.AppleMusicTrack
-import com.aurora.music.data.parseAppleMusicIntroResponse
-import com.aurora.music.tts.TtsOwner
-import com.google.gson.Gson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** 自动介绍在界面上可观察的运行阶段。 */
 internal enum class AppleMusicIntroPhase { IDLE, WAITING, REQUESTING, SPEAKING, ERROR }
@@ -177,60 +169,23 @@ class AppleMusicIntroService : Service() {
     }
 
     private suspend fun introduce(id: Long, track: AppleMusicTrack) {
-        val generator = container.songIntro.resolveIntroGenerator()
-            ?: error("请先配置歌曲介绍模型")
-        val history = container.appleMusicIntroHistory
-        val snapshot = history.snapshot()
-        val input = Gson().toJson(mapOf(
-            "track" to track,
-            "previous_topics" to snapshot.topics,
-        ))
-        val response = generator.generate(APPLE_MUSIC_INTRO_PROMPT, input, ::parseAppleMusicIntroResponse)
-        val completed = mutableListOf<String>()
-        var finished = false
         val narrationJob = checkNotNull(currentCoroutineContext()[Job])
         val focus = DuckFocus { narrationJob.cancel() }
-        try {
-            val tts = container.ttsWorker
-            val (prefs, _) = tts.resolvePrefs()
-            for (section in response.sections) {
-                val stream = tts.openStream(TtsOwner.INTRO)
-                var playbackEnded = false
-                try {
-                    val audio = stream.append(section, prefs) {
-                        val current = AppleMusicNotificationListener.playback.value
-                        if (current?.id != id || !current.playing) throw CancellationException("Song changed")
-                        handledId = id
-                        _status.value = AppleMusicIntroStatus(
-                            AppleMusicIntroPhase.SPEAKING,
-                            trackTitle = track.title,
-                        )
-                        focus.acquire()
-                    }
-                    stream.awaitPlayback()
-                    playbackEnded = true
-                    currentCoroutineContext().ensureActive()
-                    check(stream.isAlive() && audio.totalMs > 0) { "语音合成失败" }
-                    completed += section
-                } finally {
-                    if (!playbackEnded && stream.isAlive()) tts.stop(TtsOwner.INTRO)
-                    stream.close()
-                }
-            }
-            finished = true
-        } finally {
-            focus.release()
-            if (completed.isNotEmpty()) {
-                val entry = AppleMusicIntroEntry(
-                    timeMs = System.currentTimeMillis(),
-                    track = track,
-                    text = completed.joinToString("\n\n"),
-                    topics = if (finished) response.coveredTopics else emptyList(),
-                    interrupted = !finished,
+        container.songIntro.playUnpredictable(
+            track = track,
+            history = container.appleMusicIntroHistory,
+            beforePlayback = {
+                val current = AppleMusicNotificationListener.playback.value
+                if (current?.id != id || !current.playing) throw CancellationException("Song changed")
+                handledId = id
+                _status.value = AppleMusicIntroStatus(
+                    AppleMusicIntroPhase.SPEAKING,
+                    trackTitle = track.title,
                 )
-                withContext(NonCancellable) { history.record(snapshot, entry) }
-            }
-        }
+                focus.acquire()
+            },
+            afterPlayback = focus::release,
+        )
     }
 
     @Suppress("DEPRECATION")

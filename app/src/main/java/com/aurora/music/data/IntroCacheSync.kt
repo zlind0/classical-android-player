@@ -52,6 +52,7 @@ data class IntroSyncEntry(
     @SerializedName("rt") val requestTitle: String? = null,
     @SerializedName("mt") val movementTitle: String? = null,
     @SerializedName("mi") val movementIndex: Int? = null,
+    @SerializedName("i") val identity: String? = null,
 )
 
 /** `GET /intro/all` 的全量响应。 */
@@ -118,6 +119,7 @@ object IntroSyncWire {
             requestTitle = entry.requestTitle,
             movementTitle = entry.movementTitle,
             movementIndex = entry.movementIndex,
+            identity = entry.identity.takeIf(String::isNotEmpty),
         )
     }
 
@@ -143,6 +145,7 @@ object IntroSyncWire {
                     requestTitle = entry.requestTitle,
                     movementTitle = entry.movementTitle,
                     movementIndex = entry.movementIndex,
+                    identity = entry.identity.orEmpty(),
                 )
             }
             .toList()
