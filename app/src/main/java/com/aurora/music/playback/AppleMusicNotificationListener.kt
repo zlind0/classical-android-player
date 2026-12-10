@@ -202,17 +202,26 @@ class AppleMusicNotificationListener : NotificationListenerService() {
         private fun component(context: Context) = ComponentName(context, AppleMusicNotificationListener::class.java)
 
         /**
-         * 通知监听偶尔会被系统单方面解绑（多见于 OEM 冻结后台进程之后），此后系统不再重绑。
-         * 让系统重新绑定一次；请求带节流，避免权限刚变化时反复触发。未授权时直接跳过。
+         * 通知监听被系统单方面解绑后（进程被杀、装包更新、OEM 冻结后台进程），系统不会自己重绑。
+         * 注意 requestRebind 只在“被主动解绑（snoozed）”状态才有效，直接调它是空操作，
+         * 所以先 requestUnbind 让系统把监听标记为解绑，再 requestRebind 走一遍完整的 bind。
+         * 请求带节流，避免权限刚变化时反复触发；未授权时直接跳过。
          */
         internal fun requestRebind(context: Context) {
             val now = SystemClock.elapsedRealtime()
             if (now - lastRebindAt < REBIND_MIN_INTERVAL_MS) return
             if (!hasAccess(context)) return
             lastRebindAt = now
-            if (Build.VERSION.SDK_INT < 24) return
-            runCatching { NotificationListenerService.requestRebind(component(context)) }
-                .onFailure { Log.w(TAG, "requestRebind failed", it) }
+            val name = component(context)
+            Log.d(TAG, "Rebinding notification listener")
+            runCatching {
+                if (Build.VERSION.SDK_INT >= 34) {
+                    NotificationListenerService.requestUnbind(name)
+                    NotificationListenerService.requestRebind(name)
+                } else if (Build.VERSION.SDK_INT >= 24) {
+                    NotificationListenerService.requestRebind(name)
+                }
+            }.onFailure { Log.w(TAG, "requestRebind failed", it) }
         }
 
         internal fun hasAccess(context: Context): Boolean =
