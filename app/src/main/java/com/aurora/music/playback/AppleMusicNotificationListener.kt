@@ -13,6 +13,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
+import android.util.Log
 import com.aurora.music.AuroraApplication
 import com.aurora.music.data.AppleMusicTrack
 import kotlinx.coroutines.CoroutineScope
@@ -20,9 +21,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 class AppleMusicNotificationListener : NotificationListenerService() {
     private val manager by lazy { getSystemService(MediaSessionManager::class.java) }
@@ -43,33 +48,43 @@ class AppleMusicNotificationListener : NotificationListenerService() {
     }
 
     override fun onListenerConnected() {
+        _connected.value = true
         settingsJob?.cancel()
         settingsJob = scope.launch {
             val store = (application as AuroraApplication).container.settingsStore
-            store.appleMusicIntroEnabled.collect { enabled ->
-                if (enabled && !subscribed) {
-                    try {
-                        manager.addOnActiveSessionsChangedListener(
-                            sessionsChanged, component(this@AppleMusicNotificationListener), handler,
-                        )
-                        subscribed = true
-                        select(manager.getActiveSessions(component(this@AppleMusicNotificationListener)))
-                    } catch (_: SecurityException) {
+            combine(store.appleMusicIntroEnabled, previewRequests) { enabled, previews ->
+                enabled || previews > 0
+            }
+                .distinctUntilChanged()
+                .collectLatest { active ->
+                    if (active && !subscribed) {
+                        try {
+                            manager.addOnActiveSessionsChangedListener(
+                                sessionsChanged, component(this@AppleMusicNotificationListener), handler,
+                            )
+                            subscribed = true
+                            select(manager.getActiveSessions(component(this@AppleMusicNotificationListener)))
+                        } catch (_: SecurityException) {
+                            unsubscribe()
+                        }
+                    } else if (!active) {
                         unsubscribe()
                     }
-                } else if (!enabled) {
-                    unsubscribe()
                 }
-            }
         }
     }
 
     override fun onListenerDisconnected() {
+        _connected.value = false
         settingsJob?.cancel()
         unsubscribe()
+        // 部分 ROM（ColorOS / OriginOS）在进程被冻结或回收后会直接丢掉监听绑定，之后不再自动
+        // 重绑，表现就是设置页长期停在“未连接”。这里主动请求系统重新绑定一次。
+        requestRebind(this)
     }
 
     override fun onDestroy() {
+        _connected.value = false
         scope.cancel()
         unsubscribe()
         super.onDestroy()
@@ -140,7 +155,7 @@ class AppleMusicNotificationListener : NotificationListenerService() {
             )
         }
         occurrence = next
-        _playback.value = Playback(next.id, next.track, playing && next.eligible)
+        _playback.value = Playback(next.id, next.track, playing && next.eligible, state?.state ?: PlaybackState.STATE_NONE)
     }
 
     private fun PlaybackState?.positionNow(): Long {
@@ -155,15 +170,50 @@ class AppleMusicNotificationListener : NotificationListenerService() {
 
     private data class Occurrence(val id: Long, val track: AppleMusicTrack, val mediaId: String, val eligible: Boolean)
 
-    internal data class Playback(val id: Long, val track: AppleMusicTrack, val playing: Boolean)
+    internal data class Playback(
+        val id: Long,
+        val track: AppleMusicTrack,
+        val playing: Boolean,
+        val state: Int = PlaybackState.STATE_NONE,
+    )
 
     companion object {
         private const val APPLE_MUSIC = "com.apple.android.music"
+        private const val TAG = "AppleMusicListener"
+        private const val REBIND_MIN_INTERVAL_MS = 10_000L
         private var occurrenceSerial = 0L
+        private var lastRebindAt = Long.MIN_VALUE / 2
         private val _playback = MutableStateFlow<Playback?>(null)
         internal val playback = _playback.asStateFlow()
+        private val _connected = MutableStateFlow(false)
+        internal val connected = _connected.asStateFlow()
+        private val previewRequests = MutableStateFlow(0)
+
+        /**
+         * 设置页打开期间临时订阅媒体会话，这样即使自动介绍没开启也能看到
+         * Apple Music 正在播放的内容。必须与 [setPreview] 成对调用。
+         */
+        internal fun setPreview(active: Boolean) {
+            previewRequests.update { current ->
+                if (active) current + 1 else (current - 1).coerceAtLeast(0)
+            }
+        }
 
         private fun component(context: Context) = ComponentName(context, AppleMusicNotificationListener::class.java)
+
+        /**
+         * 通知监听偶尔会被系统单方面解绑（多见于 OEM 冻结后台进程之后），此后系统不再重绑。
+         * 让系统重新绑定一次；请求带节流，避免权限刚变化时反复触发。未授权时直接跳过。
+         */
+        internal fun requestRebind(context: Context) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastRebindAt < REBIND_MIN_INTERVAL_MS) return
+            if (!hasAccess(context)) return
+            lastRebindAt = now
+            if (Build.VERSION.SDK_INT < 24) return
+            runCatching { NotificationListenerService.requestRebind(component(context)) }
+                .onFailure { Log.w(TAG, "requestRebind failed", it) }
+        }
 
         internal fun hasAccess(context: Context): Boolean =
             if (Build.VERSION.SDK_INT >= 27) {

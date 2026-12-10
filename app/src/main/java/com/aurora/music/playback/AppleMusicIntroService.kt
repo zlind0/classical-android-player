@@ -36,10 +36,21 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** 自动介绍在界面上可观察的运行阶段。 */
+internal enum class AppleMusicIntroPhase { IDLE, WAITING, REQUESTING, SPEAKING, ERROR }
+
+internal data class AppleMusicIntroStatus(
+    val phase: AppleMusicIntroPhase,
+    val trackTitle: String = "",
+    val message: String = "",
+)
 
 class AppleMusicIntroService : Service() {
     private val container get() = (application as AuroraApplication).container
@@ -74,6 +85,7 @@ class AppleMusicIntroService : Service() {
                     }
                 }
             }
+            scope.launch { keepListenerBound() }
         }
         if (intent?.action == ACTION_STOP) {
             scope.launch {
@@ -88,6 +100,7 @@ class AppleMusicIntroService : Service() {
     override fun onDestroy() {
         if (started) contentResolver.unregisterContentObserver(permissionObserver)
         scope.cancel()
+        _status.value = AppleMusicIntroStatus(AppleMusicIntroPhase.IDLE)
         super.onDestroy()
     }
 
@@ -120,19 +133,44 @@ class AppleMusicIntroService : Service() {
         }
     }
 
+    /**
+     * 通知监听可能被系统解绑（尤其是后台进程被冻结后），而此时本服务仍在运行却收不到任何换曲事件。
+     * 这里定期检查监听是否还连着，断了就请系统重新绑定。
+     */
+    private suspend fun keepListenerBound() {
+        while (true) {
+            if (!AppleMusicNotificationListener.connected.value) {
+                AppleMusicNotificationListener.requestRebind(this)
+            }
+            delay(LISTENER_CHECK_INTERVAL_MS)
+        }
+    }
+
     private suspend fun observePlayback() {
         val playback = AppleMusicNotificationListener.playback
+        _status.value = AppleMusicIntroStatus(AppleMusicIntroPhase.WAITING)
         playback.distinctUntilChangedBy { it?.let { state -> state.id to state.playing } }.collectLatest { change ->
             if (change == null || !change.playing || change.id == handledId) return@collectLatest
             delay(350)
             val current = playback.value?.takeIf { it.playing && it.id == change.id } ?: return@collectLatest
+            _status.value = AppleMusicIntroStatus(
+                AppleMusicIntroPhase.REQUESTING,
+                trackTitle = current.track.title,
+            )
             try {
                 introduce(current.id, current.track)
                 handledId = current.id
+                _status.value = AppleMusicIntroStatus(AppleMusicIntroPhase.WAITING)
             } catch (cancelled: CancellationException) {
+                _status.value = AppleMusicIntroStatus(AppleMusicIntroPhase.WAITING)
                 throw cancelled
             } catch (error: Exception) {
                 handledId = current.id
+                _status.value = AppleMusicIntroStatus(
+                    AppleMusicIntroPhase.ERROR,
+                    trackTitle = current.track.title,
+                    message = error.message ?: "介绍失败",
+                )
                 Log.w(TAG, "Apple Music introduction failed", error)
             }
         }
@@ -163,6 +201,10 @@ class AppleMusicIntroService : Service() {
                         val current = AppleMusicNotificationListener.playback.value
                         if (current?.id != id || !current.playing) throw CancellationException("Song changed")
                         handledId = id
+                        _status.value = AppleMusicIntroStatus(
+                            AppleMusicIntroPhase.SPEAKING,
+                            trackTitle = track.title,
+                        )
                         focus.acquire()
                     }
                     stream.awaitPlayback()
@@ -231,6 +273,10 @@ class AppleMusicIntroService : Service() {
         private const val TAG = "AppleMusicIntro"
         private const val NOTIFICATION_ID = 5919
         private const val ACTION_STOP = "stop_apple_music_intro"
+        private const val LISTENER_CHECK_INTERVAL_MS = 15_000L
+
+        private val _status = MutableStateFlow(AppleMusicIntroStatus(AppleMusicIntroPhase.IDLE))
+        internal val status = _status.asStateFlow()
 
         internal fun refreshFromForeground(context: Context, enabled: Boolean) {
             val intent = Intent(context, AppleMusicIntroService::class.java)

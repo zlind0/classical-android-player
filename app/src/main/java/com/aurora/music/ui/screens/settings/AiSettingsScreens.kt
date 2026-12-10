@@ -1,7 +1,5 @@
 package com.aurora.music.ui.screens.settings
 
-import android.content.Intent
-import android.provider.Settings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,8 +28,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aurora.music.AuroraApplication
 import com.aurora.music.data.AppContainer
@@ -53,7 +49,6 @@ import com.aurora.music.data.llm.remoteBulkPlan
 import com.aurora.music.data.mapMergeRows
 import com.aurora.music.data.mergeEnabledFor
 import com.aurora.music.data.albumTrackComparator
-import com.aurora.music.playback.AppleMusicNotificationListener
 import com.aurora.music.ui.ios5.Ios5ActionRow
 import com.aurora.music.ui.ios5.Ios5ButtonTone
 import com.aurora.music.ui.ios5.Ios5Cell
@@ -407,7 +402,7 @@ fun AiTaskSettingsScreen(
     onOpenVoice: () -> Unit = {},
     onOpenLog: () -> Unit = {},
     onOpenCache: () -> Unit = {},
-    onOpenAppleMusicHistory: () -> Unit = {},
+    onOpenAppleMusic: () -> Unit = {},
     onOpenTranslationLog: () -> Unit = {},
     onOpenSongTranslationEntries: () -> Unit = {},
     onOpenSongTranslationLog: () -> Unit = {},
@@ -440,43 +435,15 @@ fun AiTaskSettingsScreen(
     val scope = rememberCoroutineScope()
     fun save(next: AiTaskPrefs) = scope.launch { container.settingsStore.setAiTask(taskId, next) }
 
-    val store = container.settingsStore
-    val appleMusicEnabled by store.appleMusicIntroEnabled.collectAsStateWithLifecycle(initialValue = false)
-    var notificationAccess by remember(context) { mutableStateOf(AppleMusicNotificationListener.hasAccess(context)) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        notificationAccess = AppleMusicNotificationListener.hasAccess(context)
-    }
-    val openNotificationAccess = {
-        context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-    }
-
     Ios5SettingsPage(title = entry.title, onBack = onBack) {
         if (taskId == AiTaskId.SONG_INTRO) {
             ios5Section("Apple Music") {
-                Ios5SwitchRow(
-                    title = "自动介绍 Apple Music",
-                    subtitle = "换曲后生成介绍，播报时压低音乐",
-                    checked = appleMusicEnabled,
-                    onCheckedChange = { enabled ->
-                        scope.launch {
-                            store.setAppleMusicIntroEnabled(enabled)
-                            if (enabled && !notificationAccess) openNotificationAccess()
-                        }
-                    },
+                Ios5NavRow(
+                    title = "Apple Music 连接",
+                    subtitle = "自动介绍开关 / 当前播放状态",
+                    onClick = onOpenAppleMusic,
                 )
-                if (appleMusicEnabled && !notificationAccess) {
-                    Ios5CellDivider()
-                    Ios5NavRow(
-                        title = "授予通知访问权限",
-                        subtitle = "用于获取 Apple Music 的歌曲信息和播放状态",
-                        onClick = openNotificationAccess,
-                    )
-                }
-                Ios5CellDivider()
-                Ios5NavRow(title = "解说缓存", onClick = onOpenAppleMusicHistory)
             }
-            ios5FootNote("使用在线模型时，曲目信息和近期解说主题会发送给为歌曲介绍配置的模型。")
-
         }
         if (taskId == AiTaskId.SIRI) {
             ios5Section("Siri") {

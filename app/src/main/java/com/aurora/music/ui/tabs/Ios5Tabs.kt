@@ -525,6 +525,12 @@ fun SettingsTab(
                 Ios5SectionTitle("智能")
                 Ios5Group(Modifier.padding(horizontal = 12.dp)) {
                     Ios5Cell(
+                        title = "Apple Music 连接",
+                        subtitle = "自动介绍 / 实时状态",
+                        onClick = { onOpen(Ios5Routes.SETTINGS_APPLE_MUSIC) },
+                    )
+                    Ios5CellDivider()
+                    Ios5Cell(
                         title = "AI智能",
                         subtitle = "模型管理 / 任务配置",
                         onClick = { onOpen(Ios5Routes.SETTINGS_AI) },

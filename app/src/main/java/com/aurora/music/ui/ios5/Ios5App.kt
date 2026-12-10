@@ -1724,6 +1724,14 @@ fun Ios5App() {
                                         onBack = { tabNav.pop() },
                                     )
                                 }
+                                Ios5Routes.SETTINGS_APPLE_MUSIC -> {
+                                    com.aurora.music.ui.screens.settings.AppleMusicConnectionScreen(
+                                        onBack = { tabNav.pop() },
+                                        onOpenHistory = {
+                                            tabNav.push(Ios5Routes.SETTINGS_APPLE_MUSIC_INTRO_HISTORY)
+                                        },
+                                    )
+                                }
                                 Ios5Routes.SETTINGS_APPLE_MUSIC_INTRO_HISTORY -> {
                                     com.aurora.music.ui.screens.settings.AppleMusicIntroHistoryScreen(
                                         onBack = { tabNav.pop() },
@@ -1788,8 +1796,8 @@ fun Ios5App() {
                                         onOpenVoice = { tabNav.push(Ios5Routes.SETTINGS_INTRO_VOICE) },
                                         onOpenLog = { tabNav.push(Ios5Routes.SETTINGS_INTRO_LOG) },
                                         onOpenCache = { tabNav.push(Ios5Routes.SETTINGS_INTRO_CACHE) },
-                                        onOpenAppleMusicHistory = {
-                                            tabNav.push(Ios5Routes.SETTINGS_APPLE_MUSIC_INTRO_HISTORY)
+                                        onOpenAppleMusic = {
+                                            tabNav.push(Ios5Routes.SETTINGS_APPLE_MUSIC)
                                         },
                                         onOpenTranslationLog = {
                                             tabNav.push(Ios5Routes.SETTINGS_AI_TRANSLATION_LOG)
