@@ -123,7 +123,6 @@ object MockData {
     }
 
     val lyrics: List<LyricLine> = listOf(
-        LyricLine(0, "♪"),
         LyricLine(6, "Pull the curtains, let the midnight in"),
         LyricLine(12, "Neon shadows dancing on your skin"),
         LyricLine(18, "We were chasing colors in the dark"),

@@ -1031,12 +1031,15 @@ function progress() {
   $("seek").disabled = !length;
   $("seek").max = String(length || 1);
   $("seek").value = String(Math.min(elapsed, length));
+  const track = queue[playing]?.track;
+  $("elapsed").disabled = !track;
   const remaining = state.prefs.remaining;
   const time = remaining ? `−${clock(length - elapsed)}` : clock(elapsed);
-  $("elapsed").textContent = time;
-  $("elapsed").setAttribute("aria-label", remaining ? `剩余时间 ${time}，切换已播时间` : `已播时间 ${time}，切换剩余时间`);
-  $("duration").textContent = clock(length);
-  const track = queue[playing]?.track;
+  $("elapsed").textContent = track ? time : "";
+  $("elapsed").setAttribute("aria-label", track
+    ? (remaining ? `剩余时间 ${time}，切换已播时间` : `已播时间 ${time}，切换剩余时间`)
+    : "切换已播与剩余时间");
+  $("duration").textContent = track ? clock(length) : "";
   if (!audio.paused && track?.endMs && audio.currentTime * 1000 >= track.endMs) {
     finishTrack();
     return;
@@ -1102,18 +1105,14 @@ function albumArtwork(track) {
 
 function setAlbumCover(image, track, artwork = track ? albumArtwork(track) : []) {
   const [first, alternate] = artwork;
-  const sources = track ? [first, alternate, defaultAlbumCover].filter(Boolean) : [];
+  const sources = [first, alternate, defaultAlbumCover].filter(Boolean);
   image.onerror = () => {
     sources.shift();
     if (sources.length) image.src = sources[0];
     else image.hidden = true;
   };
-  image.hidden = !sources.length;
-  if (sources.length) {
-    if (image.getAttribute("src") !== sources[0]) image.src = sources[0];
-  } else {
-    image.removeAttribute("src");
-  }
+  image.hidden = false;
+  if (image.getAttribute("src") !== sources[0]) image.src = sources[0];
 }
 
 function renderDetails() {
@@ -1158,6 +1157,7 @@ function playAt(index, restored) {
   renderResourceControls();
   queueTranslationRefresh();
   $("now-info").disabled = false;
+  $("now-cover").disabled = false;
   const artwork = albumArtwork(track);
   setAlbumCover($("now-art"), track, artwork);
   if ($("now-details").open) renderDetails();
@@ -1291,7 +1291,10 @@ $("elapsed").onclick = () => {
   persist();
   progress();
 };
-$("now-info").onclick = () => { renderDetails(); $("now-details").showModal(); };
+$("now-cover").onclick = $("now-info").onclick = () => {
+  renderDetails();
+  $("now-details").showModal();
+};
 $("play").onclick = togglePlayback;
 $("previous").onclick = previous;
 $("next").onclick = next;
@@ -1864,8 +1867,9 @@ async function resumeSession(saved) {
   unresolvedPlayback = undefined;
   selection.clear();
   $("now-info").disabled = true;
-  translateLabel($("playing-title"), "nostalgiaPod");
-  $("playing-artist").textContent = "从音乐库选择曲目";
+  $("now-cover").disabled = true;
+  translateLabel($("playing-title"), "");
+  $("playing-artist").replaceChildren();
   setAlbumCover($("now-art"), null);
   renderResourceControls();
   progress();

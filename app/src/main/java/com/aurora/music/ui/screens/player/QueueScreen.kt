@@ -135,7 +135,7 @@ fun QueueScreen(
                                     Text(translatedText(current.artist), color = Ios5Colors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 if (isPlaying) {
-                                    Text("♪", color = Ios5Colors.IosBlue, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                                    Text("▶", color = Ios5Colors.IosBlue, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }

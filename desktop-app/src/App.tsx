@@ -27,7 +27,7 @@ import { AddRootDialog } from "./components/AddRootDialog";
 import { AudiobooksView } from "./components/AudiobooksView";
 import { BooksView } from "./components/BooksView";
 import { RestoreArchiveDialog } from "./components/RestoreArchiveDialog";
-import { HeadphonesIcon, MusicIcon, BookIcon, RefreshIcon, RulesIcon, ServerIcon } from "./components/Icons";
+import { HeadphonesIcon, DiscIcon, BookIcon, RefreshIcon, RulesIcon, ServerIcon } from "./components/Icons";
 import { FeedRulesPanel } from "./components/FeedRulesPanel";
 import { MusicView } from "./components/MusicView";
 import { RelayPanel } from "./components/RelayPanel";
@@ -451,7 +451,7 @@ export default function App() {
         <header className="topbar">
           <nav className="tabs">
             <button className={tab === "music" ? "active" : ""} onClick={() => setTab("music")}>
-              <MusicIcon width={16} height={16} />
+              <DiscIcon width={16} height={16} />
               音乐
               <span className="tab-count">{tabCounts.music}</span>
             </button>
@@ -469,7 +469,7 @@ export default function App() {
 
           <div className="topbar-right">
             <button className="btn ghost small" onClick={() => api.openWebPlayer().catch((err) => setError(String(err)))}>
-              <MusicIcon width={15} height={15} /> 网页播放器
+              <DiscIcon width={15} height={15} /> 网页播放器
             </button>
             {scanning && (
               <span className="scan-status">

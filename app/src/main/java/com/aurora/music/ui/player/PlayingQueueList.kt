@@ -283,7 +283,7 @@ internal fun MusicQueueList(
                                         modifier = Modifier.weight(1f),
                                     )
                                     if (current) {
-                                        Text("♪", fontSize = 12.sp, color = Ios5Colors.IosBlueBright)
+                                        Text("▶", fontSize = 12.sp, color = Ios5Colors.IosBlueBright)
                                         Spacer(Modifier.width(5.dp))
                                     }
                                     Text(formatTime(row.durationSec), fontSize = 11.sp, color = subInk, maxLines = 1)

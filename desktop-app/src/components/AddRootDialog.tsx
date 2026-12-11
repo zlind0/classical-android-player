@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import type { MusicMode, RootKind } from "../api";
-import { BookIcon, CloseIcon, HeadphonesIcon, MusicIcon, VideoIcon } from "./Icons";
+import { BookIcon, CloseIcon, HeadphonesIcon, DiscIcon, VideoIcon } from "./Icons";
 
 interface AddRootDialogProps {
   path: string;
@@ -36,7 +36,7 @@ export function AddRootDialog({ path, busy, error, onCancel, onSubmit }: AddRoot
           <label>目录类型</label>
           <div className="type-grid">
             <button className={`type-card ${kind === "music" ? "active" : ""}`} onClick={() => setKind("music")}>
-              <MusicIcon width={22} height={22} />
+              <DiscIcon width={22} height={22} />
               <strong>音乐</strong>
               <span>按曲目浏览，支持 ID3 或艺人/专辑目录</span>
             </button>

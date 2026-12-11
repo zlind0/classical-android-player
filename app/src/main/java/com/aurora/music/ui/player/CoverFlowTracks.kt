@@ -204,7 +204,7 @@ private fun CoverFlowTrack(
             overflow = TextOverflow.Ellipsis,
         )
         if (current && player.isPlaying) {
-            Text("♪", Modifier.padding(start = 8.dp), color = TrackListAccent, fontSize = Ios5SongTitleSize)
+            Text("▶", Modifier.padding(start = 8.dp), color = TrackListAccent, fontSize = Ios5SongTitleSize)
         }
         Text(
             formatTime(song.durationSec),

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { LibraryStats, RootInfo, ScanProgress, ServerInfo } from "../api";
 import { kindLabel, modeLabel } from "../api";
-import { BookIcon, FolderIcon, HeadphonesIcon, MusicIcon, PlusIcon, RefreshIcon, ServerIcon, TrashIcon, VideoIcon } from "./Icons";
+import { BookIcon, FolderIcon, HeadphonesIcon, DiscIcon, PlusIcon, RefreshIcon, ServerIcon, TrashIcon, VideoIcon } from "./Icons";
 
 interface SidebarProps {
   roots: RootInfo[];
@@ -18,7 +18,7 @@ interface SidebarProps {
 }
 
 const kindIcon = {
-  music: MusicIcon,
+  music: DiscIcon,
   audiobook: HeadphonesIcon,
   book: BookIcon,
   video: VideoIcon,

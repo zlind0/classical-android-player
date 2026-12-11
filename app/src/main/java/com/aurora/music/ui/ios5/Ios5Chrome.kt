@@ -1644,7 +1644,7 @@ fun Ios5SongRow(
                 }
             }
             if (isCurrent && isPlaying) {
-                Text("♪", color = Ios5Colors.IosBlue, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("▶", color = Ios5Colors.IosBlue, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.width(6.dp))
             }
             Text(formatTime(song.durationSec), color = Ios5Colors.TextSecondary, fontSize = Ios5SongDurationSize)

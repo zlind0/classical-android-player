@@ -117,7 +117,7 @@ private fun GroupRows(group: DuplicateGroup, currentSongId: String, onPlay: (Son
                     Text(specLine(s, unknownFormat), color = Ios5Colors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (s.id == currentSongId) {
-                    Text("♪", color = Ios5Colors.IosBlue, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp))
+                    Text("▶", color = Ios5Colors.IosBlue, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp))
                 } else {
                     Text(playingDesc, color = Ios5Colors.TextSecondary, fontSize = 11.sp, maxLines = 1, modifier = Modifier.padding(start = 6.dp))
                 }

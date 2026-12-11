@@ -22,15 +22,17 @@
         <input id="volume" type="range" min="0" max="1" step="0.01" value="0.8" aria-label="音量">
       </div>
       <div class="now">
+        <button id="now-cover" class="cover" aria-label="查看正在播放的详细资料" aria-controls="now-details" tabindex="-1" disabled>
+          <img id="now-art" src="/default-cover.webp" alt="">
+        </button>
         <button id="now-info" aria-controls="now-details" disabled>
-          <span id="now-cover" class="cover" aria-hidden="true">♫<img id="now-art" alt="" hidden></span>
-          <span class="now-text"><strong id="playing-title">nostalgiaPod</strong>
-          <span id="playing-artist">从音乐库选择曲目</span></span>
+          <span class="now-text"><strong id="playing-title"></strong>
+          <span id="playing-artist"></span></span>
         </button>
         <div class="timeline">
-          <button id="elapsed" title="切换已播与剩余时间" aria-label="已播时间 0:00，切换剩余时间">0:00</button>
+          <button id="elapsed" title="切换已播与剩余时间" aria-label="切换已播与剩余时间" disabled></button>
           <input id="seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="播放进度" disabled>
-          <time id="duration">0:00</time>
+          <time id="duration"></time>
         </div>
       </div>
       <div class="toolbar-tools">
@@ -134,7 +136,7 @@
       </div>
       <div id="music-collection" class="collection" hidden>
         <section id="album-info" class="album-info" hidden>
-          <div class="cover"><span aria-hidden="true">♫</span><img id="art" alt=""></div>
+          <div class="cover"><img id="art" src="/default-cover.webp" alt=""></div>
           <h2 id="album-title"></h2>
           <p id="album-artist"></p>
         </section>
@@ -170,7 +172,7 @@
       <form method="dialog"><button>关闭</button></form>
     </div>
     <div class="track-details">
-      <div class="cover"><span aria-hidden="true">♫</span><img id="details-art" alt="" hidden></div>
+      <div class="cover"><img id="details-art" src="/default-cover.webp" alt=""></div>
       <div><h3 id="details-title"></h3><p id="details-artist"></p><dl id="details-meta"></dl></div>
     </div>
   </dialog>

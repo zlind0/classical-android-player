@@ -832,11 +832,6 @@ input {
   display: block;
 }
 
-.cover-fallback {
-  display: grid;
-  place-items: center;
-}
-
 /* ------------------------------------------------------------- audiobooks */
 
 .audiobook-view,

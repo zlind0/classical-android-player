@@ -14,11 +14,10 @@ const base = (props: IconProps) => ({
   ...props,
 });
 
-export const MusicIcon = (props: IconProps) => (
+export const DiscIcon = (props: IconProps) => (
   <svg {...base(props)}>
-    <path d="M9 18V6l10-2v12" />
-    <circle cx="6" cy="18" r="3" />
-    <circle cx="16" cy="16" r="3" />
+    <circle cx="12" cy="12" r="9" />
+    <circle cx="12" cy="12" r="2" />
   </svg>
 );
 

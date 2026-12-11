@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { MusicIcon } from "./Icons";
+
+const defaultCover = new URL("../../../app/src/main/res/drawable/default_cover.webp", import.meta.url).href;
 
 interface CoverProps {
   src: string | null;
@@ -10,18 +11,19 @@ interface CoverProps {
 }
 
 export function Cover({ src, size = 44, radius = 8, className = "", alt = "" }: CoverProps) {
-  const [failed, setFailed] = useState(false);
-  const showImage = src && !failed;
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const cover = src && src !== failedSrc ? src : defaultCover;
   return (
     <span
       className={`cover ${className}`}
       style={{ width: size, height: size, borderRadius: radius }}
     >
-      {showImage ? (
-        <img src={src} alt={alt} loading="lazy" onError={() => setFailed(true)} />
-      ) : (
-        <span className="cover-fallback"><MusicIcon width={size * 0.5} height={size * 0.5} /></span>
-      )}
+      <img
+        src={cover}
+        alt={alt}
+        loading="lazy"
+        onError={cover === defaultCover ? undefined : () => setFailedSrc(src)}
+      />
     </span>
   );
 }
