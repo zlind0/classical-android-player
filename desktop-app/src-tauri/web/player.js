@@ -1,4 +1,4 @@
-import { columnDefinitions, decodeBackup, decodeSession, loadSession, loadState, saveSession, saveState } from "./player-state.js";
+import { albumCoverSize, columnDefinitions, decodeBackup, decodeSession, loadSession, loadState, saveSession, saveState } from "./player-state.js";
 
 const $ = (id) => document.getElementById(id);
 const audio = $("audio");
@@ -406,6 +406,10 @@ function render() {
     row.dataset.id = track.id || "";
     row.dataset.key = track.key;
     row.toggleAttribute("data-unavailable", !!track.unavailable);
+    row.onclick = (event) => {
+      if (event.target.closest("input, select, .track-drag")) return;
+      playVisible(start + index);
+    };
     for (const [key] of definitions) {
       const cell = row.insertCell();
       if (key === "selected") {
@@ -429,7 +433,6 @@ function render() {
         const original = track.title || "未命名曲目";
         translateLabel(button, original);
         button.title = track.unavailable ? `${original}（媒体库不可用）` : original;
-        button.onclick = () => playVisible(start + index);
         button.onfocus = () => {
           focusedKey = track.key;
           $("tracks").querySelector(".track-title[tabindex='0']")?.setAttribute("tabindex", "-1");
@@ -500,6 +503,7 @@ function focusTrack(index) {
 
 const browseSize = 96;
 const knownHosts = new Map();
+const defaultAlbumCover = "/default-cover.webp";
 
 function albumCards(container, tracks) {
   const albums = new Map();
@@ -518,19 +522,20 @@ function albumCards(container, tracks) {
   for (const [key, { track, cover }] of ordered.slice(page * browseSize, (page + 1) * browseSize)) {
     const button = document.createElement("button");
     button.className = "album-card";
-    const art = document.createElement("span");
-    art.className = "cover";
-    art.setAttribute("aria-hidden", "true");
     const image = document.createElement("img");
+    image.className = "album-cover";
     image.alt = "";
     image.loading = "lazy";
-    image.onerror = () => { image.hidden = true; };
-    setCover(image, cover);
-    art.append("♫", image);
+    if (cover) {
+      image.addEventListener("error", () => { image.src = defaultAlbumCover; }, { once: true });
+      setCover(image, cover);
+    } else {
+      image.src = defaultAlbumCover;
+    }
     const title = document.createElement("strong");
     translateLabel(title, track.album || "未知专辑");
     button.title = track.album || "未知专辑";
-    button.append(art, title);
+    button.append(image, title);
     button.onclick = () => {
       selectedAlbum = key;
       albumSorts.length = 0;
@@ -548,6 +553,7 @@ function renderBrowse() {
   const browse = isBrowse && !selectedAlbum;
   $("browse-back").hidden = !isBrowse || !selectedAlbum;
   $("browse-collection").hidden = !browse;
+  $("album-cover-size").hidden = !browse;
   $("music-collection").hidden = browse;
   $("table-actions").hidden = browse;
   $("restore-album-order").hidden = !selectedAlbum || !albumSorts.length;
@@ -819,7 +825,22 @@ function renderColumnMenu() {
   $("column-menu").append(reset);
 }
 
+function applyAlbumCoverSize() {
+  const size = $("album-cover-size");
+  size.value = String(state.prefs.albumCoverSize);
+  $("browse-collection").style.setProperty("--album-cover-size", `${size.value}px`);
+}
+
 function setupCollections() {
+  const coverSize = $("album-cover-size");
+  coverSize.min = String(albumCoverSize.min);
+  coverSize.max = String(albumCoverSize.max);
+  coverSize.oninput = () => {
+    state.prefs.albumCoverSize = coverSize.valueAsNumber;
+    applyAlbumCoverSize();
+  };
+  coverSize.onchange = persist;
+  applyAlbumCoverSize();
   $("new-playlist").onclick = () => editPlaylist(false);
   $("new-smart").onclick = () => editPlaylist(true);
   $("dismiss-playlist").onclick = () => $("playlist-editor").close();
@@ -878,6 +899,7 @@ function setupCollections() {
       if (!window.confirm("用备份替换当前浏览器的歌单和播放器设置？")) return;
       saveState(incoming);
       state = incoming;
+      applyAlbumCoverSize();
       pruneSorts();
       selection.clear();
       if (!state.playlists.some((list) => list.id === activePlaylist)) {
@@ -1030,10 +1052,12 @@ function rebuildOrder(first = playing) {
 
 function renderRepeat() {
   const { repeat } = state.prefs;
-  const label = { off: "循环关闭", all: "列表循环", one: "单曲循环" }[repeat];
-  $("repeat").textContent = label;
-  $("repeat").title = label;
-  $("repeat").classList.toggle("enabled", repeat !== "off");
+  const button = $("repeat");
+  const label = { off: "循环播放：关闭", all: "循环播放：列表循环", one: "循环播放：单曲循环" }[repeat];
+  button.title = label;
+  button.setAttribute("aria-label", label);
+  button.setAttribute("aria-pressed", String(repeat !== "off"));
+  button.dataset.mode = repeat;
 }
 
 function applyPlaybackPreferences() {
@@ -1253,9 +1277,10 @@ function renderView() {
   }
   $("genre-label").hidden = libraryView !== "genres" || view !== "music";
   renderPlaylists();
-  if (books) $("browse-collection").hidden = true;
   $("audiobook-filter").hidden = view !== "audiobooks";
   if (books) {
+    $("browse-collection").hidden = true;
+    $("album-cover-size").hidden = true;
     $("browse-back").hidden = true;
     $("table-actions").hidden = true;
   }
@@ -1562,12 +1587,19 @@ async function refreshTranslationLabels() {
   } catch { /* Keep original labels while the cache is unavailable. */ }
 }
 
+function currentIntroMode() {
+  return state.prefs.introAlways ? "always" : introOnce ? "once" : "off";
+}
+
 function renderResourceControls() {
   $("translation-toggle").setAttribute("aria-pressed", String(state.prefs.translation));
   $("language").value = state.prefs.translationLanguage;
-  const mode = state.prefs.introAlways ? "always" : introOnce ? "once" : "off";
-  $("intro-mode").value = mode;
-  $("intro-mode").toggleAttribute("data-active", mode !== "off");
+  const mode = currentIntroMode();
+  const button = $("intro-mode");
+  const label = { off: "讲解：关闭", once: "讲解：单次", always: "讲解：常开" }[mode];
+  button.title = label;
+  button.setAttribute("aria-label", label);
+  button.setAttribute("aria-pressed", String(mode !== "off"));
 }
 
 function finishAutomaticIntro(resume) {
@@ -1641,8 +1673,8 @@ $("translation-toggle").onclick = () => {
   updateTranslatedLabels();
   queueTranslationRefresh();
 };
-$("intro-mode").onchange = () => {
-  const mode = $("intro-mode").value;
+$("intro-mode").onclick = () => {
+  const mode = { off: "once", once: "always", always: "off" }[currentIntroMode()];
   state.prefs.introAlways = mode === "always";
   introOnce = mode === "once";
   if (mode === "off") finishAutomaticIntro(true);

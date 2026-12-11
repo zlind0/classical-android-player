@@ -19,8 +19,6 @@
         <button id="previous" aria-label="上一首" title="上一首">⏮</button>
         <button id="play" aria-label="播放" title="播放">▶</button>
         <button id="next" aria-label="下一首" title="下一首">⏭</button>
-        <button id="shuffle" aria-label="随机播放" aria-pressed="false" title="随机播放">⤨</button>
-        <button id="repeat" title="循环播放">循环关闭</button>
         <input id="volume" type="range" min="0" max="1" step="0.01" value="0.8" aria-label="音量">
       </div>
       <div class="now">
@@ -36,15 +34,41 @@
         </div>
       </div>
       <div class="toolbar-tools">
-        <div class="toolbar-modes" aria-label="翻译与讲解">
-          <button id="translation-toggle" type="button" aria-pressed="false">翻译</button>
-          <select id="intro-mode" aria-label="讲解模式">
-            <option value="off">讲解：关闭</option>
-            <option value="once">讲解：单次</option>
-            <option value="always">讲解：常开</option>
-          </select>
+        <div class="toolbar-controls">
+          <div class="toolbar-modes" role="group" aria-label="播放与内容选项">
+            <button id="shuffle" type="button" aria-label="随机播放" aria-pressed="false" title="随机播放">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <defs>
+                  <linearGradient id="toolbar-aqua" gradientUnits="userSpaceOnUse" x1="0" y1="3" x2="0" y2="21">
+                    <stop offset="0" class="gel-highlight"/>
+                    <stop offset=".42" class="gel-band"/>
+                    <stop offset=".42" class="gel-depth"/>
+                    <stop offset="1" class="gel-glow"/>
+                  </linearGradient>
+                </defs>
+                <path d="M3 6h3c5 0 7 12 12 12h3m-3-3 3 3-3 3M3 18h3c1.3 0 2.6-1.1 3.6-2.8m4.8-6.4C15.4 7.1 16.7 6 18 6h3m-3-3 3 3-3 3"/>
+              </svg>
+            </button>
+            <button id="repeat" type="button" aria-label="循环播放：关闭" aria-pressed="false" title="循环播放：关闭">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M3 10V8a3 3 0 0 1 3-3h14m-3-3 3 3-3 3m4 6v2a3 3 0 0 1-3 3H4m3-3-3 3 3 3"/>
+                <path class="mode-once" d="m10.5 10.5 1.5-1V15"/>
+              </svg>
+            </button>
+            <button id="translation-toggle" type="button" aria-label="翻译" aria-pressed="false" title="翻译">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M7 3v2M2 6h11M4 6c.7 3.5 3.3 7.3 7 9M11 6c-.7 4.2-3.8 8-8 10m10 4 4.5-10L22 20m-7.6-3h6.2"/>
+              </svg>
+            </button>
+            <button id="intro-mode" type="button" aria-label="讲解：关闭" aria-pressed="false" title="讲解：关闭">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="9"/>
+                <path d="M9.2 9a2.9 2.9 0 1 1 4.2 2.6c-.9.5-1.4 1-1.4 2.1m0 2.7h.01"/>
+              </svg>
+            </button>
+          </div>
+          <input id="search" type="search" placeholder="搜索曲名、艺人或专辑" aria-label="搜索音乐">
         </div>
-        <input id="search" type="search" placeholder="搜索曲名、艺人或专辑" aria-label="搜索音乐">
       </div>
     </div>
   </header>
@@ -135,7 +159,10 @@
       <span id="page-label"></span>
       <button id="page-forward" aria-label="下一页">›</button>
     </div>
-    <span id="summary"></span>
+    <div class="footer-library">
+      <span id="summary"></span>
+      <input id="album-cover-size" type="range" aria-label="专辑封面大小" title="专辑封面大小" hidden>
+    </div>
   </footer>
   <dialog id="now-details" aria-labelledby="track-details-title">
     <div class="dialog-title">
@@ -170,7 +197,7 @@
     </div>
     <section>
       <h3>备份</h3>
-      <p>包含本浏览器的歌单、播放次数、评分、播放选项和列设置。</p>
+      <p>包含本浏览器的歌单、播放次数、评分、播放选项、列设置和专辑封面大小。</p>
       <div class="resource-actions">
         <button id="backup-export">导出备份</button>
         <button id="backup-choose">恢复备份</button>

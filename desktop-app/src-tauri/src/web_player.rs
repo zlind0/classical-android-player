@@ -114,6 +114,15 @@ pub fn routes() -> Router<HttpState> {
             }),
         )
         .route(
+            "/default-cover.webp",
+            get(|| async {
+                asset(
+                    "image/webp",
+                    &include_bytes!("../../../app/src/main/res/drawable/default_cover.webp")[..],
+                )
+            }),
+        )
+        .route(
             "/player.js",
             get(|| async {
                 asset(

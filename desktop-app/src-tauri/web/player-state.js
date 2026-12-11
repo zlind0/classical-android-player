@@ -6,6 +6,7 @@ const columns = [
   ["playCount", "播放次数", 86], ["addedAt", "添加日期", 116],
 ];
 export const columnDefinitions = columns;
+export const albumCoverSize = { min: 100, max: 300, default: 224 };
 const optionalColumns = new Set(["year", "addedAt"]);
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const clamp = (value, min, max, fallback) =>
@@ -15,6 +16,7 @@ export function decodeBackup(raw) {
   if (!record(raw) || raw.version !== 1) throw new Error("无法识别的播放器备份");
   const prefs = record(raw.prefs) ? raw.prefs : {};
   const preferences = {
+    albumCoverSize: clamp(prefs.albumCoverSize, albumCoverSize.min, albumCoverSize.max, albumCoverSize.default),
     volume: clamp(prefs.volume, 0, 1, 0.8),
     shuffle: prefs.shuffle === true,
     repeat: ["off", "all", "one"].includes(prefs.repeat) ? prefs.repeat : "off",
