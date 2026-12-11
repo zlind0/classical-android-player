@@ -87,7 +87,7 @@ button, select, input, textarea { font: inherit; color: inherit; }
   border-radius: 4px;
   padding: .24rem .5rem;
 }
-:where(button:not(.source, .track-title, #now-cover, #now-info, #elapsed), select) {
+:where(button:not(.source, #now-cover, #now-info, #elapsed), select) {
   background: var(--bezel);
   box-shadow: var(--raised);
   text-shadow: var(--text-engrave);

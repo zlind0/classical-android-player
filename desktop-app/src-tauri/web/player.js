@@ -400,6 +400,28 @@ function render() {
       if (event.target.closest("input, select, .track-drag")) return;
       playVisible(start + index);
     };
+    row.tabIndex = track.key === focusedKey ? 0 : -1;
+    row.onfocus = () => {
+      const previous = $("tracks").querySelector("tr[tabindex='0']");
+      if (previous && previous !== row) {
+        previous.tabIndex = -1;
+        delete previous.dataset.focus;
+      }
+      focusedKey = track.key;
+      row.tabIndex = 0;
+      row.dataset.focus = "";
+    };
+    row.onkeydown = (event) => {
+      if (event.target !== row) return;
+      if (event.key === "Enter") {
+        event.preventDefault();
+        playVisible(start + index);
+      }
+      if (["ArrowUp", "ArrowDown"].includes(event.key)) {
+        event.preventDefault();
+        focusTrack(start + index + (event.key === "ArrowUp" ? -1 : 1));
+      }
+    };
     for (const [key] of definitions) {
       const cell = row.insertCell();
       if (key === "selected") {
@@ -416,25 +438,10 @@ function render() {
         status.setAttribute("aria-hidden", "true");
         cell.append(input, status);
       } else if (key === "title") {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "track-title";
-        button.tabIndex = track.key === focusedKey ? 0 : -1;
+        const title = document.createElement("span");
         const original = track.title || "未命名曲目";
-        translateLabel(button, original);
-        button.title = track.unavailable ? `${original}（媒体库不可用）` : original;
-        button.onfocus = () => {
-          focusedKey = track.key;
-          $("tracks").querySelector(".track-title[tabindex='0']")?.setAttribute("tabindex", "-1");
-          button.tabIndex = 0;
-          for (const item of $("tracks").querySelectorAll("[data-focus]")) item.removeAttribute("data-focus");
-          row.dataset.focus = "";
-        };
-        button.onkeydown = (event) => {
-          if (!["ArrowUp", "ArrowDown"].includes(event.key)) return;
-          event.preventDefault();
-          focusTrack(start + index + (event.key === "ArrowUp" ? -1 : 1));
-        };
+        translateLabel(title, original);
+        cell.title = track.unavailable ? `${original}（媒体库不可用）` : original;
         const drag = document.createElement("span");
         drag.className = "track-drag";
         drag.textContent = "⠿";
@@ -447,7 +454,7 @@ function render() {
           event.dataTransfer.setData(`application/x-${appName.toLowerCase()}-tracks`, "tracks");
         };
         drag.ondragend = clearDrag;
-        cell.append(drag, button);
+        cell.append(drag, title);
       } else {
         const value = trackValue(track, key);
         cell.textContent = key === "durationSec" && value ? clock(value)
@@ -486,7 +493,7 @@ function focusTrack(index) {
   focusedKey = visible[index].key;
   const targetPage = Math.floor(index / pageSize);
   if (targetPage !== page) { page = targetPage; render(); }
-  $("tracks").rows[index % pageSize]?.querySelector(".track-title")?.focus();
+  $("tracks").rows[index % pageSize]?.focus();
 }
 
 const browseSize = 96;
@@ -967,6 +974,7 @@ function progress() {
   $("seek").disabled = !length;
   $("seek").max = String(length || 1);
   $("seek").value = String(Math.min(elapsed, length));
+  paintProgress(elapsed, length);
   const track = queue[playing]?.track;
   $("elapsed").disabled = !track;
   const remaining = state.prefs.remaining;
@@ -1201,7 +1209,38 @@ audio.addEventListener("ended", finishTrack);
 audio.addEventListener("error", () => {
   $("status").textContent = "无法读取音频。请检查服务器和浏览器支持的格式。";
 });
-$("seek").oninput = () => { audio.currentTime = bounds().start + Number($("seek").value); };
+function paintProgress(elapsed, length) {
+  $("seek-fill").style.width = `${length ? Math.min(100, elapsed / length * 100) : 0}%`;
+}
+
+const seek = $("seek");
+
+function seekTo(elapsed) {
+  const { start, length } = bounds();
+  if (!length) return;
+  audio.currentTime = start + elapsed;
+  paintProgress(elapsed, length);
+}
+
+seek.oninput = () => seekTo(Number(seek.value));
+
+function seekWithPointer(event) {
+  const { left, width } = seek.getBoundingClientRect();
+  const fraction = Math.min(1, Math.max(0, (event.clientX - left) / width));
+  seek.value = String(fraction * Number(seek.max));
+  seekTo(Number(seek.value));
+}
+
+seek.onpointerdown = (event) => {
+  if (seek.disabled || !event.isPrimary || event.button !== 0) return;
+  event.preventDefault();
+  seek.focus();
+  seek.setPointerCapture(event.pointerId);
+  seekWithPointer(event);
+};
+seek.onpointermove = seek.onpointerup = (event) => {
+  if (!seek.disabled && seek.hasPointerCapture(event.pointerId)) seekWithPointer(event);
+};
 $("volume").oninput = () => {
   state.prefs.volume = Number($("volume").value);
   audio.volume = state.prefs.volume;
@@ -1340,6 +1379,12 @@ $("search").oninput = () => {
   bookRequest?.abort();
   bookTimer = setTimeout(() => { if (view === "books") loadBooks(); }, 250);
 };
+$("clear-search").onclick = () => {
+  const search = $("search");
+  search.value = "";
+  search.dispatchEvent(new Event("input", { bubbles: true }));
+  search.focus();
+};
 $("audiobook-filter").onchange = filter;
 $("genre").onchange = filter;
 for (const [id, offset] of [["page-back", -1], ["page-forward", 1]]) {
@@ -1358,7 +1403,7 @@ document.addEventListener("keydown", (event) => {
       event.ctrlKey || event.metaKey || event.target.closest("input, select, textarea, [contenteditable]")) return;
   const target = event.target;
   if (event.code === "Space" && !event.repeat &&
-      (!target.closest("button, summary, a") || target.closest(".track-title"))) {
+      !target.closest("button, summary, a")) {
     event.preventDefault();
     togglePlayback();
   }
