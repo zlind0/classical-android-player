@@ -1914,6 +1914,7 @@ fun Ios5App() {
             } // 内容 Box 结束
             } // ContentFace 内容面函数结束
 
+            val coverFlow = (coverFlowEntry ?: rotationEntry).takeIf { landscape && !tabCovered }
             if (landscape) {
                 // ---- 横向：顶整条栏 + 中部（左主界面 + 右播放侧栏）+ 底整条栏 ----
                 // 系统三按钮控制条背后一律黑色：顶/底栏黑底延伸进 insets 区，内容避让
@@ -1921,7 +1922,9 @@ fun Ios5App() {
                 val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
                 val navEnd = WindowInsets.navigationBars.asPaddingValues().calculateEndPadding(LocalLayoutDirection.current)
                 val topSpec = topBarHost.spec
-                BoxWithConstraints(Modifier.fillMaxSize()) {
+                BoxWithConstraints(
+                    Modifier.fillMaxSize().graphicsLayer { alpha = if (coverFlow == null) 1f else 0f },
+                ) {
                     // 右栏宽严格等于中部可用高度：进度条是透明浮层不占高度，
                     // 一分不扣全给封面，封面永远正方形铺满（极端窄屏时以宽度为上限兜底）
                     val panelWidth = landscapePlayerWidth
@@ -2526,8 +2529,7 @@ fun Ios5App() {
             if (landscapeSleepBubble) {
                 com.aurora.music.ui.player.SleepBubble(onDismiss = { landscapeSleepBubble = false })
             }
-            val coverFlow = coverFlowEntry ?: rotationEntry
-            if (landscape && coverFlow != null && !tabCovered) {
+            if (coverFlow != null) {
                 CoverFlow(
                     entry = coverFlow,
                     portrait = coverFlowPortrait,

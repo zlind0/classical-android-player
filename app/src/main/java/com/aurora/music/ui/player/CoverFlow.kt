@@ -8,7 +8,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -21,7 +20,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.CircularProgressIndicator
@@ -30,6 +28,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -42,9 +41,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -53,13 +51,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -70,15 +62,15 @@ import com.aurora.music.data.cast.RemoteDeviceLibrary
 import com.aurora.music.data.coverFlowStartIndex
 import com.aurora.music.data.loadCoverFlowAlbums
 import com.aurora.music.model.Song
-import com.aurora.music.ui.components.Artwork
 import com.aurora.music.ui.components.TrackArtwork
 import com.aurora.music.ui.songtranslation.translatedText
 import com.aurora.music.viewmodel.PlayerUiState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-import kotlin.math.roundToInt
 import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.roundToInt
 
 internal data class CoverFlowEntry(
     val source: LibrarySource,
@@ -163,20 +155,30 @@ internal fun CoverFlow(
         val density = LocalDensity.current
         val side = minOf(maxHeight * 0.683f, maxWidth * 0.78f, 400.dp)
         val centerGap = side * (250f / 400f)
-        val stackSpacing = side * (100f / 400f)
         val dragStride = with(density) { (centerGap * 0.8f).toPx().coerceAtLeast(1f) }
         val cards = library.orEmpty()
-        val selected = position.value.roundToInt().coerceIn(0, cards.lastIndex.coerceAtLeast(0))
+        val lastIndex = cards.lastIndex.coerceAtLeast(0)
+        // Depth order changes only when the scroll position crosses a whole or half index.
+        val depthBucket by remember(position, lastIndex) {
+            derivedStateOf {
+                floor(position.value.coerceIn(0f, lastIndex.toFloat()) * 2f).toInt()
+            }
+        }
+        val selected = ((depthBucket + 1) / 2).coerceAtMost(lastIndex)
+        val flipShowsTracks by remember { derivedStateOf { flip >= 90f } }
+        val flipAtRest by remember { derivedStateOf { flip == 0f } }
         val focused = cards.getOrNull(active)
         val showEntryCover = entrance < 1f && portrait.ready && entry.quarterTurns != 0
         val sideOpacity = if (entry.quarterTurns == 0) 1f
             else ((entrance - 0.65f) / 0.35f).coerceIn(0f, 1f)
 
-        val radius = ceil((maxWidth / 2 + side) / (stackSpacing * (5f / 6f)).coerceAtLeast(1.dp)).toInt()
+        val sidePx = with(density) { side.roundToPx().coerceAtLeast(1).toFloat() }
+        val viewportWidth = with(density) { maxWidth.toPx() }
+        val visibleDistance = CoverFlowProjection.visibleDistance(viewportWidth, sidePx)
+        val radius = ceil(visibleDistance).toInt() + 1
         val start = (selected - radius).coerceAtLeast(0)
         val end = (selected + radius).coerceAtMost(cards.lastIndex)
-        val sidePx = with(density) { side.toPx().coerceAtLeast(1f) }
-        val tapCard by rememberUpdatedState<(Int) -> Unit> { index ->
+        val tapCard = rememberUpdatedState<(Int) -> Unit> { index ->
             if (index == active && abs(index - position.value) < 0.02f) flipped = true
             else {
                 active = index
@@ -185,11 +187,14 @@ internal fun CoverFlow(
         }
         val hitCard by rememberUpdatedState<(Offset, Offset) -> Int?> { point, center ->
             val local = point - center + Offset(sidePx / 2, sidePx / 2)
-            (start..end).sortedBy { abs(it - position.value) }.firstOrNull {
-                CoverFlowProjection(it - position.value, sidePx).contains(local)
+            val scrollPosition = position.value
+            val projection = CoverFlowProjection(sidePx)
+            (start..end).sortedBy { abs(it - scrollPosition) }.firstOrNull {
+                val distance = it - scrollPosition
+                abs(distance) <= visibleDistance && projection.contains(distance, local)
             }
         }
-        val gesturesEnabled = cards.isNotEmpty() && flip == 0f && entrance == 1f
+        val gesturesEnabled = cards.isNotEmpty() && flipAtRest && entrance == 1f
 
         Box(
             Modifier.fillMaxSize().pointerInput(gesturesEnabled, flipped, cards.size, dragStride, sidePx) {
@@ -232,7 +237,7 @@ internal fun CoverFlow(
                                 active = (target - velocity * 0.002f).roundToInt().coerceIn(0, cards.lastIndex)
                                 target = active.toFloat()
                             } else {
-                                hitCard(change.position, Offset(size.width / 2f, size.height / 2f))?.let(tapCard)
+                                hitCard(change.position, Offset(size.width / 2f, size.height / 2f))?.let(tapCard.value)
                             }
                             change.consume()
                             break
@@ -256,32 +261,40 @@ internal fun CoverFlow(
             for (index in start..end) {
                 val album = cards[index]
                 key(album.albumId, album.tracks.first().id) {
-                    val distance = index - position.value
-                    val depth = abs(distance)
                     val centerCard = index == selected
-                    val showingBack = centerCard && flip >= 90f
+                    val showingBack = centerCard && flipShowsTracks
                     val opacity = when {
                         centerCard && showEntryCover -> 0f
                         centerCard -> 1f
                         else -> sideOpacity
                     }
+                    val animationLayer = if ((centerCard && !flipAtRest) || (opacity > 0f && opacity < 1f)) {
+                        Modifier.graphicsLayer {
+                            rotationY = if (centerCard) flip else 0f
+                            alpha = opacity
+                            compositingStrategy = CompositingStrategy.ModulateAlpha
+                        }
+                    } else {
+                        Modifier
+                    }
                     Box(
-                        Modifier.zIndex(-depth).size(side)
-                            .graphicsLayer {
-                                rotationY = if (centerCard) flip else 0f
-                                alpha = opacity
-                                compositingStrategy = CompositingStrategy.ModulateAlpha
-                            }
-                            .drawWithContent {
-                                if (centerCard && flip != 0f) {
-                                    drawContent()
-                                } else {
-                                    val matrix = CoverFlowProjection(distance, sidePx).matrix(size.height)
-                                    val canvas = drawContext.canvas.nativeCanvas
-                                    val checkpoint = canvas.save()
-                                    canvas.concat(matrix)
-                                    drawContent()
-                                    canvas.restoreToCount(checkpoint)
+                        Modifier.zIndex(-abs(index - (depthBucket + 0.5f) / 2f)).size(side)
+                            .then(animationLayer)
+                            .drawWithCache {
+                                val projection = CoverFlowProjection(sidePx)
+                                onDrawWithContent {
+                                    if (centerCard && flip != 0f) {
+                                        drawContent()
+                                    } else if (opacity > 0f) {
+                                        val distance = index - position.value
+                                        if (abs(distance) <= visibleDistance) {
+                                            val canvas = drawContext.canvas.nativeCanvas
+                                            val checkpoint = canvas.save()
+                                            canvas.concat(projection.matrix(distance))
+                                            drawContent()
+                                            canvas.restoreToCount(checkpoint)
+                                        }
+                                    }
                                 }
                             },
                     ) {
@@ -292,9 +305,15 @@ internal fun CoverFlow(
                                 onPlay,
                             )
                         } else {
-                            CoverFlowArtwork(album, side, shadeOpacity = depth.coerceIn(0f, 1f) * 0.20f) {
-                                if (gesturesEnabled) tapCard(index)
+                            val shade = remember(index, position) {
+                                derivedStateOf {
+                                    abs(index - position.value).coerceAtMost(1f) * 0.20f
+                                }
                             }
+                            val onClick = remember(index, tapCard, gesturesEnabled) {
+                                { if (gesturesEnabled) tapCard.value(index) }
+                            }
+                            CoverFlowArtwork(album, side, sidePx.toInt(), shade, onClick)
                         }
                     }
                 }
@@ -339,34 +358,4 @@ internal fun CoverFlow(
             }
         }
     }
-}
-
-@Composable
-private fun CoverFlowArtwork(
-    album: CoverFlowAlbum,
-    side: Dp,
-    shadeOpacity: Float,
-    onClick: () -> Unit,
-) {
-    val accent = album.tracks.first().accent
-    val corner = side * 0.03f
-    val shape = RoundedCornerShape(corner)
-    Artwork(
-        album.artworkUrl, accent,
-        Modifier.size(side).clip(shape)
-            .border(1.dp, Color.White.copy(alpha = 0.10f), shape)
-            .drawWithContent {
-                drawContent()
-                if (shadeOpacity > 0f) drawRect(Color.Black.copy(alpha = shadeOpacity))
-            }
-            .semantics {
-                contentDescription = album.title
-                role = Role.Button
-                onClick {
-                    onClick()
-                    true
-                }
-            },
-        avatarCorner = corner,
-    )
 }
