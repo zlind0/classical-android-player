@@ -470,7 +470,7 @@ export default function App() {
 
           <div className="topbar-right">
             <button className="btn ghost small" onClick={() => api.openWebPlayer().catch((err) => setError(String(err)))}>
-              <DiscIcon width={15} height={15} /> 网页播放器
+              <DiscIcon width={15} height={15} /> 返回播放器
             </button>
             {scanning && (
               <span className="scan-status">

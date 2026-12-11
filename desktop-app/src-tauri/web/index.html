@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title></title>
+  <link rel="stylesheet" href="/aqua.css">
   <link rel="stylesheet" href="/player.css">
   <script src="/player.js" type="module"></script>
 </head>
@@ -99,17 +100,16 @@
           <summary>曲库</summary>
           <button id="local" class="source" aria-current="true">本机媒体库</button>
           <div id="peers"></div>
-          <form id="connect">
-            <label for="address">媒体库地址</label>
-            <div class="address-entry">
-              <input id="address" placeholder="IP:端口" required>
-              <button type="submit">连接</button>
-            </div>
-          </form>
         </details>
       </nav>
-      <button id="resources">翻译与讲解</button>
-      <button id="settings">设置</button>
+      <div class="sidebar-actions" hidden>
+        <button id="settings" type="button" aria-label="打开设置" title="打开设置">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m10 3-.6 2.5-2 .9-2.2-1.3-2.1 2.1 1.3 2.2-.9 2L1 12v2.9l2.5.6.9 2-1.3 2.2 2.1 2.1 2.2-1.3 2 .9.6 2.5h2.9l.6-2.5 2-.9 2.2 1.3 2.1-2.1-1.3-2.2.9-2 2.5-.6V12l-2.5-.6-.9-2 1.3-2.2-2.1-2.1-2.2 1.3-2-.9-.6-2.5Z" transform="translate(1 -1.5)"/>
+            <circle cx="12.5" cy="12" r="3.1"/>
+          </svg>
+        </button>
+      </div>
     </aside>
     <main>
       <div class="library-bar">
@@ -191,42 +191,6 @@
         <button type="button" id="dismiss-playlist">取消</button>
       </div>
     </form>
-  </dialog>
-  <dialog id="settings-panel" aria-labelledby="settings-title">
-    <div class="dialog-title">
-      <h2 id="settings-title">设置</h2>
-      <form method="dialog"><button>关闭</button></form>
-    </div>
-    <section>
-      <h3>备份</h3>
-      <p>包含本浏览器的歌单、播放次数、评分、播放选项、列设置和专辑封面大小。</p>
-      <div class="resource-actions">
-        <button id="backup-export">导出备份</button>
-        <button id="backup-choose">恢复备份</button>
-        <input type="file" id="backup-import" accept=".json,application/json" hidden>
-      </div>
-      <p id="backup-status" role="status"></p>
-    </section>
-  </dialog>
-  <dialog id="resource-panel" aria-labelledby="resource-title">
-    <div class="dialog-title">
-      <h2 id="resource-title">翻译与讲解</h2>
-      <form method="dialog"><button aria-label="关闭">关闭</button></form>
-    </div>
-    <form id="generate">
-      <label>资源类型 <select id="kind"><option value="intro">曲目讲解</option><option value="translation">文本翻译</option></select></label>
-      <label id="detail-label">讲解篇幅 <select id="detail"><option value="brief">简要</option><option value="detailed">详细</option></select></label>
-      <label id="language-label">目标语言 <input id="language" value="简体中文" required maxlength="35"></label>
-      <label>曲名或原文 <textarea id="resource-text" rows="3" maxlength="4000" required></textarea></label>
-      <div class="resource-actions">
-        <button type="submit">查找或生成</button>
-        <button id="sync" type="button">从当前媒体库同步</button>
-      </div>
-    </form>
-    <p id="resource-status" role="status"></p>
-    <div id="resource-result"></div>
-    <button id="speak" hidden>晓晓朗读</button>
-    <audio id="narration" controls hidden></audio>
   </dialog>
   <audio id="audio" preload="metadata"></audio>
   <audio id="auto-narration" preload="none"></audio>

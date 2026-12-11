@@ -1,0 +1,152 @@
+/*
+ * Aqua tokens and control styles adapted from skeuomorph/ui
+ * https://github.com/krzysztoff1/ui-skeuomorph/tree/81fc45968e75c362cf98144ebfb5a5ea94a5b44c
+ *
+ * MIT License
+ *
+ * Copyright (c) 2023 shadcn
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all
+ * copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+:root {
+  --shade: 0 0 0;
+  --rim: rgb(255 255 255 / 0.45);
+  --lip: rgb(255 255 255 / 0.65);
+  --contact: rgb(var(--shade) / 0.22);
+  --contact-2: rgb(var(--shade) / 0.04);
+  --inner: rgb(var(--shade) / 0.28);
+  --bevel-raised: inset 0 1px 0 var(--rim), inset 0 -1px 0 rgb(var(--shade) / 0.06);
+  --bevel-inset: inset 0 1px 2px var(--inner), inset 0 0 0 1px rgb(var(--shade) / 0.06);
+  --elev-contact: 0 1px 0 var(--contact), 0 2px 0 var(--contact-2);
+  --elev-float-2: 0 0 0 1px rgb(var(--shade) / 0.18), 0 1px 1px rgb(var(--shade) / 0.1), 0 4px 8px rgb(var(--shade) / 0.14), 0 8px 16px rgb(var(--shade) / 0.12);
+  --elev-float-3: 0 0 0 1px rgb(var(--shade) / 0.22), 0 1px 1px rgb(var(--shade) / 0.12), 0 6px 14px rgb(var(--shade) / 0.2), 0 16px 40px rgb(var(--shade) / 0.35);
+  --raised: var(--bevel-raised), var(--elev-contact);
+  --pressed: inset 0 1px 3px rgb(var(--shade) / 0.35), inset 0 0 0 1px rgb(var(--shade) / 0.08), 0 1px 0 rgb(255 255 255 / 0.5), 0 0 #0000;
+  --well: var(--bevel-inset), 0 1px 0 var(--lip), 0 0 #0000;
+  --float: var(--elev-float-2);
+  --window: var(--elev-float-3);
+  --bezel: linear-gradient(#ffffff, #e6e6e6);
+  --bezel-pressed: linear-gradient(#d4d4d4, #e2e2e2);
+  --bezel-edge: #7a7a7a;
+  --input: #7f7f7f;
+  --input-top: #6e6e6e;
+  --table-header: linear-gradient(#ffffff, #e8e8e8 50%, #dedede 50%, #ececec);
+  --table-header-edge: #b3b3b3;
+  --table-divider: #c8c8c8;
+  --material-metal: repeating-linear-gradient(90deg, rgb(255 255 255 / 0) 0 5px, rgb(255 255 255 / 0.08) 6px 7px), repeating-linear-gradient(90deg, rgb(0 0 0 / 0) 0 2px, rgb(0 0 0 / 0.03) 3px), repeating-linear-gradient(90deg, rgb(255 255 255 / 0) 0 11px, rgb(255 255 255 / 0.15) 12px 13px), linear-gradient(180deg, #c8c8c8 0%, #e6e6e6 47%, #c8c8c8 53%, #b2b2b2 100%);
+  --track: linear-gradient(#b5b5b5, #e6e6e6);
+  --track-edge: #727272;
+  --knob: linear-gradient(#fefefe, #d8d8d8);
+  --knob-edge: #8a8a8a;
+  --text-engrave: 0 1px 0 rgb(255 255 255 / 0.75);
+  --focus-ring: #0a5fc2;
+  --gel-hi: #a9c3e0;
+  --gel-band: #7aa7d5;
+  --gel-lo: #508dc9;
+  --gel-glow: #b0e4f1;
+  --gel-edge-top: #1a2f7f;
+  --gel-edge-side: #4b6a9a;
+  --gel-edge-bottom: #5a5a5a;
+  color-scheme: light;
+  font: 13px/1.35 "Lucida Grande", "Lucida Sans Unicode", "Lucida Sans", "Helvetica Neue", Geist, Helvetica, Arial, sans-serif;
+  --ink: #252525;
+  --muted: #505966;
+  --line: #b8bec6;
+  --accent: #235c99;
+  --selected: #d8e6f7;
+  --sidebar-material: linear-gradient(110deg, #e2e7ee, #d5dde8);
+  --aqua-active: linear-gradient(var(--gel-hi), var(--gel-band) 42%, var(--gel-lo) 42%, var(--gel-glow));
+  --aqua-edge: var(--gel-edge-top) var(--gel-edge-side) var(--gel-edge-bottom);
+  --dialog-surface: #f3f3f3;
+  color: var(--ink);
+  background: #f7f8fa;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+button, select, input, textarea { font: inherit; color: inherit; }
+/* The Aqua bezel and well utilities on native controls. Navigation and table
+   buttons use their own surfaces so selected rows can paint edge to edge. */
+:where(button, select, input:not([type=range], [type=checkbox], [type=file]), textarea) {
+  border: 1px solid var(--bezel-edge);
+  border-radius: 4px;
+  padding: .24rem .5rem;
+}
+:where(button:not(.source, .track-title, #now-cover, #now-info, #elapsed), select) {
+  background: var(--bezel);
+  box-shadow: var(--raised);
+  text-shadow: var(--text-engrave);
+}
+:where(button, select):active:not(:disabled) {
+  background: var(--bezel-pressed);
+  box-shadow: var(--pressed);
+}
+:where(input:not([type=range], [type=checkbox], [type=file]), textarea) {
+  background: #fff;
+  border-color: var(--input-top) var(--input) var(--input);
+  box-shadow: var(--well);
+}
+button { cursor: pointer; }
+:where(button:not(.source, #now-cover, #now-info, #elapsed)):hover:not(:disabled, :active) {
+  filter: brightness(.96);
+}
+button:disabled { opacity: .55; cursor: default; }
+:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+input[type=range] { accent-color: var(--accent); min-width: 0; }
+input[type=range] {
+  appearance: none;
+  background: transparent;
+  height: 20px;
+  cursor: pointer;
+}
+input[type=range]:disabled { opacity: .55; cursor: default; }
+input[type=range]::-webkit-slider-runnable-track {
+  height: 6px;
+  border: 1px solid var(--track-edge);
+  border-radius: 4px;
+  background: var(--track);
+  box-shadow: var(--well);
+}
+input[type=range]::-moz-range-track {
+  height: 4px;
+  border: 1px solid var(--track-edge);
+  border-radius: 4px;
+  background: var(--track);
+  box-shadow: var(--well);
+}
+input[type=range]::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border: 1px solid var(--knob-edge);
+  border-radius: 50%;
+  background: var(--knob);
+  box-shadow: var(--raised);
+}
+input[type=range]::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--knob-edge);
+  border-radius: 50%;
+  background: var(--knob);
+  box-shadow: var(--raised);
+}
+@media (forced-colors: active) {
+  input[type=range] { appearance: auto; }
+}

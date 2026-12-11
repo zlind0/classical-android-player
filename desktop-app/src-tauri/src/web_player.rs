@@ -52,6 +52,7 @@ pub fn configure_window_controls(app: &tauri::AppHandle, port: u16) -> tauri::Re
             .local(false)
             .remote(format!("http://127.0.0.1:{port}/"))
             .window(PLAYER_WINDOW)
+            .permission("player-settings:allow-open-settings")
             .permission("core:window:allow-close")
             .permission("core:window:allow-minimize")
             .permission("core:window:allow-toggle-maximize")
@@ -60,30 +61,63 @@ pub fn configure_window_controls(app: &tauri::AppHandle, port: u16) -> tauri::Re
     )
 }
 
+pub fn settings_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    tauri::plugin::Builder::new("player-settings")
+        .invoke_handler(tauri::generate_handler![open_settings])
+        .build()
+}
+
+#[tauri::command]
+async fn open_settings(app: tauri::AppHandle) -> Result<(), String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let _ = tx.send(show_settings(&handle));
+    })
+    .map_err(|err| err.to_string())?;
+    rx.await
+        .map_err(|err| err.to_string())?
+        .map_err(|err| err.to_string())
+}
+
+fn show_settings(app: &tauri::AppHandle) -> tauri::Result<()> {
+    if let Some(window) = app.get_webview_window("main") {
+        window.show()?;
+        window.unminimize()?;
+        return window.set_focus();
+    }
+    let config = &app.config().app.windows[0];
+    tauri::WebviewWindowBuilder::from_config(app, config)?.build()?;
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn open_web_player(
     app: tauri::AppHandle,
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<(), String> {
+    show_player(&app, state.info.port).map_err(|err| err.to_string())
+}
+
+pub fn show_player(app: &tauri::AppHandle, port: u16) -> tauri::Result<()> {
     if let Some(window) = app.get_webview_window(PLAYER_WINDOW) {
-        return window
-            .show()
-            .and_then(|_| window.unminimize())
-            .and_then(|_| window.set_focus())
-            .map_err(|err| err.to_string());
+        window.show()?;
+        window.unminimize()?;
+        return window.set_focus();
     }
-    let url = format!("http://127.0.0.1:{}/", state.info.port);
+    let url = format!("http://127.0.0.1:{port}/")
+        .parse()
+        .map_err(tauri::Error::InvalidUrl)?;
     tauri::WebviewWindowBuilder::new(
-        &app,
+        app,
         PLAYER_WINDOW,
-        tauri::WebviewUrl::External(url.parse().map_err(|_| "Invalid player URL")?),
+        tauri::WebviewUrl::External(url),
     )
     .title(APP_NAME)
     .decorations(false)
     .inner_size(1220., 790.)
     .min_inner_size(670., 440.)
-    .build()
-    .map_err(|err| err.to_string())?;
+    .build()?;
     Ok(())
 }
 
@@ -97,6 +131,10 @@ pub fn routes() -> Router<HttpState> {
                     include_str!("../web/index.html"),
                 )
             }),
+        )
+        .route(
+            "/aqua.css",
+            get(|| async { asset("text/css; charset=utf-8", include_str!("../web/aqua.css")) }),
         )
         .route(
             "/player.css",

@@ -1,10 +1,9 @@
-import { albumCoverSize, appName, columnDefinitions, decodeBackup, decodeSession, loadSession, loadState, saveSession, saveState } from "./player-state.js";
+import { albumCoverSize, appName, columnDefinitions, defaultPreferences, loadSession, loadState, saveSession, saveState } from "./player-state.js";
 
 document.title = appName;
 
 const $ = (id) => document.getElementById(id);
 const audio = $("audio");
-const narration = $("narration");
 const pageSize = 300;
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 let library = { music: [] };
@@ -41,11 +40,8 @@ let discoveredPeers = [];
 
 function persist() {
   try { saveState(state); return true; }
-  catch { $("status").textContent = "无法保存到浏览器，请在设置中导出备份"; return false; }
+  catch { $("status").textContent = "无法保存播放器状态"; return false; }
 }
-let resourceVersion = 0;
-let resultText = "";
-let speechUrl;
 
 function clock(seconds) {
   const value = Math.max(0, Math.floor(seconds || 0));
@@ -137,7 +133,6 @@ function refsForPlaylist(list) {
 
 function trackValue(track, key) {
   const stats = state.stats[track.key] || {};
-  if (key === "rating") return stats.rating || 0;
   if (key === "playCount") return (track.playCount || 0) + (stats.plays || 0);
   return track[key];
 }
@@ -372,22 +367,6 @@ function playVisible(index) {
   playAt(first);
 }
 
-function ratingEditor(track) {
-  const rating = document.createElement("select");
-  rating.className = "rating";
-  rating.setAttribute("aria-label", `${track.title || "曲目"}评分`);
-  rating.append(...Array.from({ length: 6 }, (_, value) => new Option(value ? "★".repeat(value) : "—", String(value))));
-  rating.value = String(trackValue(track, "rating"));
-  rating.onchange = () => {
-    const stats = state.stats[track.key] ||= { plays: 0, rating: 0 };
-    stats.rating = Number(rating.value);
-    persist();
-    renderDetails();
-    if (view !== "books" && activeSorts().some(({ key }) => key === "rating")) filter();
-  };
-  return rating;
-}
-
 function updateSelection() {
   const entries = [...selection.values()];
   $("add-to-playlist").disabled = !entries.some((track) => !track.unavailable) ||
@@ -469,8 +448,6 @@ function render() {
         };
         drag.ondragend = clearDrag;
         cell.append(drag, button);
-      } else if (key === "rating" && !track.unavailable) {
-        cell.append(ratingEditor(track));
       } else {
         const value = trackValue(track, key);
         cell.textContent = key === "durationSec" && value ? clock(value)
@@ -801,7 +778,7 @@ function exportPlaylist(list) {
   }
   download(`${list.name}.m3u8`, lines.join("\n") + "\n", "application/vnd.apple.mpegurl");
   const unavailable = tracks.filter((track) => track.unavailable).length;
-  if (unavailable) $("status").textContent = `${unavailable} 首暂不可用，曲目引用保留在歌单及备份中`;
+  if (unavailable) $("status").textContent = `${unavailable} 首暂不可用，曲目引用保留在歌单中`;
 }
 
 function renderColumnMenu() {
@@ -826,7 +803,7 @@ function renderColumnMenu() {
   const reset = document.createElement("button");
   reset.textContent = "恢复默认列";
   reset.onclick = () => {
-    const defaults = decodeBackup({ version: 1 }).prefs;
+    const defaults = defaultPreferences();
     Object.assign(state.prefs, { hidden: defaults.hidden, widths: defaults.widths });
     pruneSorts();
     persist();
@@ -895,48 +872,6 @@ function setupCollections() {
     albumSorts.length = 0;
     filter();
   };
-  $("settings").onclick = () => { $("backup-status").textContent = ""; $("settings-panel").showModal(); };
-  $("backup-export").onclick = () => download(
-    `${appName}-backup.json`, JSON.stringify({ ...state, session: checkpoint() }, null, 2), "application/json"
-  );
-  $("backup-choose").onclick = () => $("backup-import").click();
-  $("backup-import").onchange = async () => {
-    const file = $("backup-import").files[0];
-    if (!file) return;
-    try {
-      const raw = JSON.parse(await file.text());
-      const incoming = decodeBackup(raw);
-      const session = decodeSession(raw.session);
-      if (!window.confirm("用备份替换当前浏览器的歌单和播放器设置？")) return;
-      saveState(incoming);
-      state = incoming;
-      applyAlbumCoverSize();
-      pruneSorts();
-      selection.clear();
-      if (!state.playlists.some((list) => list.id === activePlaylist)) {
-        activePlaylist = "";
-        if (libraryView === "playlist") libraryView = "songs";
-      }
-      applyPlaybackPreferences();
-      finishAutomaticIntro(true);
-      introMissRevision = undefined;
-      clearTranslationCache();
-      renderResourceControls();
-      updateTranslatedLabels();
-      queueTranslationRefresh();
-      renderColumnMenu();
-      renderView();
-      if (session) {
-        saveSession(session);
-        await resumeSession(session);
-      } else if (activePlaylist) resolvePlaylist();
-      $("backup-status").textContent = "备份已恢复";
-    } catch (error) {
-      $("backup-status").textContent = `恢复失败 · ${error.message}`;
-    } finally {
-      $("backup-import").value = "";
-    }
-  };
   renderColumnMenu();
   renderPlaylists();
 }
@@ -989,7 +924,6 @@ async function loadLibrary(host = "", { device: expected, cached = false, refres
     const usedCache = response.headers.get("X-Pod-Catalog");
     $("status").textContent = !host ? "本机媒体" : usedCache === "offline" ? `${source} · 离线目录`
       : usedCache === "cached" ? `${source} · 缓存目录` : source;
-    $("sync").disabled = !host;
     markSource();
     renderView();
     queueCheckpoint();
@@ -1086,7 +1020,6 @@ function applyPlaybackPreferences() {
 
 function playAudio() {
   if (!queue[playing]) return;
-  narration.pause();
   if (autoSpeechUrl) finishAutomaticIntro(false);
   audio.play().catch((err) => {
     if (err.name !== "AbortError") $("status").textContent = "无法播放此曲目。请检查连接或音频格式。";
@@ -1135,11 +1068,7 @@ function renderDetails() {
     data.textContent = value || (key === "播放次数" ? "0" : "—");
     details.push(label, data);
   }
-  const label = document.createElement("dt");
-  label.textContent = "评分";
-  const data = document.createElement("dd");
-  data.append(ratingEditor(track));
-  $("details-meta").replaceChildren(...details, label, data);
+  $("details-meta").replaceChildren(...details);
 }
 
 function playAt(index, restored) {
@@ -1211,7 +1140,7 @@ function finishTrack() {
   const track = queue[playing]?.track;
   if (!track || completed) return;
   completed = true;
-  const stats = state.stats[track.key] ||= { plays: 0, rating: 0 };
+  const stats = state.stats[track.key] ||= { plays: 0 };
   stats.plays++;
   persist();
   const row = [...$("tracks").rows].find((entry) => entry.dataset.key === track.key);
@@ -1424,108 +1353,6 @@ for (const [id, offset] of [["page-back", -1], ["page-forward", 1]]) {
 }
 $("local").onclick = () => loadLibrary();
 $("refresh").onclick = () => { loadLibrary(peer, { refresh: true }); refreshPeers(); };
-$("connect").onsubmit = (event) => {
-  event.preventDefault();
-  const address = $("address").value.trim().replace(/^http:\/\//i, "").replace(/\/$/, "");
-  if (!/^\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?$/.test(address)) {
-    $("status").textContent = "请输入局域网 IPv4 地址，可附加端口";
-    return;
-  }
-  loadLibrary(address.includes(":") ? address : `${address}:8080`);
-};
-
-function clearNarration() {
-  narration.pause();
-  narration.removeAttribute("src");
-  narration.hidden = true;
-  if (speechUrl) URL.revokeObjectURL(speechUrl);
-  speechUrl = undefined;
-}
-
-function showResult(text = "") {
-  clearNarration();
-  resultText = text;
-  $("resource-result").textContent = text;
-  $("speak").hidden = !text;
-}
-
-$("resources").onclick = () => {
-  finishAutomaticIntro(true);
-  $("resource-status").textContent = "";
-  showResult();
-  const track = queue[playing]?.track;
-  if ($("kind").value === "intro" && track) $("resource-text").value = track.title || "";
-  $("resource-panel").showModal();
-};
-$("resource-panel").addEventListener("close", () => {
-  resourceVersion++;
-  clearNarration();
-});
-$("kind").onchange = () => {
-  $("detail-label").hidden = $("kind").value !== "intro";
-  resourceVersion++;
-  showResult();
-  $("resource-text").value = $("kind").value === "intro" ? (queue[playing]?.track.title || "") : "";
-};
-$("generate").onsubmit = async (event) => {
-  event.preventDefault();
-  const version = ++resourceVersion;
-  showResult();
-  $("resource-status").textContent = "正在查找…";
-  try {
-    const kind = $("kind").value;
-    const track = queue[playing]?.track;
-    const text = $("resource-text").value.trim();
-    const response = await post("/player/generate", {
-      kind, lang: $("language").value.trim(), text, detailed: $("detail").value === "detailed",
-      artist: track?.title === text ? track.artist : "",
-    });
-    const entry = await response.json();
-    if (version !== resourceVersion) return;
-    showResult(kind === "intro" ? entry.c : entry.t);
-    $("resource-status").textContent = "";
-  } catch (err) {
-    if (version === resourceVersion) $("resource-status").textContent = err.message;
-  }
-};
-$("sync").onclick = async () => {
-  const version = ++resourceVersion;
-  $("sync").disabled = true;
-  $("resource-status").textContent = "正在同步…";
-  try {
-    const response = await post("/player/sync", { peer, lang: $("language").value.trim() });
-    const result = await response.json();
-    if (version !== resourceVersion) return;
-    const count = (result) => result.error || `新增 ${result.added} 条`;
-    $("resource-status").textContent = `翻译${count(result.translation)} · 讲解${count(result.intro)}`;
-  } catch (err) {
-    if (version === resourceVersion) $("resource-status").textContent = err.message;
-  } finally {
-    $("sync").disabled = !peer;
-  }
-};
-$("speak").onclick = async () => {
-  const version = ++resourceVersion;
-  $("speak").disabled = true;
-  $("resource-status").textContent = "晓晓正在合成…";
-  try {
-    const response = await post("/player/speech", { text: resultText });
-    const blob = await response.blob();
-    if (version !== resourceVersion) return;
-    clearNarration();
-    speechUrl = URL.createObjectURL(blob);
-    narration.src = speechUrl;
-    narration.hidden = false;
-    $("resource-status").textContent = "";
-    await narration.play();
-  } catch (err) {
-    if (version === resourceVersion) $("resource-status").textContent = err.message;
-  } finally {
-    $("speak").disabled = false;
-  }
-};
-narration.onplay = () => audio.pause();
-
 document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || document.querySelector("dialog[open], [popover]:popover-open") || event.altKey ||
       event.ctrlKey || event.metaKey || event.target.closest("input, select, textarea, [contenteditable]")) return;
@@ -1630,7 +1457,6 @@ function currentIntroMode() {
 
 function renderResourceControls() {
   $("translation-toggle").setAttribute("aria-pressed", String(state.prefs.translation));
-  $("language").value = state.prefs.translationLanguage;
   const mode = currentIntroMode();
   const button = $("intro-mode");
   const label = { off: "讲解：关闭", once: "讲解：单次", always: "讲解：常开" }[mode];
@@ -1691,7 +1517,6 @@ async function introduceTrack() {
     autoSpeechUrl = URL.createObjectURL(blob);
     autoNarration.src = autoSpeechUrl;
     resumeAfterIntro = !audio.paused;
-    narration.pause();
     audio.pause();
     await autoNarration.play();
   } catch (error) {
@@ -1719,15 +1544,6 @@ $("intro-mode").onclick = () => {
   persist();
   renderResourceControls();
 };
-$("language").onchange = () => {
-  state.prefs.translationLanguage = $("language").value.trim() || "简体中文";
-  persist();
-  clearTranslationCache();
-  renderResourceControls();
-  updateTranslatedLabels();
-  queueTranslationRefresh();
-};
-
 async function refreshResourceVersion() {
   const waitingForIntro = state.prefs.introAlways && introMissRevision !== undefined;
   if (revisionRequest || (!state.prefs.translation && !waitingForIntro)) return;
@@ -1745,7 +1561,7 @@ async function refreshResourceVersion() {
   finally { revisionRequest = false; }
 }
 
-const sidebar = document.querySelector(".sidebar");
+const sidebar = document.querySelector(".sidebar nav");
 const groups = [...sidebar.querySelectorAll("details")];
 let viewingDevice = "";
 let resuming = true;
@@ -1950,6 +1766,15 @@ const desktopWindow = window.__TAURI_INTERNALS__;
 if (desktopWindow?.metadata?.currentWindow?.label === "web-player") {
   const windowControls = $("window-controls");
   windowControls.hidden = false;
+  const settings = $("settings");
+  settings.parentElement.hidden = false;
+  settings.onclick = async () => {
+    try {
+      await desktopWindow.invoke("plugin:player-settings|open_settings");
+    } catch (error) {
+      $("status").textContent = `无法打开设置 · ${error}`;
+    }
+  };
   for (const button of windowControls.querySelectorAll("[data-window-action]")) {
     button.addEventListener("click", () => {
       desktopWindow.invoke(`plugin:window|${button.dataset.windowAction}`).catch(console.error);
@@ -1961,7 +1786,6 @@ setupCollections();
 applyPlaybackPreferences();
 renderResourceControls();
 setInterval(refreshResourceVersion, 5000);
-$("sync").disabled = true;
 const savedSession = loadSession();
 resumeSession(savedSession).catch(() => {
   resuming = false;

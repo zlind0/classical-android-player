@@ -9,7 +9,7 @@ const legacyStateKey = "nostalgiaPod.player";
 const columns = [
   ["selected", "勾选", 48], ["discNumber", "碟号", 54], ["trackNumber", "#", 48], ["title", "曲名", 264],
   ["durationSec", "时间", 75], ["artist", "艺人", 140], ["album", "专辑", 154],
-  ["genre", "流派", 88], ["year", "年份", 76], ["rating", "评分", 86],
+  ["genre", "流派", 88], ["year", "年份", 76],
   ["playCount", "播放次数", 86], ["addedAt", "添加日期", 116],
 ];
 export const columnDefinitions = columns;
@@ -19,9 +19,11 @@ const record = (value) => value !== null && typeof value === "object" && !Array.
 const clamp = (value, min, max, fallback) =>
   Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
 
-export function decodeBackup(raw) {
-  if (!record(raw) || raw.version !== 1) throw new Error("无法识别的播放器备份");
-  const prefs = record(raw.prefs) ? raw.prefs : {};
+export function defaultPreferences() {
+  return decodePreferences({});
+}
+
+function decodePreferences(prefs) {
   const preferences = {
     albumCoverSize: clamp(prefs.albumCoverSize, albumCoverSize.min, albumCoverSize.max, albumCoverSize.default),
     volume: clamp(prefs.volume, 0, 1, 0.8),
@@ -41,11 +43,17 @@ export function decodeBackup(raw) {
     const width = prefs.widths?.[key];
     if (Number.isFinite(width)) preferences.widths[key] = clamp(width, 48, 900, 0);
   }
+  return preferences;
+}
+
+function decodeState(raw) {
+  if (!record(raw) || raw.version !== 1) throw new Error("无法识别的播放器状态");
+  const prefs = decodePreferences(record(raw.prefs) ? raw.prefs : {});
   const playlists = [];
   const ids = new Set();
   for (const list of Array.isArray(raw.playlists) ? raw.playlists : []) {
     if (!record(list) || typeof list.id !== "string" || !list.id || ids.has(list.id) ||
-        typeof list.name !== "string" || !list.name.trim()) throw new Error("备份中的歌单无效");
+        typeof list.name !== "string" || !list.name.trim()) throw new Error("保存的歌单无效");
     ids.add(list.id);
     const name = list.name.trim().slice(0, 100);
     if (list.smart) {
@@ -56,10 +64,10 @@ export function decodeBackup(raw) {
         genre: typeof rules.genre === "string" ? rules.genre.trim().slice(0, 100) : "",
       } });
     } else {
-      if (!Array.isArray(list.tracks)) throw new Error("备份中的曲目清单无效");
+      if (!Array.isArray(list.tracks)) throw new Error("保存的曲目清单无效");
       const tracks = list.tracks.map((ref) => {
         if (!record(ref) || typeof ref.device !== "string" || typeof ref.key !== "string" ||
-            typeof ref.title !== "string" || typeof ref.host !== "string") throw new Error("备份中的曲目引用无效");
+            typeof ref.title !== "string" || typeof ref.host !== "string") throw new Error("保存的曲目引用无效");
         return { device: ref.device, key: ref.key, title: ref.title, host: ref.host,
           artist: typeof ref.artist === "string" ? ref.artist : "",
           album: typeof ref.album === "string" ? ref.album : "" };
@@ -71,17 +79,16 @@ export function decodeBackup(raw) {
     .filter(([, value]) => record(value))
     .map(([key, value]) => [key, {
       plays: Math.floor(clamp(value.plays, 0, Number.MAX_SAFE_INTEGER, 0)),
-      rating: Math.round(clamp(value.rating, 0, 5, 0)),
     }]));
-  return { version: 1, prefs: preferences, playlists, stats };
+  return { version: 1, prefs, playlists, stats };
 }
 
 export function loadState() {
   let saved;
   try { saved = JSON.parse(localStorage.getItem(storageKey) ?? localStorage.getItem(legacyStateKey)); }
   catch { /* Use defaults when the stored data is unavailable. */ }
-  try { return decodeBackup(saved || { version: 1 }); }
-  catch { return decodeBackup({ version: 1 }); }
+  try { return decodeState(saved || { version: 1 }); }
+  catch { return decodeState({ version: 1 }); }
 }
 
 export function saveState(state) {
@@ -92,7 +99,7 @@ export function saveState(state) {
 const sessionKey = `${storageName}.player-session`;
 const legacySessionKey = "nostalgiaPod.player-session";
 const targets = new Set(["trackNumber", "discNumber", "title", "durationSec", "artist", "album",
-  "genre", "year", "rating", "playCount", "addedAt"]);
+  "genre", "year", "playCount", "addedAt"]);
 
 export function decodeSession(raw) {
   if (!record(raw)) return null;

@@ -12,7 +12,9 @@
   "app": {
     "windows": [
       {
-        "title": "iTunes",
+        "label": "main",
+        "create": false,
+        "title": "iTunes — 设置",
         "width": 1180,
         "height": 780,
         "minWidth": 900,

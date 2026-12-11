@@ -91,6 +91,7 @@ fn migrate_legacy_data_dir(data_dir: &std::path::Path) {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(web_player::settings_plugin())
         .setup(|app| {
             web_player::configure_voice(app.path().resource_dir().map_err(boxed_error)?);
             let data_dir = app.path().app_data_dir().map_err(boxed_error)?;
@@ -169,6 +170,7 @@ pub fn run() {
             );
             tauri::async_runtime::spawn(web_player::sync_lan_resources(http_state.clone()));
             tauri::async_runtime::spawn(http_server::serve(listener, http_state));
+            web_player::show_player(app.handle(), port)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
