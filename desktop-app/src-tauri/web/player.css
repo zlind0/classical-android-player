@@ -428,10 +428,10 @@ tbody tr[data-unavailable] { color: var(--muted); }
   pointer-events: none;
 }
 .toolbar-modes button[aria-pressed=true] svg { stroke: url(#toolbar-aqua); }
-.toolbar-modes .gel-highlight { stop-color: var(--gel-hi); }
-.toolbar-modes .gel-band { stop-color: var(--gel-band); }
-.toolbar-modes .gel-depth { stop-color: var(--gel-lo); }
-.toolbar-modes .gel-glow { stop-color: var(--gel-glow); }
+.toolbar-modes .gel-highlight { stop-color: #296bb1; }
+.toolbar-modes .gel-band { stop-color: #1b5198; }
+.toolbar-modes .gel-depth { stop-color: #173e7d; }
+.toolbar-modes .gel-glow { stop-color: #2864a8; }
 #repeat:not([data-mode=one]) .mode-once { display: none; }
 @media (max-width: 950px) {
   .toolbar-tools { grid-column: 1 / -1; }

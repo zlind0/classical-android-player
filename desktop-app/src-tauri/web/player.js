@@ -101,7 +101,12 @@ function cacheLibrary(snapshot, host) {
     }, device, host)));
   const tracks = new Map([...snapshot.music, ...snapshot.chapters].map((track) => [track.key, track]));
   const byId = new Map([...tracks.values()].map((track) => [track.id, track]));
-  deviceLibraries.set(device, { tracks, byId, host });
+  const albumCovers = new Map();
+  for (const track of snapshot.music) {
+    const album = trackAlbum(track);
+    if (track.hasArt && !albumCovers.has(album)) albumCovers.set(album, track);
+  }
+  deviceLibraries.set(device, { tracks, byId, host, albumCovers });
   return device;
 }
 
@@ -237,10 +242,15 @@ function compareAlbumTracks(first, second, pathFirst) {
     byStart || compareText(first.title, second.title) || compareText(fileName(first), fileName(second));
 }
 
+function coverUrl(track) {
+  if (!track?.hasArt) return "";
+  return mediaUrl("art", track.host, track.host ? track.mediaId || track.id : track.id);
+}
+
 function setCover(image, track) {
-  image.hidden = !track?.hasArt;
-  if (track?.hasArt) {
-    const url = mediaUrl("art", track.host, track.id);
+  const url = coverUrl(track);
+  image.hidden = !url;
+  if (url) {
     if (image.getAttribute("src") !== url) image.src = url;
   } else image.removeAttribute("src");
 }
@@ -1084,13 +1094,36 @@ function trackUrl(track) {
     : mediaUrl("music", track.host, track.mediaId || track.id);
 }
 
+function playbackArtwork(track) {
+  const albumCover = !track.audiobook && (track.albumId || track.album)
+    ? deviceLibraries.get(track.device)?.albumCovers.get(trackAlbum(track))
+    : null;
+  return [...new Set([coverUrl(track), coverUrl(albumCover)].filter(Boolean))];
+}
+
+function setPlaybackCover(image, track, artwork = track ? playbackArtwork(track) : []) {
+  const [first, alternate] = artwork;
+  const sources = track ? [first, alternate, defaultAlbumCover].filter(Boolean) : [];
+  image.onerror = () => {
+    sources.shift();
+    if (sources.length) image.src = sources[0];
+    else image.hidden = true;
+  };
+  image.hidden = !sources.length;
+  if (sources.length) {
+    if (image.getAttribute("src") !== sources[0]) image.src = sources[0];
+  } else {
+    image.removeAttribute("src");
+  }
+}
+
 function renderDetails() {
   const track = queue[playing]?.track;
   if (!track) return;
   translateLabel($("details-title"), track.title || "未命名曲目");
   trackByline($("details-artist"), track);
   queueTranslationRefresh();
-  setCover($("details-art"), track);
+  setPlaybackCover($("details-art"), track);
   const pairs = [["流派", track.genre], ["年份", track.year], ["时长", track.durationSec ? clock(track.durationSec) : ""],
     ["播放次数", trackValue(track, "playCount")], ["来源", track.host || "本机媒体库"]];
   const details = [];
@@ -1126,13 +1159,14 @@ function playAt(index, restored) {
   renderResourceControls();
   queueTranslationRefresh();
   $("now-info").disabled = false;
-  setCover($("now-art"), track);
+  const artwork = playbackArtwork(track);
+  setPlaybackCover($("now-art"), track, artwork);
   if ($("now-details").open) renderDetails();
   $("status").textContent = host || "本机媒体";
   if ("mediaSession" in navigator && typeof MediaMetadata !== "undefined") {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: track.title || "未命名曲目", artist: track.artist || "", album: track.album || "",
-      artwork: track.hasArt ? [{ src: mediaUrl("art", host, track.id) }] : [],
+      artwork: artwork.map((src) => ({ src })),
     });
   }
   markPlaying();
@@ -1375,7 +1409,7 @@ $("search").oninput = () => {
 };
 $("audiobook-filter").onchange = filter;
 $("genre").onchange = filter;
-for (const id of ["art", "now-art", "details-art"]) $(id).onerror = () => { $(id).hidden = true; };
+$("art").onerror = () => { $("art").hidden = true; };
 for (const [id, offset] of [["page-back", -1], ["page-forward", 1]]) {
   $(id).onclick = () => {
     page += offset;
@@ -1834,7 +1868,7 @@ async function resumeSession(saved) {
   $("now-info").disabled = true;
   translateLabel($("playing-title"), "nostalgiaPod");
   $("playing-artist").textContent = "从音乐库选择曲目";
-  setCover($("now-art"), null);
+  setPlaybackCover($("now-art"), null);
   renderResourceControls();
   progress();
   groups.forEach((group, index) => {
