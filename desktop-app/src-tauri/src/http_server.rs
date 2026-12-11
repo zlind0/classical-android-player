@@ -31,7 +31,6 @@ pub struct HttpState {
 
 pub fn build_router(state: HttpState) -> Router {
     Router::new()
-        .route("/", get(index))
         .route("/library/version", get(library_version))
         .route("/library/all", get(library_all))
         .route(
@@ -62,15 +61,8 @@ pub fn build_router(state: HttpState) -> Router {
                 .allow_methods(Any)
                 .allow_headers(Any),
         )
+        .merge(crate::web_player::routes())
         .with_state(state)
-}
-
-async fn index(State(state): State<HttpState>) -> Response {
-    let body = format!(
-        "Aurora Desktop · {} ({})\n\nGET /library/version\nGET /library/all\nGET /library/video/list?rootKey=&dir=\nGET /library/video/random?rootKey=&dir=&count=\nGET /media/music?id=\nGET /media/audiobook?path=\nGET /media/ebook?path=\nGET /media/video?path=[&transcode=]\nGET /media/songart?id=\nGET /media/cover?kind=ebook|audiobook&key=\n",
-        state.info.device_name, state.info.device_id
-    );
-    text_response(StatusCode::OK, body, "text/plain; charset=utf-8")
 }
 
 fn text_response(status: StatusCode, body: String, mime: &str) -> Response {

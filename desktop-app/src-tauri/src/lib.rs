@@ -19,6 +19,8 @@ mod relay_host;
 mod relay_pairing;
 mod scanner;
 mod util;
+mod web_player;
+mod peer_catalog;
 
 use models::{now_ms, ServerInfo};
 use std::path::PathBuf;
@@ -45,6 +47,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            web_player::configure_voice(app.path().resource_dir().map_err(boxed_error)?);
             let data_dir = app.path().app_data_dir().map_err(boxed_error)?;
             std::fs::create_dir_all(&data_dir).map_err(boxed_error)?;
             let cache_dir = data_dir.join("cache");
@@ -117,6 +120,7 @@ pub fn run() {
                 "[aurora] library host ready on http://0.0.0.0:{} (device {})",
                 info.port, info.device_id
             );
+            tauri::async_runtime::spawn(web_player::sync_lan_resources(http_state.clone()));
             tauri::async_runtime::spawn(http_server::serve(listener, http_state));
             Ok(())
         })
@@ -132,6 +136,7 @@ pub fn run() {
             commands::list_books_page,
             commands::library_stats,
             commands::get_server_info,
+            web_player::open_web_player,
             commands::relay_status,
             commands::relay_apply_settings,
             commands::relay_apply_bootstrap,

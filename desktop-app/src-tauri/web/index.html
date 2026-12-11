@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>nostalgiaPod</title>
+  <link rel="stylesheet" href="/player.css">
+  <script src="/player.js" type="module"></script>
+</head>
+<body>
+  <header class="toolbar">
+    <div class="transport" aria-label="播放控制">
+      <button id="previous" aria-label="上一首" title="上一首">⏮</button>
+      <button id="play" aria-label="播放" title="播放">▶</button>
+      <button id="next" aria-label="下一首" title="下一首">⏭</button>
+      <button id="shuffle" aria-label="随机播放" aria-pressed="false" title="随机播放">⤨</button>
+      <button id="repeat" title="循环播放">循环关闭</button>
+      <input id="volume" type="range" min="0" max="1" step="0.01" value="0.8" aria-label="音量">
+    </div>
+    <div class="now">
+      <button id="now-info" aria-controls="now-details" disabled>
+        <span id="now-cover" class="cover" aria-hidden="true">♫<img id="now-art" alt="" hidden></span>
+        <span class="now-text"><strong id="playing-title">nostalgiaPod</strong>
+        <span id="playing-artist">从音乐库选择曲目</span></span>
+      </button>
+      <div class="timeline">
+        <button id="elapsed" title="切换已播与剩余时间" aria-label="已播时间 0:00，切换剩余时间">0:00</button>
+        <input id="seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="播放进度" disabled>
+        <time id="duration">0:00</time>
+      </div>
+    </div>
+    <div class="toolbar-tools">
+      <div class="toolbar-modes" aria-label="翻译与讲解">
+        <button id="translation-toggle" type="button" aria-pressed="false">翻译</button>
+        <select id="intro-mode" aria-label="讲解模式">
+          <option value="off">讲解：关闭</option>
+          <option value="once">讲解：单次</option>
+          <option value="always">讲解：常开</option>
+        </select>
+      </div>
+      <input id="search" type="search" placeholder="搜索曲名、艺人或专辑" aria-label="搜索音乐">
+    </div>
+  </header>
+  <div class="workspace">
+    <aside class="sidebar">
+      <nav aria-label="媒体库">
+        <details open>
+          <summary>曲库</summary>
+          <button id="local" class="source" aria-current="true">本机媒体库</button>
+          <div id="library-views">
+            <button class="source" data-library-view="songs">音乐</button>
+            <button class="source" data-library-view="albums">专辑</button>
+            <button class="source" data-library-view="artists" aria-current="true">艺人</button>
+            <button class="source" data-library-view="genres">流派</button>
+            <button class="source" data-library-view="recent">最近添加</button>
+          </div>
+        </details>
+        <details open>
+          <summary>播放列表</summary>
+          <div class="playlist-actions">
+            <button id="new-playlist" title="新建歌单">＋ 歌单</button>
+            <button id="new-smart" title="新建智能歌单">智能</button>
+          </div>
+          <div id="playlists"></div>
+        </details>
+        <details open>
+          <summary>局域网</summary>
+          <div id="peers"></div>
+          <form id="connect">
+            <label for="address">媒体库地址</label>
+            <div class="address-entry">
+              <input id="address" placeholder="IP:端口" required>
+              <button type="submit">连接</button>
+            </div>
+          </form>
+        </details>
+      </nav>
+      <button id="resources">翻译与讲解</button>
+      <button id="settings">设置</button>
+    </aside>
+    <main>
+      <div class="library-bar">
+        <button id="browse-back" hidden>‹ 返回专辑</button>
+        <label id="genre-label" hidden>流派<select id="genre"></select></label>
+        <select id="audiobook-filter" aria-label="筛选有声书" hidden></select>
+        <div id="book-filters" hidden>
+          <label>书库<select id="book-root"></select></label>
+          <button id="random-books">随机选书</button>
+        </div>
+        <nav class="media-tabs" aria-label="媒体类型">
+          <button id="show-music" aria-current="true">音乐</button>
+          <button id="show-audiobooks">有声书</button>
+          <button id="show-books">图书</button>
+        </nav>
+        <div id="table-actions" hidden>
+          <select id="add-to-playlist" aria-label="将勾选曲目加入歌单" disabled></select>
+          <button id="remove-tracks" hidden disabled>移出歌单</button>
+          <button id="restore-album-order" hidden>专辑顺序</button>
+          <button id="column-settings" popovertarget="column-menu">列设置</button>
+        </div>
+        <button id="refresh">刷新</button>
+        <div id="column-menu" popover aria-label="曲目表列设置"></div>
+      </div>
+      <div id="music-collection" class="collection" hidden>
+        <section id="album-info" class="album-info" hidden>
+          <div class="cover"><span aria-hidden="true">♫</span><img id="art" alt=""></div>
+          <h2 id="album-title"></h2>
+          <p id="album-artist"></p>
+        </section>
+        <div class="table-view" tabindex="0" role="region" aria-labelledby="track-caption">
+          <table>
+            <caption id="track-caption" class="sr-only">音乐曲目</caption>
+            <colgroup id="track-columns"></colgroup>
+            <thead><tr id="track-headers"></tr></thead>
+            <tbody id="tracks"></tbody>
+          </table>
+          <p id="empty" hidden>没有找到曲目</p>
+        </div>
+      </div>
+      <div id="browse-collection" class="browse-collection" hidden></div>
+      <div id="book-collection" class="book-collection" hidden></div>
+    </main>
+  </div>
+  <footer>
+    <span id="status" role="status"></span>
+    <div id="pages" hidden aria-label="曲目分页">
+      <button id="page-back" aria-label="上一页">‹</button>
+      <span id="page-label"></span>
+      <button id="page-forward" aria-label="下一页">›</button>
+    </div>
+    <span id="summary"></span>
+  </footer>
+  <dialog id="now-details" aria-labelledby="track-details-title">
+    <div class="dialog-title">
+      <h2 id="track-details-title">正在播放</h2>
+      <form method="dialog"><button>关闭</button></form>
+    </div>
+    <div class="track-details">
+      <div class="cover"><span aria-hidden="true">♫</span><img id="details-art" alt="" hidden></div>
+      <div><h3 id="details-title"></h3><p id="details-artist"></p><dl id="details-meta"></dl></div>
+    </div>
+  </dialog>
+  <dialog id="playlist-editor" aria-labelledby="playlist-editor-title">
+    <div class="dialog-title"><h2 id="playlist-editor-title">新建歌单</h2></div>
+    <form id="playlist-form">
+      <label>名称 <input id="playlist-name" maxlength="100" required></label>
+      <fieldset id="playlist-rules" hidden>
+        <legend>匹配全部规则</legend>
+        <label>播放次数大于 <input id="rule-plays" type="number" min="0" step="1" placeholder="任意"></label>
+        <label>年份等于 <input id="rule-year" type="number" min="1" max="9999" step="1" placeholder="任意"></label>
+        <label>流派等于 <input id="rule-genre" maxlength="100" placeholder="任意"></label>
+      </fieldset>
+      <div class="resource-actions">
+        <button type="submit">保存</button>
+        <button type="button" id="dismiss-playlist">取消</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="settings-panel" aria-labelledby="settings-title">
+    <div class="dialog-title">
+      <h2 id="settings-title">设置</h2>
+      <form method="dialog"><button>关闭</button></form>
+    </div>
+    <section>
+      <h3>备份</h3>
+      <p>包含本浏览器的歌单、播放次数、评分、播放选项和列设置。</p>
+      <div class="resource-actions">
+        <button id="backup-export">导出备份</button>
+        <button id="backup-choose">恢复备份</button>
+        <input type="file" id="backup-import" accept=".json,application/json" hidden>
+      </div>
+      <p id="backup-status" role="status"></p>
+    </section>
+  </dialog>
+  <dialog id="resource-panel" aria-labelledby="resource-title">
+    <div class="dialog-title">
+      <h2 id="resource-title">翻译与讲解</h2>
+      <form method="dialog"><button aria-label="关闭">关闭</button></form>
+    </div>
+    <form id="generate">
+      <label>资源类型 <select id="kind"><option value="intro">曲目讲解</option><option value="translation">文本翻译</option></select></label>
+      <label id="detail-label">讲解篇幅 <select id="detail"><option value="brief">简要</option><option value="detailed">详细</option></select></label>
+      <label id="language-label">目标语言 <input id="language" value="简体中文" required maxlength="35"></label>
+      <label>曲名或原文 <textarea id="resource-text" rows="3" maxlength="4000" required></textarea></label>
+      <div class="resource-actions">
+        <button type="submit">查找或生成</button>
+        <button id="sync" type="button">从当前媒体库同步</button>
+      </div>
+    </form>
+    <p id="resource-status" role="status"></p>
+    <div id="resource-result"></div>
+    <button id="speak" hidden>晓晓朗读</button>
+    <audio id="narration" controls hidden></audio>
+  </dialog>
+  <audio id="audio" preload="metadata"></audio>
+  <audio id="auto-narration" preload="none"></audio>
+</body>
+</html>

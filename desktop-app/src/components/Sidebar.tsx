@@ -159,8 +159,8 @@ export function Sidebar({
       <div className="sidebar-footer">
         <div className="server-line">
           <ServerIcon width={15} height={15} />
-          <span>局域网服务端口</span>
-          <strong>{info ? info.port : "…"}</strong>
+          <span>网页播放器</span>
+          <strong className="mono" title={info?.lanUrl}>{info?.lanUrl.replace("http://", "") ?? "…"}</strong>
         </div>
         <div className="server-line muted">
           <span>设备</span>

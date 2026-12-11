@@ -509,8 +509,8 @@ fn write_music_batch(
         "INSERT INTO tracks(
             root_id, path, rel_path, file_name, title, artist, album, album_artist, genre, year,
             duration_sec, track_no, disc_no, size, mtime, from_video, has_art, art_key, sort_path, scan_token,
-            start_ms, end_ms, media_id, cue_path, cue_mtime
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)
+            start_ms, end_ms, media_id, cue_path, cue_mtime, added_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?20)
          ON CONFLICT(root_id, path, start_ms) DO UPDATE SET
             rel_path = excluded.rel_path,
             file_name = excluded.file_name,

@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS tracks (
     media_id     TEXT NOT NULL DEFAULT '',
     cue_path     TEXT NOT NULL DEFAULT '',
     cue_mtime    INTEGER NOT NULL DEFAULT 0,
+    added_at     INTEGER NOT NULL DEFAULT 0,
     UNIQUE (root_id, path, start_ms)
 );
 CREATE INDEX IF NOT EXISTS idx_tracks_root ON tracks(root_id);
@@ -196,6 +197,15 @@ impl Db {
              PRAGMA cache_size=-16000;",
         )?;
         migrate(&conn)?;
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS player_resources (
+                kind TEXT NOT NULL,
+                lang TEXT NOT NULL,
+                identity TEXT NOT NULL,
+                entry TEXT NOT NULL,
+                PRIMARY KEY(kind, lang, identity)
+            );"
+        )?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -430,6 +440,22 @@ fn migrate(conn: &Connection) -> Result<()> {
         )?;
         conn.pragma_update(None, "user_version", 8)?;
     }
+    if version < 9 {
+        let tx = conn.unchecked_transaction()?;
+        let has_column: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('tracks') WHERE name = 'added_at')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !has_column {
+            tx.execute_batch(
+                "ALTER TABLE tracks ADD COLUMN added_at INTEGER NOT NULL DEFAULT 0;
+                 UPDATE tracks SET added_at = COALESCE((SELECT created_at FROM roots WHERE id = tracks.root_id), 0);",
+            )?;
+        }
+        tx.pragma_update(None, "user_version", 9)?;
+        tx.commit()?;
+    }
     Ok(())
 }
 
@@ -529,7 +555,8 @@ fn content_signature(conn: &Connection) -> Result<String> {
 
     let mut stmt = conn.prepare(
         "SELECT id, title, artist, album, path, duration_sec, track_no, disc_no,
-                from_video, has_art, size, mtime, start_ms, end_ms, media_id, COALESCE(art_key, '')
+                from_video, has_art, size, mtime, start_ms, end_ms, media_id, COALESCE(art_key, ''),
+                genre, year, added_at
          FROM tracks ORDER BY id",
     )?;
     let mut rows = stmt.query([])?;
@@ -550,6 +577,9 @@ fn content_signature(conn: &Connection) -> Result<String> {
         feed_i64(&mut hasher, row.get(13)?);
         feed_str(&mut hasher, &row.get::<_, String>(14)?);
         feed_str(&mut hasher, &row.get::<_, String>(15)?);
+        feed_str(&mut hasher, &row.get::<_, String>(16)?);
+        feed_i64(&mut hasher, row.get(17)?);
+        feed_i64(&mut hasher, row.get(18)?);
     }
     drop(rows);
     drop(stmt);
@@ -974,7 +1004,7 @@ pub fn load_tracks(conn: &Connection) -> Result<(bool, Vec<TrackDto>)> {
     let sql = format!(
         "SELECT t.id, t.title, t.artist, t.album, t.duration_sec, t.track_no, t.disc_no,
                 t.has_art, t.path, t.file_name, t.size, t.from_video, t.root_id,
-                t.start_ms, t.end_ms, t.media_id, t.art_key
+                t.start_ms, t.end_ms, t.media_id, t.art_key, t.genre, t.year, t.added_at
          FROM tracks t JOIN roots r ON r.id = t.root_id
          ORDER BY {order}"
     );
@@ -1022,6 +1052,9 @@ pub fn load_tracks(conn: &Connection) -> Result<(bool, Vec<TrackDto>)> {
             start_ms: row.get(13)?,
             end_ms: row.get(14)?,
             media_id,
+            genre: row.get(17)?,
+            year: row.get(18)?,
+            added_at: row.get(19)?,
         });
     }
     Ok((path_order, out))
@@ -1352,6 +1385,9 @@ pub fn wire_snapshot(
             start_ms: t.start_ms,
             end_ms: t.end_ms,
             media_id: t.media_id,
+            genre: t.genre,
+            year: t.year,
+            added_at: t.added_at,
         })
         .collect();
 

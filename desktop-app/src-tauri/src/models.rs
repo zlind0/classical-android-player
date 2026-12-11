@@ -108,6 +108,12 @@ pub struct TrackDto {
     pub end_ms: i64,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub media_id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub genre: String,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub year: i64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub added_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -234,6 +240,12 @@ pub struct WireTrack {
     pub end_ms: i64,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub media_id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub genre: String,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub year: i64,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub added_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]

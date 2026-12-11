@@ -468,6 +468,9 @@ export default function App() {
           </nav>
 
           <div className="topbar-right">
+            <button className="btn ghost small" onClick={() => api.openWebPlayer().catch((err) => setError(String(err)))}>
+              <MusicIcon width={15} height={15} /> 网页播放器
+            </button>
             {scanning && (
               <span className="scan-status">
                 <span className="spinner" />

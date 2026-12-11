@@ -26,6 +26,9 @@
   },
   "bundle": {
     "active": true,
+    "resources": {
+      "../../app/src/main/assets/msvoice/zh-CN-XiaoxiaoNeural/": "voice/zh-CN-XiaoxiaoNeural/"
+    },
     "targets": "all",
     "icon": [
       "icons/32x32.png",

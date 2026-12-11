@@ -192,6 +192,7 @@ pub fn get_server_info(state: State<'_, AppState>) -> serde_json::Value {
         "deviceName": info.device_name.clone(),
         "port": info.port,
         "baseUrl": format!("http://127.0.0.1:{}", info.port),
+        "lanUrl": format!("http://{}:{}", crate::discovery::local_ipv4(), info.port),
         "startedAt": info.started_at,
     })
 }

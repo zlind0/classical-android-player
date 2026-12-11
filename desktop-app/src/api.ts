@@ -122,6 +122,7 @@ export interface ServerInfo {
   deviceName: string;
   port: number;
   baseUrl: string;
+  lanUrl: string;
   startedAt: number;
 }
 
@@ -314,6 +315,7 @@ export interface BookPage {
 }
 
 export const api = {
+  openWebPlayer: () => invoke<void>("open_web_player"),
   getServerInfo: () => invoke<ServerInfo>("get_server_info"),
   listRoots: () => invoke<RootInfo[]>("list_roots"),
   addRoot: (
