@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { formatDuration } from "../api";
 import type { PlayItem } from "../player";
 import { Cover } from "./Cover";
+import { storageKey } from "../branding";
 import { NextIcon, PauseIcon, PlayIcon, PrevIcon, VolumeIcon } from "./Icons";
 
 interface PlayerBarProps {
@@ -20,7 +21,7 @@ export function PlayerBar({ item, baseUrl, hasPrev, hasNext, onPrev, onNext }: P
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [volume, setVolume] = useState(() => {
-    const stored = Number(localStorage.getItem("aurora.volume"));
+    const stored = Number(localStorage.getItem(storageKey("volume")));
     return Number.isFinite(stored) && stored > 0 ? Math.min(1, stored) : 0.9;
   });
   const [error, setError] = useState<string | null>(null);
@@ -47,7 +48,7 @@ export function PlayerBar({ item, baseUrl, hasPrev, hasNext, onPrev, onNext }: P
 
   useEffect(() => {
     if (audioRef.current) audioRef.current.volume = volume;
-    localStorage.setItem("aurora.volume", String(volume));
+    localStorage.setItem(storageKey("volume"), String(volume));
   }, [volume]);
 
   const toggle = () => {

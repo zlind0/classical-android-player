@@ -164,50 +164,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
-name = "aurora-desktop"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "axum",
- "base64 0.22.1",
- "boa_engine",
- "ego-tree",
- "encoding_rs",
- "flate2",
- "image",
- "lofty",
- "mdns-sd",
- "pod-relay-agent",
- "pod-relay-protocol",
- "pod-relay-server",
- "qrcode",
- "rand",
- "ravif",
- "rayon",
- "regex",
- "reqwest",
- "rgb",
- "rusqlite",
- "scraper",
- "serde",
- "serde_json",
- "sha1",
- "sha2",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tokio",
- "tokio-util",
- "tower",
- "tower-http",
- "uuid",
- "walkdir",
- "zip",
- "zstd",
-]
-
-[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2428,6 +2384,50 @@ name = "itoa"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
+
+[[package]]
+name = "itunes"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "axum",
+ "base64 0.22.1",
+ "boa_engine",
+ "ego-tree",
+ "encoding_rs",
+ "flate2",
+ "image",
+ "lofty",
+ "mdns-sd",
+ "pod-relay-agent",
+ "pod-relay-protocol",
+ "pod-relay-server",
+ "qrcode",
+ "rand",
+ "ravif",
+ "rayon",
+ "regex",
+ "reqwest",
+ "rgb",
+ "rusqlite",
+ "scraper",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tokio",
+ "tokio-util",
+ "tower",
+ "tower-http",
+ "uuid",
+ "walkdir",
+ "zip",
+ "zstd",
+]
 
 [[package]]
 name = "javascriptcore-rs"

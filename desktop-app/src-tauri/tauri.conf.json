@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Aurora Desktop",
+  "productName": "iTunes",
   "version": "0.1.0",
-  "identifier": "com.aurora.desktop",
+  "identifier": "com.itunes",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Aurora Desktop",
+        "title": "iTunes",
         "width": 1180,
         "height": 780,
         "minWidth": 900,
@@ -38,7 +38,7 @@
       "icons/icon.ico"
     ],
     "category": "Music",
-    "shortDescription": "Aurora LAN library host",
-    "longDescription": "Share music, audiobooks and ebooks over the local network using the Aurora library protocol."
+    "shortDescription": "iTunes LAN library host",
+    "longDescription": "Share music, audiobooks and ebooks over the local network using the iTunes library protocol."
   }
 }

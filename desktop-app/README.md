@@ -1,9 +1,9 @@
-# Aurora Desktop
+# iTunes
 
-Aurora 局域网资料库共享协议的桌面提供端（Windows / macOS / Linux）。
+iTunes 局域网资料库共享协议的桌面提供端（Windows / macOS / Linux）。
 
 用 Tauri 2（Rust + React）实现。把本机文件夹添加为共享目录后，扫描结果存入本地 SQLite，
-并通过局域网 HTTP 暴露给 Aurora 手机端浏览 / 播放。协议细节见仓库根目录的
+并通过局域网 HTTP 暴露给 iTunes 手机端浏览 / 播放。协议细节见仓库根目录的
 [`remote_database.md`](../remote_database.md)。
 
 ## 功能
@@ -132,9 +132,9 @@ npm run tauri:build        # 生成当前平台安装包
 
 数据库位于 Tauri 的 app data 目录：
 
-- macOS：`~/Library/Application Support/com.aurora.desktop/library.db`
-- Windows：`%APPDATA%\com.aurora.desktop\library.db`
-- Linux：`~/.local/share/com.aurora.desktop/library.db`
+- macOS：`~/Library/Application Support/com.itunes/library.db`
+- Windows：`%APPDATA%\com.itunes\library.db`
+- Linux：`~/.local/share/com.itunes/library.db`
 
 同目录下的 `cache/audio/` 保存从视频提取出来的 m4a 音轨缓存。
 

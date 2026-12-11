@@ -1,4 +1,5 @@
 use crate::models::ServerInfo;
+use crate::APP_NAME;
 use mdns_sd::{ServiceDaemon, ServiceInfo as MdnsServiceInfo};
 use serde_json::json;
 use std::collections::HashMap;
@@ -43,7 +44,7 @@ pub(crate) fn local_ipv4() -> String {
 fn host_name() -> String {
     let host = std::env::var("HOSTNAME")
         .or_else(|_| std::env::var("COMPUTERNAME"))
-        .unwrap_or_else(|_| "aurora-desktop".to_string());
+        .unwrap_or_else(|_| APP_NAME.to_lowercase());
     let host: String = host
         .chars()
         .map(|c| {
@@ -60,7 +61,7 @@ fn host_name() -> String {
 fn start_mdns(info: &ServerInfo) -> Option<ServiceDaemon> {
     let daemon = ServiceDaemon::new().ok()?;
     let short: String = info.device_id.chars().take(6).collect();
-    let instance = format!("Aurora-{short}");
+    let instance = format!("{APP_NAME}-{short}");
     let properties: HashMap<String, String> = HashMap::from([
         ("v".to_string(), "1".to_string()),
         ("id".to_string(), info.device_id.clone()),
@@ -79,7 +80,7 @@ fn start_mdns(info: &ServerInfo) -> Option<ServiceDaemon> {
     .enable_addr_auto();
 
     if let Err(err) = daemon.register(service) {
-        eprintln!("[aurora] mDNS registration failed: {err}");
+        eprintln!("[{APP_NAME}] mDNS registration failed: {err}");
         return None;
     }
     Some(daemon)
@@ -91,13 +92,13 @@ fn start_udp(info: &ServerInfo, stop: Arc<AtomicBool>) {
     let port = info.port;
 
     std::thread::Builder::new()
-        .name("aurora-udp-offer".into())
+        .name(format!("{}-udp-offer", APP_NAME.to_lowercase()))
         .spawn(move || {
             let socket = match UdpSocket::bind(("0.0.0.0", DISCOVERY_PORT)) {
                 Ok(socket) => socket,
                 Err(err) => {
                     eprintln!(
-                        "[aurora] UDP :{DISCOVERY_PORT} unavailable, discovery is mDNS-only: {err}"
+                        "[{APP_NAME}] UDP :{DISCOVERY_PORT} unavailable, discovery is mDNS-only: {err}"
                     );
                     return;
                 }
@@ -137,7 +138,7 @@ fn start_udp(info: &ServerInfo, stop: Arc<AtomicBool>) {
                         if err.kind() == std::io::ErrorKind::WouldBlock
                             || err.kind() == std::io::ErrorKind::TimedOut => {}
                     Err(err) => {
-                        eprintln!("[aurora] UDP receive error: {err}");
+                        eprintln!("[{APP_NAME}] UDP receive error: {err}");
                     }
                 }
 

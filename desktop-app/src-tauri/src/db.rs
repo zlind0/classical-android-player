@@ -1,5 +1,6 @@
 use crate::models::*;
 use crate::util::{self, sha1_hex};
+use crate::APP_NAME;
 use anyhow::{anyhow, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::{Path, PathBuf};
@@ -488,12 +489,8 @@ pub fn meta_delete(conn: &Connection, key: &str) -> Result<()> {
 fn default_device_name(device_id: &str) -> String {
     let host = std::env::var("HOSTNAME")
         .or_else(|_| std::env::var("COMPUTERNAME"))
-        .unwrap_or_else(|_| "Aurora Desktop".to_string());
-    let host = host
-        .split('.')
-        .next()
-        .unwrap_or("Aurora Desktop")
-        .to_string();
+        .unwrap_or_else(|_| APP_NAME.to_string());
+    let host = host.split('.').next().unwrap_or(APP_NAME).to_string();
     let suffix: String = device_id.chars().take(4).collect::<String>().to_uppercase();
     format!("{host} · {suffix}")
 }

@@ -1,4 +1,5 @@
 use crate::db::{self, Db};
+use crate::APP_NAME;
 use crate::ebook_feed::{FeedChapterView, FeedResume, FeedService};
 use crate::media;
 use crate::meta;
@@ -1087,13 +1088,13 @@ pub async fn serve(listener: std::net::TcpListener, state: HttpState) {
     let listener = match tokio::net::TcpListener::from_std(listener) {
         Ok(listener) => listener,
         Err(err) => {
-            eprintln!("[aurora] failed to start HTTP listener: {err}");
+            eprintln!("[{APP_NAME}] failed to start HTTP listener: {err}");
             return;
         }
     };
     let app = build_router(state);
     if let Err(err) = axum::serve(listener, app).await {
-        eprintln!("[aurora] HTTP server stopped: {err}");
+        eprintln!("[{APP_NAME}] HTTP server stopped: {err}");
     }
 }
 
@@ -1156,7 +1157,7 @@ mod tests {
         use std::sync::Arc;
         use tower::ServiceExt;
 
-        let dir = std::env::temp_dir().join(format!("aurora_http_arch_{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("{}_http_arch_{}", APP_NAME.to_lowercase(), uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let db = Arc::new(crate::db::Db::open(&dir.join("library.db")).unwrap());
         let archive_path = dir.join("test_001.podbooks.db");

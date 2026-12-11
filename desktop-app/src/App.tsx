@@ -34,14 +34,15 @@ import { RelayPanel } from "./components/RelayPanel";
 import { PlayerBar } from "./components/Player";
 import { Sidebar } from "./components/Sidebar";
 import { currentItem, type PlayItem, type PlayerState } from "./player";
+import { storageKey } from "./branding";
 
 const loadTab = (): Tab => {
-  const stored = localStorage.getItem("aurora.tab");
+  const stored = localStorage.getItem(storageKey("tab"));
   return stored === "audiobooks" || stored === "books" ? stored : "music";
 };
 
 const loadRoot = (): number | null => {
-  const stored = localStorage.getItem("aurora.rootFilter");
+  const stored = localStorage.getItem(storageKey("rootFilter"));
   if (!stored) return null;
   const value = Number(stored);
   return Number.isFinite(value) ? value : null;
@@ -80,7 +81,7 @@ export default function App() {
   const [restoreBusy, setRestoreBusy] = useState(false);
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const [restoreSha, setRestoreSha] = useState<boolean>(
-    () => localStorage.getItem("aurora.archiveComputeSha") === "1",
+    () => localStorage.getItem(storageKey("archiveComputeSha")) === "1",
   );
 
   const [player, setPlayer] = useState<PlayerState | null>(null);
@@ -119,13 +120,13 @@ export default function App() {
   }, [refresh]);
 
   useEffect(() => {
-    localStorage.setItem("aurora.tab", tab);
+    localStorage.setItem(storageKey("tab"), tab);
   }, [tab]);
   useEffect(() => {
-    localStorage.setItem("aurora.rootFilter", rootFilter === null ? "" : String(rootFilter));
+    localStorage.setItem(storageKey("rootFilter"), rootFilter === null ? "" : String(rootFilter));
   }, [rootFilter]);
   useEffect(() => {
-    localStorage.setItem("aurora.archiveComputeSha", restoreSha ? "1" : "0");
+    localStorage.setItem(storageKey("archiveComputeSha"), restoreSha ? "1" : "0");
   }, [restoreSha]);
 
   useEffect(() => {
@@ -379,10 +380,10 @@ export default function App() {
         directory: true,
         multiple: false,
         title: "选择存放 .podbooks.db 压缩分片的目录",
-        defaultPath: localStorage.getItem("aurora.archiveRestoreDir") ?? undefined,
+        defaultPath: localStorage.getItem(storageKey("archiveRestoreDir")) ?? undefined,
       });
       if (typeof selected !== "string") return;
-      localStorage.setItem("aurora.archiveRestoreDir", selected);
+      localStorage.setItem(storageKey("archiveRestoreDir"), selected);
       const libraries = await api.previewEbookArchiveDir(selected);
       setRestorePreview({ dir: selected, libraries });
     } catch (err) {

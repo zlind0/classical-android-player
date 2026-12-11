@@ -1,4 +1,5 @@
 use crate::http_server::HttpState;
+use crate::APP_NAME;
 use axum::{
     body::Body,
     extract::{Path, Query, State},
@@ -77,7 +78,7 @@ pub async fn open_web_player(
         PLAYER_WINDOW,
         tauri::WebviewUrl::External(url.parse().map_err(|_| "Invalid player URL")?),
     )
-    .title("nostalgiaPod")
+    .title(APP_NAME)
     .decorations(false)
     .inner_size(1220., 790.)
     .min_inner_size(670., 440.)

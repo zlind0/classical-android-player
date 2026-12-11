@@ -1239,7 +1239,10 @@ mod tests {
         pdb.extend_from_slice(html);
         pdb.extend_from_slice(&png);
 
-        let dir = std::env::temp_dir().join("aurora_mobi_test");
+        let dir = std::env::temp_dir().join(format!(
+            "{}_mobi_test",
+            crate::APP_NAME.to_lowercase()
+        ));
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join("sample.mobi");
         std::fs::write(&path, &pdb).unwrap();

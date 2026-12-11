@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import { storageKey } from "../branding";
 
 interface FeedRulesPanelProps {
   onClose: () => void;
   onToast: (message: string) => void;
 }
 
-const DRAFT_KEY = "aurora.feedRulesDraft";
+const DRAFT_KEY = storageKey("feedRulesDraft");
 
 /// Settings page for the JavaScript that decides whether a random position is
 /// interesting.  The draft is kept locally so closing the panel does not throw

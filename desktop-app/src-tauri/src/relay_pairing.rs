@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 use tokio::sync::mpsc;
 
+use crate::APP_NAME;
+
 #[derive(Debug, Clone, Default)]
 pub struct PairContext {
     pub relay_addr: String,
@@ -154,12 +156,12 @@ impl PairingState {
             return Err(anyhow!("局域网地址尚未就绪"));
         }
         let label = if label.trim().is_empty() {
-            "Aurora 手机".to_string()
+            format!("{} 手机", APP_NAME)
         } else {
             label.trim().to_string()
         };
         let (cert_pem, key_pem, fingerprint) =
-            pod_relay_server::cert::generate_pem(&format!("aurora-{}", random_token()))?;
+            pod_relay_server::cert::generate_pem(&format!("{}-{}", APP_NAME.to_lowercase(), random_token()))?;
         let token = random_token();
         let expires_at = now_ms() + 10 * 60 * 1000;
         let client_id = random_client_id();
@@ -206,12 +208,12 @@ impl PairingState {
             return Err(anyhow!("中继尚未配置完成"));
         }
         let label = if label.trim().is_empty() {
-            "Aurora 手机".to_string()
+            format!("{} 手机", APP_NAME)
         } else {
             label.trim().to_string()
         };
         let (cert_pem, key_pem, fingerprint) =
-            pod_relay_server::cert::generate_pem(&format!("aurora-{}", random_token()))?;
+            pod_relay_server::cert::generate_pem(&format!("{}-{}", APP_NAME.to_lowercase(), random_token()))?;
         let ttl = ttl_seconds.clamp(60, 7 * 24 * 60 * 60);
         let expires_at = now_ms() + ttl as i64 * 1000;
         let bundle = RemoteBundle {

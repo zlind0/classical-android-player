@@ -1,14 +1,20 @@
 [package]
-name = "aurora-desktop"
+name = "itunes"
 version = "0.1.0"
-description = "Aurora LAN library host for desktop"
-authors = ["Aurora"]
+description = "iTunes LAN library host for desktop"
+authors = ["iTunes"]
 edition = "2021"
 rust-version = "1.85"
 
 [lib]
-name = "aurora_desktop_lib"
+name = "itunes"
 crate-type = ["staticlib", "cdylib", "rlib"]
+
+# The macOS Dock and menu bar show the executable name in dev builds, so the
+# binary itself has to carry the product name with its capital T.
+[[bin]]
+name = "iTunes"
+path = "src/main.rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

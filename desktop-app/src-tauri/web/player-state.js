@@ -1,4 +1,11 @@
-const storageKey = "nostalgiaPod.player";
+/// Single source of truth for the product name inside the web player bundle.
+export const appName = "iTunes";
+
+const storageName = appName.toLowerCase();
+const storageKey = `${storageName}.player`;
+// Keys written before the rename; read as a fallback so saved preferences
+// survive the name change.
+const legacyStateKey = "nostalgiaPod.player";
 const columns = [
   ["selected", "勾选", 48], ["discNumber", "碟号", 54], ["trackNumber", "#", 48], ["title", "曲名", 264],
   ["durationSec", "时间", 75], ["artist", "艺人", 140], ["album", "专辑", 154],
@@ -71,7 +78,7 @@ export function decodeBackup(raw) {
 
 export function loadState() {
   let saved;
-  try { saved = JSON.parse(localStorage.getItem(storageKey)); }
+  try { saved = JSON.parse(localStorage.getItem(storageKey) ?? localStorage.getItem(legacyStateKey)); }
   catch { /* Use defaults when the stored data is unavailable. */ }
   try { return decodeBackup(saved || { version: 1 }); }
   catch { return decodeBackup({ version: 1 }); }
@@ -82,7 +89,8 @@ export function saveState(state) {
 }
 
 
-const sessionKey = "nostalgiaPod.player-session";
+const sessionKey = `${storageName}.player-session`;
+const legacySessionKey = "nostalgiaPod.player-session";
 const targets = new Set(["trackNumber", "discNumber", "title", "durationSec", "artist", "album",
   "genre", "year", "rating", "playCount", "addedAt"]);
 
@@ -114,7 +122,7 @@ export function decodeSession(raw) {
 }
 
 export function loadSession() {
-  try { return decodeSession(JSON.parse(localStorage.getItem(sessionKey))); }
+  try { return decodeSession(JSON.parse(localStorage.getItem(sessionKey) ?? localStorage.getItem(legacySessionKey))); }
   catch { return null; }
 }
 

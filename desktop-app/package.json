@@ -1,9 +1,9 @@
 {
-  "name": "aurora-desktop",
+  "name": "itunes",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Aurora LAN library host for desktop (Windows / macOS / Linux)",
+  "description": "iTunes LAN library host for desktop (Windows / macOS / Linux)",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

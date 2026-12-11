@@ -10,6 +10,7 @@ import {
   type RootInfo,
 } from "../api";
 import { Cover } from "./Cover";
+import { storageKey } from "../branding";
 import { ArchiveErrorsDialog } from "./ArchiveErrorsDialog";
 import { SearchIcon } from "./Icons";
 
@@ -41,9 +42,9 @@ const PHASE_LABELS: Record<string, string> = {
   finalizing: "封装分片",
 };
 
-const OUTPUT_DIR_KEY = "aurora.archiveOutputDir";
-const SHARD_SIZE_KEY = "aurora.archiveShardSizeMb";
-const PAGE_SIZE_KEY = "aurora.bookPageSize";
+const OUTPUT_DIR_KEY = storageKey("archiveOutputDir");
+const SHARD_SIZE_KEY = storageKey("archiveShardSizeMb");
+const PAGE_SIZE_KEY = storageKey("bookPageSize");
 
 const loadNumber = (key: string, fallback: number) => {
   const raw = localStorage.getItem(key);

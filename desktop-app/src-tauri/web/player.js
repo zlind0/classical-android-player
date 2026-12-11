@@ -1,4 +1,6 @@
-import { albumCoverSize, columnDefinitions, decodeBackup, decodeSession, loadSession, loadState, saveSession, saveState } from "./player-state.js";
+import { albumCoverSize, appName, columnDefinitions, decodeBackup, decodeSession, loadSession, loadState, saveSession, saveState } from "./player-state.js";
+
+document.title = appName;
 
 const $ = (id) => document.getElementById(id);
 const audio = $("audio");
@@ -463,7 +465,7 @@ function render() {
         drag.ondragstart = (event) => {
           dragging = selection.has(track.key) ? [...selection.values()] : [track];
           event.dataTransfer.effectAllowed = "copy";
-          event.dataTransfer.setData("application/x-nostalgiapod-tracks", "tracks");
+          event.dataTransfer.setData(`application/x-${appName.toLowerCase()}-tracks`, "tracks");
         };
         drag.ondragend = clearDrag;
         cell.append(drag, button);
@@ -895,7 +897,7 @@ function setupCollections() {
   };
   $("settings").onclick = () => { $("backup-status").textContent = ""; $("settings-panel").showModal(); };
   $("backup-export").onclick = () => download(
-    "nostalgiaPod-backup.json", JSON.stringify({ ...state, session: checkpoint() }, null, 2), "application/json"
+    `${appName}-backup.json`, JSON.stringify({ ...state, session: checkpoint() }, null, 2), "application/json"
   );
   $("backup-choose").onclick = () => $("backup-import").click();
   $("backup-import").onchange = async () => {

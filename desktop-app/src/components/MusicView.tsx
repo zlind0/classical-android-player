@@ -3,6 +3,7 @@ import type { MusicLibrary, TrackDto } from "../api";
 import { formatDuration } from "../api";
 import type { PlayItem } from "../player";
 import { Cover } from "./Cover";
+import { storageKey } from "../branding";
 import { PlayIcon, SearchIcon, VideoIcon } from "./Icons";
 
 interface MusicViewProps {
@@ -28,18 +29,18 @@ const toItem = (track: TrackDto): PlayItem => {
 };
 
 export function MusicView({ library, baseUrl, rootId, onPlay }: MusicViewProps) {
-  const [mode, setMode] = useState<ViewMode>(() => (localStorage.getItem("aurora.musicView") as ViewMode) || "tree");
+  const [mode, setMode] = useState<ViewMode>(() => (localStorage.getItem(storageKey("musicView")) as ViewMode) || "tree");
   const [query, setQuery] = useState("");
   const [selectedArtistId, setSelectedArtistId] = useState<string | null>(
-    () => localStorage.getItem("aurora.selectedArtist"),
+    () => localStorage.getItem(storageKey("selectedArtist")),
   );
   const [collapsedAlbums, setCollapsedAlbums] = useState<Set<string>>(new Set());
 
   useEffect(() => {
-    localStorage.setItem("aurora.musicView", mode);
+    localStorage.setItem(storageKey("musicView"), mode);
   }, [mode]);
   useEffect(() => {
-    if (selectedArtistId) localStorage.setItem("aurora.selectedArtist", selectedArtistId);
+    if (selectedArtistId) localStorage.setItem(storageKey("selectedArtist"), selectedArtistId);
   }, [selectedArtistId]);
 
   const artists = useMemo(() => {

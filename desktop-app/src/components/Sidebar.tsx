@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { LibraryStats, RootInfo, ScanProgress, ServerInfo } from "../api";
 import { kindLabel, modeLabel } from "../api";
 import { BookIcon, FolderIcon, HeadphonesIcon, DiscIcon, PlusIcon, RefreshIcon, ServerIcon, TrashIcon, VideoIcon } from "./Icons";
+import { APP_MARK, APP_NAME } from "../branding";
 
 interface SidebarProps {
   roots: RootInfo[];
@@ -42,9 +43,9 @@ export function Sidebar({
   return (
     <aside className="sidebar">
       <div className="brand">
-        <div className="brand-mark">A</div>
+        <div className="brand-mark">{APP_MARK}</div>
         <div className="brand-text">
-          <strong>Aurora</strong>
+          <strong>{APP_NAME}</strong>
           <span>桌面共享端</span>
         </div>
       </div>

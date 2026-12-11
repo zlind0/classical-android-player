@@ -27,6 +27,15 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
 
+/// Single source of truth for the product name.  Every user-visible string in
+/// the desktop app (window title, mDNS instance, default device name, log
+/// prefixes, player page title) is derived from this constant.
+pub const APP_NAME: &str = "iTunes";
+
+/// Bundle identifiers used by older builds; their app data directory is moved
+/// over once so a rename does not strand the library database.
+const LEGACY_IDENTIFIERS: &[&str] = &["com.aurora.desktop", "com.itunes.desktop"];
+
 pub struct AppState {
     pub db: Arc<db::Db>,
     pub info: Arc<ServerInfo>,
@@ -42,6 +51,42 @@ fn boxed_error(error: impl ToString) -> Box<dyn std::error::Error> {
     error.to_string().into()
 }
 
+/// Moves the data directory left behind by older builds (old bundle
+/// identifier) into the current one, keeping the library database and the
+/// relay identity/pairing material.  Runs once: as soon as the current
+/// directory has a database there is nothing to do.
+fn migrate_legacy_data_dir(data_dir: &std::path::Path) {
+    if data_dir.join("library.db").exists() {
+        return;
+    }
+    let Some(parent) = data_dir.parent() else {
+        return;
+    };
+    let legacy = LEGACY_IDENTIFIERS
+        .iter()
+        .map(|id| parent.join(id))
+        .find(|dir| dir.join("library.db").exists());
+    let Some(legacy) = legacy else {
+        return;
+    };
+    if data_dir.exists() {
+        let empty = std::fs::read_dir(data_dir)
+            .map(|mut entries| entries.next().is_none())
+            .unwrap_or(false);
+        if !empty {
+            return;
+        }
+        let _ = std::fs::remove_dir(data_dir);
+    }
+    match std::fs::rename(&legacy, data_dir) {
+        Ok(()) => eprintln!("[{APP_NAME}] moved data from {}", legacy.display()),
+        Err(err) => eprintln!(
+            "[{APP_NAME}] could not move data from {}: {err}",
+            legacy.display()
+        ),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -49,6 +94,7 @@ pub fn run() {
         .setup(|app| {
             web_player::configure_voice(app.path().resource_dir().map_err(boxed_error)?);
             let data_dir = app.path().app_data_dir().map_err(boxed_error)?;
+            migrate_legacy_data_dir(&data_dir);
             std::fs::create_dir_all(&data_dir).map_err(boxed_error)?;
             let cache_dir = data_dir.join("cache");
             std::fs::create_dir_all(&cache_dir).map_err(boxed_error)?;
@@ -101,7 +147,7 @@ pub fn run() {
                     relay_for_pairs.authorize_client(outcome);
                 }
             });
-            eprintln!("[aurora] relay {}", if relay.settings().enabled { "enabled" } else { "disabled" });
+            eprintln!("[{APP_NAME}] relay {}", if relay.settings().enabled { "enabled" } else { "disabled" });
 
             app.manage(AppState {
                 db: database.clone(),
@@ -118,7 +164,7 @@ pub fn run() {
             app.manage(discovery);
 
             eprintln!(
-                "[aurora] library host ready on http://0.0.0.0:{} (device {})",
+                "[{APP_NAME}] library host ready on http://0.0.0.0:{} (device {})",
                 info.port, info.device_id
             );
             tauri::async_runtime::spawn(web_player::sync_lan_resources(http_state.clone()));
@@ -160,5 +206,5 @@ pub fn run() {
             commands::reveal_ebook_archive_dir,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Aurora Desktop");
+        .expect(&format!("error while running {APP_NAME}"));
 }

@@ -6,6 +6,7 @@ use crate::http_server;
 use crate::relay_access::{DeviceGrants, SharedGrants};
 use crate::relay_backend::HostBackend;
 use crate::relay_pairing::{PairContext, PairingState};
+use crate::APP_NAME;
 use anyhow::{anyhow, Result};
 use pod_relay_agent::config::{MediaConfig, PushConfig, RelayEndpoint, SnapshotConfig};
 use pod_relay_agent::{generate_media_key, AgentConfig, AgentHandle};
@@ -178,7 +179,12 @@ impl RelayManager {
         let cert = dir.join("nas.crt");
         let key = dir.join("nas.key");
         if !cert.is_file() || !key.is_file() {
-            pod_relay_server::cert::generate("host", "aurora-nas", &[], &dir.join("nas.crt"))?;
+            pod_relay_server::cert::generate(
+                "host",
+                &format!("{}-nas", APP_NAME.to_lowercase()),
+                &[],
+                &dir.join("nas.crt"),
+            )?;
             eprintln!("[pod-relay] generated NAS certificate in {}", dir.display());
         }
         Ok((cert, key))

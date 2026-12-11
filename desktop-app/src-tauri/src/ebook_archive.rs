@@ -11,6 +11,7 @@
 //!   content hash in `covers`.
 
 use crate::cover_avif::encode_cover_avif;
+use crate::APP_NAME;
 use crate::html_clean::{decode_html, encode_blocks_v1, html_to_chapter, CleanChapter};
 use crate::mobi_parse::{parse_mobi, MobiError};
 use anyhow::{anyhow, Context, Result};
@@ -1734,7 +1735,7 @@ fn collect_adopted_from_records(
                 }
                 Err(err) => {
                     eprintln!(
-                        "[aurora] ignore unreadable archive building shard {}: {err}",
+                        "[{APP_NAME}] ignore unreadable archive building shard {}: {err}",
                         path.display()
                     );
                 }
@@ -1951,7 +1952,7 @@ fn collect_adopted_from_dir(
             }
             Err(err) => {
                 eprintln!(
-                    "[aurora] ignore unreadable archive building shard {}: {err}",
+                    "[{APP_NAME}] ignore unreadable archive building shard {}: {err}",
                     path.display()
                 );
             }
@@ -2150,7 +2151,7 @@ where
         ) {
             Ok(reopened) => {
                 eprintln!(
-                    "[aurora] resuming archive shard {} ({} books)",
+                    "[{APP_NAME}] resuming archive shard {} ({} books)",
                     building.path.display(),
                     reopened.book_count
                 );
@@ -2167,7 +2168,7 @@ where
             }
             Err(err) => {
                 eprintln!(
-                    "[aurora] ignore unreadable archive building shard {}: {err}",
+                    "[{APP_NAME}] ignore unreadable archive building shard {}: {err}",
                     building.path.display()
                 );
                 // Do not skip those books if the partial shard cannot be
@@ -2609,7 +2610,7 @@ pub fn scan_archive_dir(dir: &Path, max_depth: usize) -> Result<Vec<ArchiveLibra
         return Err(anyhow!("该目录下没有找到 .podbooks.db 压缩分片"));
     }
     if skipped > 0 {
-        eprintln!("[aurora] archive restore skipped {skipped} unreadable shard(s)");
+        eprintln!("[{APP_NAME}] archive restore skipped {skipped} unreadable shard(s)");
     }
 
     let mut out = Vec::new();
@@ -2748,7 +2749,7 @@ mod tests {
         // Keep artifacts inside the project's gitignored tmp/ folder.
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tmp")
-            .join(format!("aurora_archive_test_{}", uuid::Uuid::new_v4()));
+            .join(format!("{}_archive_test_{}", APP_NAME.to_lowercase(), uuid::Uuid::new_v4()));
         let src = dir.join("books");
         let out = dir.join("out");
         std::fs::create_dir_all(src.join("sub")).unwrap();
@@ -2935,7 +2936,7 @@ mod tests {
         // Keep artifacts inside the project's gitignored tmp/ folder.
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tmp")
-            .join(format!("aurora_restore_test_{}", uuid::Uuid::new_v4()));
+            .join(format!("{}_restore_test_{}", APP_NAME.to_lowercase(), uuid::Uuid::new_v4()));
         let src = dir.join("books");
         let out = dir.join("out");
         std::fs::create_dir_all(&src).unwrap();
