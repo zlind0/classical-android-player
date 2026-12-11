@@ -209,12 +209,11 @@ function filter() {
   } else if (album && !list) {
     visible.sort((a, b) => compareAlbumTracks(a, b, view === "music" && library.musicPathOrder));
   }
-  const cover = visible.find((track) => track.hasArt);
   $("album-info").hidden = !album || !visible.length;
   const featured = visible[0] || byGenre.find((track) => trackAlbum(track) === album);
   translateLabel($("album-title"), featured?.album || "未知专辑");
   translateLabel($("album-artist"), featured?.artist || "");
-  setCover($("art"), album ? cover : null);
+  setAlbumCover($("art"), album ? featured : null);
   render();
 }
 
@@ -1094,14 +1093,14 @@ function trackUrl(track) {
     : mediaUrl("music", track.host, track.mediaId || track.id);
 }
 
-function playbackArtwork(track) {
+function albumArtwork(track) {
   const albumCover = !track.audiobook && (track.albumId || track.album)
     ? deviceLibraries.get(track.device)?.albumCovers.get(trackAlbum(track))
     : null;
   return [...new Set([coverUrl(track), coverUrl(albumCover)].filter(Boolean))];
 }
 
-function setPlaybackCover(image, track, artwork = track ? playbackArtwork(track) : []) {
+function setAlbumCover(image, track, artwork = track ? albumArtwork(track) : []) {
   const [first, alternate] = artwork;
   const sources = track ? [first, alternate, defaultAlbumCover].filter(Boolean) : [];
   image.onerror = () => {
@@ -1123,7 +1122,7 @@ function renderDetails() {
   translateLabel($("details-title"), track.title || "未命名曲目");
   trackByline($("details-artist"), track);
   queueTranslationRefresh();
-  setPlaybackCover($("details-art"), track);
+  setAlbumCover($("details-art"), track);
   const pairs = [["流派", track.genre], ["年份", track.year], ["时长", track.durationSec ? clock(track.durationSec) : ""],
     ["播放次数", trackValue(track, "playCount")], ["来源", track.host || "本机媒体库"]];
   const details = [];
@@ -1159,8 +1158,8 @@ function playAt(index, restored) {
   renderResourceControls();
   queueTranslationRefresh();
   $("now-info").disabled = false;
-  const artwork = playbackArtwork(track);
-  setPlaybackCover($("now-art"), track, artwork);
+  const artwork = albumArtwork(track);
+  setAlbumCover($("now-art"), track, artwork);
   if ($("now-details").open) renderDetails();
   $("status").textContent = host || "本机媒体";
   if ("mediaSession" in navigator && typeof MediaMetadata !== "undefined") {
@@ -1409,7 +1408,6 @@ $("search").oninput = () => {
 };
 $("audiobook-filter").onchange = filter;
 $("genre").onchange = filter;
-$("art").onerror = () => { $("art").hidden = true; };
 for (const [id, offset] of [["page-back", -1], ["page-forward", 1]]) {
   $(id).onclick = () => {
     page += offset;
@@ -1868,7 +1866,7 @@ async function resumeSession(saved) {
   $("now-info").disabled = true;
   translateLabel($("playing-title"), "nostalgiaPod");
   $("playing-artist").textContent = "从音乐库选择曲目";
-  setPlaybackCover($("now-art"), null);
+  setAlbumCover($("now-art"), null);
   renderResourceControls();
   progress();
   groups.forEach((group, index) => {
