@@ -1630,7 +1630,7 @@ fun Ios5SongRow(
                 Text(
                     display.title.ifBlank { "未知曲目" },
                     color = if (isCurrent) Ios5Colors.IosBlue else Ios5Colors.TextPrimary,
-                    fontSize = 15.sp,
+                    fontSize = Ios5SongTitleSize,
                     fontWeight = FontWeight.Bold,
                     fontFamily = Ios5Sans,
                     maxLines = 1,
@@ -1647,7 +1647,7 @@ fun Ios5SongRow(
                 Text("♪", color = Ios5Colors.IosBlue, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.width(6.dp))
             }
-            Text(formatTime(song.durationSec), color = Ios5Colors.TextSecondary, fontSize = 13.sp)
+            Text(formatTime(song.durationSec), color = Ios5Colors.TextSecondary, fontSize = Ios5SongDurationSize)
         }
     }
 }

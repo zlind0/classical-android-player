@@ -53,7 +53,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.aurora.music.data.AppContainer
 import com.aurora.music.data.CoverFlowAlbum
@@ -63,6 +62,9 @@ import com.aurora.music.data.coverFlowStartIndex
 import com.aurora.music.data.loadCoverFlowAlbums
 import com.aurora.music.model.Song
 import com.aurora.music.ui.components.TrackArtwork
+import com.aurora.music.ui.ios5.Ios5Sans
+import com.aurora.music.ui.ios5.Ios5SongTitleSize
+import com.aurora.music.ui.ios5.ScaledListText
 import com.aurora.music.ui.songtranslation.translatedText
 import com.aurora.music.viewmodel.PlayerUiState
 import kotlinx.coroutines.CancellationException
@@ -353,8 +355,24 @@ internal fun CoverFlow(
                 Modifier.align(Alignment.BottomCenter).padding(horizontal = 48.dp, vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(translatedText(artist), color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(translatedText(title), color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                ScaledListText {
+                    Text(
+                        translatedText(artist),
+                        color = Color.White,
+                        fontSize = Ios5SongTitleSize,
+                        fontFamily = Ios5Sans,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        translatedText(title),
+                        color = Color.White,
+                        fontSize = Ios5SongTitleSize,
+                        fontFamily = Ios5Sans,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }

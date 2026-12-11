@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,19 +31,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.aurora.music.data.AlbumRow
 import com.aurora.music.data.AppContainer
 import com.aurora.music.data.CoverFlowAlbum
 import com.aurora.music.data.coverFlowAlbumRows
 import com.aurora.music.model.Song
 import com.aurora.music.ui.components.formatTime
+import com.aurora.music.ui.ios5.Ios5Sans
+import com.aurora.music.ui.ios5.Ios5SongDurationSize
+import com.aurora.music.ui.ios5.Ios5SongTitleSize
+import com.aurora.music.ui.ios5.ScaledListText
 import com.aurora.music.ui.songtranslation.prefetchAlbumSongs
 import com.aurora.music.ui.songtranslation.translatedText
 import com.aurora.music.viewmodel.PlayerUiState
@@ -96,53 +102,68 @@ internal fun CoverFlowTracks(
         if (albumRows == null) {
             CircularProgressIndicator(Modifier.align(Alignment.Center), color = TrackListAccent)
         } else {
-            LazyColumn(Modifier.fillMaxSize()) {
-                itemsIndexed(albumRows, key = { index, _ -> index }) { index, row ->
-                    when (row) {
-                        is AlbumRow.Single -> CoverFlowTrack(
-                            row.song, player, row.song.id in playableIds, onClick = { play(row.song) },
-                        )
-                        is AlbumRow.Group -> {
-                            val open = index in expanded
-                            val firstPlayable = row.items.firstOrNull { it.song.id in playableIds }
-                            Row(
-                                Modifier.fillMaxWidth().padding(start = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    translatedText(row.major),
-                                    Modifier.weight(1f).clickable(enabled = firstPlayable != null) {
-                                        firstPlayable?.let { play(it.song) }
-                                    }.padding(vertical = 10.dp),
-                                    color = when {
-                                        firstPlayable == null -> TrackListMuted
-                                        row.items.any { it.song.id == player.current.id } -> TrackListAccent
-                                        else -> TrackListText
-                                    },
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                IconButton(onClick = {
-                                    expanded = if (open) expanded - index else expanded + index
-                                }) {
-                                    Icon(
-                                        if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                                        if (open) "收起" else "展开",
-                                        tint = TrackListMuted,
+            ScaledListText {
+                LazyColumn(Modifier.fillMaxSize()) {
+                    itemsIndexed(albumRows, key = { index, _ -> index }) { index, row ->
+                        when (row) {
+                            is AlbumRow.Single -> CoverFlowTrack(
+                                row.song, player, row.song.id in playableIds, onClick = { play(row.song) },
+                            )
+                            is AlbumRow.Group -> {
+                                val open = index in expanded
+                                val firstPlayable = row.items.firstOrNull { it.song.id in playableIds }
+                                Row(
+                                    Modifier.fillMaxWidth().padding(start = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        translatedText(row.major),
+                                        Modifier.weight(1f).clickable(enabled = firstPlayable != null) {
+                                            firstPlayable?.let { play(it.song) }
+                                        }.padding(vertical = 10.dp),
+                                        color = when {
+                                            firstPlayable == null -> TrackListMuted
+                                            row.items.any { it.song.id == player.current.id } -> TrackListAccent
+                                            else -> TrackListText
+                                        },
+                                        fontSize = Ios5SongTitleSize,
+                                        fontFamily = Ios5Sans,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
+                                    IconButton(onClick = {
+                                        expanded = if (open) expanded - index else expanded + index
+                                    }) {
+                                        Icon(
+                                            if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                            if (open) "收起" else "展开",
+                                            tint = TrackListMuted,
+                                        )
+                                    }
+                                }
+                                if (open && row.items.isNotEmpty()) {
+                                    CoverFlowTrackDivider()
+                                    Column(
+                                        Modifier.fillMaxWidth()
+                                            .padding(start = 24.dp)
+                                            .drawBehind {
+                                                drawRect(TrackListDivider, size = Size(1.dp.toPx(), size.height))
+                                            },
+                                    ) {
+                                        row.items.forEachIndexed { movementIndex, item ->
+                                            if (movementIndex > 0) CoverFlowTrackDivider()
+                                            CoverFlowTrack(
+                                                item.song.copy(title = item.minor.ifBlank { item.song.title }),
+                                                player, item.song.id in playableIds, compact = true, onClick = { play(item.song) },
+                                            )
+                                        }
+                                    }
                                 }
                             }
-                            if (open) row.items.forEach { item ->
-                                CoverFlowTrack(
-                                    item.song.copy(title = item.minor.ifBlank { item.song.title }),
-                                    player, item.song.id in playableIds, onClick = { play(item.song) },
-                                )
-                            }
                         }
+                        CoverFlowTrackDivider()
                     }
-                    Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(1.dp).background(TrackListDivider))
                 }
             }
         }
@@ -150,11 +171,23 @@ internal fun CoverFlowTracks(
 }
 
 @Composable
-private fun CoverFlowTrack(song: Song, player: PlayerUiState, available: Boolean, onClick: () -> Unit) {
+private fun CoverFlowTrackDivider() {
+    Box(Modifier.fillMaxWidth().height(1.dp).background(TrackListDivider))
+}
+
+@Composable
+private fun CoverFlowTrack(
+    song: Song,
+    player: PlayerUiState,
+    available: Boolean,
+    compact: Boolean = false,
+    onClick: () -> Unit,
+) {
     val current = player.current.id == song.id
     Row(
         Modifier.fillMaxWidth().clickable(enabled = available, role = Role.Button, onClick = onClick)
-            .heightIn(min = 46.dp).padding(horizontal = 12.dp, vertical = 7.dp),
+            .heightIn(min = if (compact) 23.dp else 46.dp)
+            .padding(horizontal = 12.dp, vertical = if (compact) 3.5.dp else 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -165,18 +198,19 @@ private fun CoverFlowTrack(song: Song, player: PlayerUiState, available: Boolean
                 current -> TrackListAccent
                 else -> TrackListText
             },
-            fontSize = 14.sp,
+            fontSize = Ios5SongTitleSize,
+            fontFamily = Ios5Sans,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
         if (current && player.isPlaying) {
-            Text("♪", Modifier.padding(start = 8.dp), color = TrackListAccent, fontSize = 14.sp)
+            Text("♪", Modifier.padding(start = 8.dp), color = TrackListAccent, fontSize = Ios5SongTitleSize)
         }
         Text(
             formatTime(song.durationSec),
             Modifier.padding(start = 10.dp),
             color = TrackListMuted,
-            fontSize = 12.sp,
+            fontSize = Ios5SongDurationSize,
         )
     }
 }

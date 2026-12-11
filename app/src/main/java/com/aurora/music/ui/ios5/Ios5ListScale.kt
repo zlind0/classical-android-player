@@ -4,7 +4,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.staticCompositionLocalOf
+
+internal val Ios5SongTitleSize = 15.sp
+internal val Ios5SongDurationSize = 13.sp
 
 internal val LocalListTextScale = staticCompositionLocalOf { 1f }
 
