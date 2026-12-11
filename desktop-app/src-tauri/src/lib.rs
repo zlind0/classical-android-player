@@ -67,6 +67,7 @@ pub fn run() {
             }
 
             let (listener, port) = http_server::pick_port_and_listener().map_err(boxed_error)?;
+            web_player::configure_window_controls(app.handle(), port)?;
             let info = Arc::new(ServerInfo {
                 device_id,
                 device_name,

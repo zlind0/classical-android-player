@@ -8,37 +8,44 @@
   <script src="/player.js" type="module"></script>
 </head>
 <body>
-  <header class="toolbar">
-    <div class="transport" aria-label="播放控制">
-      <button id="previous" aria-label="上一首" title="上一首">⏮</button>
-      <button id="play" aria-label="播放" title="播放">▶</button>
-      <button id="next" aria-label="下一首" title="下一首">⏭</button>
-      <button id="shuffle" aria-label="随机播放" aria-pressed="false" title="随机播放">⤨</button>
-      <button id="repeat" title="循环播放">循环关闭</button>
-      <input id="volume" type="range" min="0" max="1" step="0.01" value="0.8" aria-label="音量">
+  <header class="player-chrome" data-tauri-drag-region="deep">
+    <div id="window-controls" class="window-controls" role="group" aria-label="窗口控制" hidden>
+      <button type="button" data-window-action="close" aria-label="关闭窗口" title="关闭窗口"><span aria-hidden="true">×</span></button>
+      <button type="button" data-window-action="minimize" aria-label="最小化窗口" title="最小化窗口"><span aria-hidden="true">−</span></button>
+      <button type="button" data-window-action="toggle_maximize" aria-label="最大化或还原窗口" title="最大化或还原窗口"><span aria-hidden="true">+</span></button>
     </div>
-    <div class="now">
-      <button id="now-info" aria-controls="now-details" disabled>
-        <span id="now-cover" class="cover" aria-hidden="true">♫<img id="now-art" alt="" hidden></span>
-        <span class="now-text"><strong id="playing-title">nostalgiaPod</strong>
-        <span id="playing-artist">从音乐库选择曲目</span></span>
-      </button>
-      <div class="timeline">
-        <button id="elapsed" title="切换已播与剩余时间" aria-label="已播时间 0:00，切换剩余时间">0:00</button>
-        <input id="seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="播放进度" disabled>
-        <time id="duration">0:00</time>
+    <div class="toolbar">
+      <div class="transport" aria-label="播放控制">
+        <button id="previous" aria-label="上一首" title="上一首">⏮</button>
+        <button id="play" aria-label="播放" title="播放">▶</button>
+        <button id="next" aria-label="下一首" title="下一首">⏭</button>
+        <button id="shuffle" aria-label="随机播放" aria-pressed="false" title="随机播放">⤨</button>
+        <button id="repeat" title="循环播放">循环关闭</button>
+        <input id="volume" type="range" min="0" max="1" step="0.01" value="0.8" aria-label="音量">
       </div>
-    </div>
-    <div class="toolbar-tools">
-      <div class="toolbar-modes" aria-label="翻译与讲解">
-        <button id="translation-toggle" type="button" aria-pressed="false">翻译</button>
-        <select id="intro-mode" aria-label="讲解模式">
-          <option value="off">讲解：关闭</option>
-          <option value="once">讲解：单次</option>
-          <option value="always">讲解：常开</option>
-        </select>
+      <div class="now">
+        <button id="now-info" aria-controls="now-details" disabled>
+          <span id="now-cover" class="cover" aria-hidden="true">♫<img id="now-art" alt="" hidden></span>
+          <span class="now-text"><strong id="playing-title">nostalgiaPod</strong>
+          <span id="playing-artist">从音乐库选择曲目</span></span>
+        </button>
+        <div class="timeline">
+          <button id="elapsed" title="切换已播与剩余时间" aria-label="已播时间 0:00，切换剩余时间">0:00</button>
+          <input id="seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="播放进度" disabled>
+          <time id="duration">0:00</time>
+        </div>
       </div>
-      <input id="search" type="search" placeholder="搜索曲名、艺人或专辑" aria-label="搜索音乐">
+      <div class="toolbar-tools">
+        <div class="toolbar-modes" aria-label="翻译与讲解">
+          <button id="translation-toggle" type="button" aria-pressed="false">翻译</button>
+          <select id="intro-mode" aria-label="讲解模式">
+            <option value="off">讲解：关闭</option>
+            <option value="once">讲解：单次</option>
+            <option value="always">讲解：常开</option>
+          </select>
+        </div>
+        <input id="search" type="search" placeholder="搜索曲名、艺人或专辑" aria-label="搜索音乐">
+      </div>
     </div>
   </header>
   <div class="workspace">

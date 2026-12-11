@@ -1876,6 +1876,17 @@ for (const event of ["input", "change", "scroll", "toggle"]) {
 }
 for (const event of ["timeupdate", "play", "pause", "seeked"]) audio.addEventListener(event, queueCheckpoint);
 
+const desktopWindow = window.__TAURI_INTERNALS__;
+if (desktopWindow?.metadata?.currentWindow?.label === "web-player") {
+  const windowControls = $("window-controls");
+  windowControls.hidden = false;
+  for (const button of windowControls.querySelectorAll("[data-window-action]")) {
+    button.addEventListener("click", () => {
+      desktopWindow.invoke(`plugin:window|${button.dataset.windowAction}`).catch(console.error);
+    });
+  }
+}
+
 setupCollections();
 applyPlaybackPreferences();
 renderResourceControls();

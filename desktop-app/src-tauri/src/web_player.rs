@@ -22,7 +22,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tauri::Manager;
+use tauri::{ipc::CapabilityBuilder, Manager};
 use tokio::{io::AsyncWriteExt, process::Command};
 
 const DEFAULT_LANGUAGE: &str = "简体中文";
@@ -43,24 +43,42 @@ pub fn configure_voice(resources: PathBuf) {
     let _ = VOICE_DIR.set(if bundled.is_dir() { bundled } else { source });
 }
 
+const PLAYER_WINDOW: &str = "web-player";
+
+pub fn configure_window_controls(app: &tauri::AppHandle, port: u16) -> tauri::Result<()> {
+    app.add_capability(
+        CapabilityBuilder::new("web-player-window-controls")
+            .local(false)
+            .remote(format!("http://127.0.0.1:{port}/"))
+            .window(PLAYER_WINDOW)
+            .permission("core:window:allow-close")
+            .permission("core:window:allow-minimize")
+            .permission("core:window:allow-toggle-maximize")
+            .permission("core:window:allow-start-dragging")
+            .permission("core:window:allow-internal-toggle-maximize"),
+    )
+}
+
 #[tauri::command]
 pub async fn open_web_player(
     app: tauri::AppHandle,
     state: tauri::State<'_, crate::AppState>,
 ) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window("web-player") {
+    if let Some(window) = app.get_webview_window(PLAYER_WINDOW) {
         return window
             .show()
+            .and_then(|_| window.unminimize())
             .and_then(|_| window.set_focus())
             .map_err(|err| err.to_string());
     }
     let url = format!("http://127.0.0.1:{}/", state.info.port);
     tauri::WebviewWindowBuilder::new(
         &app,
-        "web-player",
+        PLAYER_WINDOW,
         tauri::WebviewUrl::External(url.parse().map_err(|_| "Invalid player URL")?),
     )
     .title("nostalgiaPod")
+    .decorations(false)
     .inner_size(1220., 790.)
     .min_inner_size(670., 440.)
     .build()
@@ -82,6 +100,18 @@ pub fn routes() -> Router<HttpState> {
         .route(
             "/player.css",
             get(|| async { asset("text/css; charset=utf-8", include_str!("../web/player.css")) }),
+        )
+        .route(
+            "/fonts/geist-latin.woff2",
+            get(|| async {
+                asset("font/woff2", &include_bytes!("../web/fonts/geist-latin.woff2")[..])
+            }),
+        )
+        .route(
+            "/fonts/geist-mono-latin.woff2",
+            get(|| async {
+                asset("font/woff2", &include_bytes!("../web/fonts/geist-mono-latin.woff2")[..])
+            }),
         )
         .route(
             "/player.js",
@@ -114,12 +144,12 @@ pub fn routes() -> Router<HttpState> {
         .route("/player/speech", post(speech))
 }
 
-fn asset(mime: &'static str, body: &'static str) -> Response {
+fn asset(mime: &'static str, body: impl Into<Body>) -> Response {
     ([
         (header::CONTENT_TYPE, mime),
-        (header::CONTENT_SECURITY_POLICY, "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; media-src 'self' blob:"),
+        (header::CONTENT_SECURITY_POLICY, "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; media-src 'self' blob:"),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-    ], body).into_response()
+    ], body.into()).into_response()
 }
 
 type Failure = (StatusCode, &'static str);
