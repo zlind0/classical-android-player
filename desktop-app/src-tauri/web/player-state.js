@@ -118,7 +118,7 @@ export function decodeSession(raw) {
     audiobook: text(raw.audiobook), bookRoot: text(raw.bookRoot), focused: text(raw.focused),
     bookItems: Array.isArray(raw.bookItems) ? raw.bookItems.slice(0, 300)
       .filter((book) => record(book) && typeof book.path === "string")
-      .map((book) => ({path: book.path, title: text(book.title), author: text(book.author)})) : null,
+      .map((book) => ({path: book.path, title: text(book.title), author: text(book.author), hasCover: book.hasCover === true})) : null,
     page: Math.floor(offset(raw.page)), top: offset(raw.top), left: offset(raw.left),
     artistScroll: offset(raw.artistScroll), albumScroll: offset(raw.albumScroll), sidebar: offset(raw.sidebar),
     selected: Array.isArray(raw.selected) ? raw.selected

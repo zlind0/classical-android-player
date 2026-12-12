@@ -1,3 +1,4 @@
+import { openReader, closeReader } from "./reader.js";
 import { albumCoverSize, appName, columnDefinitions, defaultPreferences, loadSession, loadState, saveSession, saveState } from "./player-state.js";
 
 document.title = appName;
@@ -74,7 +75,7 @@ function resourceUrl(resource, host, values = {}) {
   }
   const paths = {
     library: "/library/all", music: "/media/music", art: "/media/songart",
-    audiobook: "/media/audiobook", ebook: "/media/ebook",
+    audiobook: "/media/audiobook", ebook: "/media/ebook", "book-cover": "/media/book-cover",
     "book-search": "/library/ebook/search", "book-random": "/library/ebook/random",
   };
   return `${paths[resource]}?${params}`;
@@ -1275,11 +1276,12 @@ if ("mediaSession" in navigator) {
 }
 
 function renderView() {
+  closeReader();
   queueCheckpoint();
   const books = view === "books";
   for (const id of ["music", "audiobooks", "books"]) currentItem($("show-" + id), view === id);
   for (const button of $("library-views").querySelectorAll("button")) {
-    currentItem(button, view === "music" && button.dataset.libraryView === libraryView);
+    currentItem(button, button.dataset.libraryView === (view === "music" ? libraryView : view));
   }
   $("genre-label").hidden = libraryView !== "genres" || view !== "music";
   renderPlaylists();
@@ -1307,27 +1309,70 @@ function renderView() {
   }
 }
 
+// Fill the visible area even when a search only returns a single book.
+const shelfLayout = new ResizeObserver(([entry]) => {
+  const bays = entry.target.querySelector(".shelf-bays");
+  const pitch = parseFloat(getComputedStyle(entry.target).getPropertyValue("--pitch"));
+  const count = Math.ceil(entry.contentRect.height / pitch);
+  while (bays.childElementCount > count) bays.lastElementChild.remove();
+  while (bays.childElementCount < count) {
+    const bay = document.createElement("div");
+    bay.className = "shelf-bay";
+    const back = document.createElement("div");
+    back.className = "back";
+    bay.append(back);
+    bays.append(bay);
+  }
+});
+
 function displayBooks(books) {
-  bookItems = books.map(({ path, title, author }) => ({ path, title, author }));
+  bookItems = books.map(({ path, title, author, hasCover }) => ({ path, title, author, hasCover }));
   queueCheckpoint();
   const pane = $("book-collection");
   const list = document.createElement("ul");
   for (const book of books) {
     const row = document.createElement("li");
-    const link = document.createElement("a");
-    link.href = resourceUrl("ebook", peer, { path: book.path });
-    link.download = book.path.split(/[\\/]/).at(-1);
-    link.textContent = book.title || link.download;
-    const author = document.createElement("span");
+    const binding = document.createElement("button");
+    const title = book.title || book.path.split(/[\\/]/).at(-1);
+    binding.title = [title, book.author].filter(Boolean).join(" · ");
+    binding.setAttribute("aria-label", binding.title);
+    const label = document.createElement("strong");
+    label.textContent = title;
+    const author = document.createElement("small");
     author.textContent = book.author || "";
-    row.append(link, author);
+    binding.append(label, author);
+    let hash = 0;
+    for (const char of title) hash = (hash * 31 + char.codePointAt(0)) >>> 0;
+    binding.dataset.binding = hash % 6;
+    if (book.hasCover || /\.(epub|mobi|azw3?)$/i.test(book.path)) {
+      const cover = new Image();
+      cover.alt = "";
+      cover.loading = "lazy";
+      cover.onload = () => binding.classList.add("illustrated");
+      cover.onerror = () => cover.remove();
+      cover.src = resourceUrl("book-cover", peer, { path: book.path });
+      binding.append(cover);
+    }
+    binding.onclick = () => openReader(title, book.path, resourceUrl("ebook", peer, { path: book.path }));
+    row.append(binding);
     list.append(row);
   }
-  pane.replaceChildren(books.length ? list : "没有找到图书");
+  const empty = document.createElement("p");
+  empty.textContent = library.ebookRoots?.length ? "没有找到图书" : "请先在设置中添加图书文件夹";
+  const cabinet = document.createElement("div");
+  cabinet.className = "cabinet";
+  const bays = document.createElement("div");
+  bays.className = "shelf-bays";
+  bays.setAttribute("aria-hidden", "true");
+  cabinet.append(bays, books.length ? list : empty);
+  shelfLayout.disconnect();
+  pane.replaceChildren(cabinet);
+  shelfLayout.observe(cabinet);
   $("summary").textContent = `${books.length} 本`;
 }
 
 async function loadBooks(random = false) {
+  closeReader();
   bookRequest?.abort();
   const controller = new AbortController();
   bookRequest = controller;

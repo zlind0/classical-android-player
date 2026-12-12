@@ -162,6 +162,24 @@ pub fn routes() -> Router<HttpState> {
             }),
         )
         .route(
+            "/fflate.js",
+            get(|| async {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_str!("../web/fflate.js"),
+                )
+            }),
+        )
+        .route(
+            "/reader.js",
+            get(|| async {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_str!("../web/reader.js"),
+                )
+            }),
+        )
+        .route(
             "/player.js",
             get(|| async {
                 asset(
@@ -195,7 +213,7 @@ pub fn routes() -> Router<HttpState> {
 fn asset(mime: &'static str, body: impl Into<Body>) -> Response {
     ([
         (header::CONTENT_TYPE, mime),
-        (header::CONTENT_SECURITY_POLICY, "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; media-src 'self' blob:"),
+        (header::CONTENT_SECURITY_POLICY, "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; media-src 'self' blob:; img-src 'self' blob:"),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
     ], body.into()).into_response()
 }
@@ -385,7 +403,8 @@ async fn peer_resource(
         "music" => ("/media/music", &["id"]),
         "audiobook" => ("/media/audiobook", &["path"]),
         "art" => ("/media/songart", &["id"]),
-        "ebook" => ("/media/ebook", &["path"]),
+        "ebook" => ("/media/ebook", &["path", "reader"]),
+        "book-cover" => ("/media/book-cover", &["path"]),
         "book-search" => ("/library/ebook/search", &["rootKey", "q", "limit"]),
         "book-random" => ("/library/ebook/random", &["rootKey", "count"]),
         _ => return Err((StatusCode::NOT_FOUND, "未知媒体资源")),
@@ -423,7 +442,7 @@ async fn peer_resource(
     *response.status_mut() = status;
     let mime = match resource.as_str() {
         "library" | "book-search" | "book-random" => "application/json",
-        "art" => "image/jpeg",
+        "art" | "book-cover" => "image/jpeg",
         _ => "application/octet-stream",
     };
     response
@@ -438,7 +457,7 @@ async fn peer_resource(
                     "image/jpeg" | "image/png" | "image/webp" | "image/avif" | "image/gif"
                 )
         });
-        if matches!(resource.as_str(), "art" | "music" | "audiobook") && passive {
+        if matches!(resource.as_str(), "art" | "book-cover" | "music" | "audiobook") && passive {
             response
                 .headers_mut()
                 .insert(header::CONTENT_TYPE, value.clone());

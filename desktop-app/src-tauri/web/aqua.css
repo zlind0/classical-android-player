@@ -150,3 +150,14 @@ input[type=range]::-moz-range-thumb {
 @media (forced-colors: active) {
   input[type=range] { appearance: auto; }
 }
+
+/* Single-selection ToggleGroup */
+.toggle-group { display: inline-flex; }
+.toggle-group button { border-radius: 0; min-width: 38px; }
+.toggle-group button:first-child { border-radius: 5px 0 0 5px; }
+.toggle-group button:last-child { border-radius: 0 5px 5px 0; }
+.toggle-group button + button { margin-left: -1px; }
+.toggle-group button[aria-pressed=true] {
+  position: relative; background: var(--aqua-active); border-color: var(--aqua-edge);
+  box-shadow: var(--pressed); color: #101c2b;
+}

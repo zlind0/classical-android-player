@@ -54,6 +54,7 @@ pub fn build_router(state: HttpState) -> Router {
         .route("/library/video/random", get(library_video_random))
         .route("/media/songart", get(media_songart))
         .route("/media/cover", get(media_cover))
+        .route("/media/book-cover", get(book_cover))
         .route("/relay/pair", post(relay_pair))
         .fallback(not_found)
         .layer(
@@ -716,6 +717,23 @@ async fn media_ebook(
             )
         }
     };
+    if query.contains_key("reader") && matches!(found.1.as_str(), "mobi" | "azw" | "azw3") {
+        let parsed = tokio::task::spawn_blocking(move || crate::mobi_parse::parse_mobi(&found.0));
+        return match parsed.await {
+            Ok(Ok(book)) => {
+                let chapters: Vec<_> = book
+                    .chapters
+                    .into_iter()
+                    .map(|chapter| {
+                        let lines: Vec<_> = chapter.blocks.into_iter().map(|b| b.text).collect();
+                        json!({ "title": chapter.title, "text": lines.join("\n") })
+                    })
+                    .collect();
+                json_response(json!(chapters))
+            }
+            _ => StatusCode::UNPROCESSABLE_ENTITY.into_response(),
+        };
+    }
     let mime = util::ebook_mime(&found.1).to_string();
     let range = headers
         .get(header::RANGE)
@@ -891,6 +909,58 @@ async fn media_songart(
     match art {
         Ok(Some((mime, data))) => bytes_response(&mime, data),
         _ => bytes_response(media::DEFAULT_COVER_MIME, media::DEFAULT_COVER.to_vec()),
+    }
+}
+
+// A missing shelf cover must not be replaced with the music placeholder.
+async fn book_cover(
+    State(state): State<HttpState>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    let Some(path) = query.get("path").cloned() else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let lookup = path.clone();
+    let result = run_db(&state, move |conn| {
+        let info = db::book_scan_info(conn, &lookup)?;
+        let cached = match &info {
+            Some(book) if book.has_cover => db::book_art(conn, &lookup)?,
+            _ => None,
+        };
+        Ok((info, cached))
+    })
+    .await;
+    let Ok((Some(info), cached)) = result else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if let Some((mime, data)) = cached {
+        if image::guess_format(&data).is_ok() {
+            return bytes_response(&mime, data);
+        }
+    }
+    let parsed = tokio::task::spawn_blocking(move || match info.format.as_str() {
+        "epub" => meta::read_epub(&info.path),
+        "mobi" | "azw" | "azw3" => meta::BookMeta {
+            cover: crate::mobi_parse::read_cover(&info.path).and_then(meta::book_image),
+            ..Default::default()
+        },
+        _ => meta::BookMeta::default(),
+    })
+    .await;
+    let Ok(book) = parsed else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    if book.cover.is_none() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let cover = run_db(&state, move |conn| {
+        db::apply_book_meta(conn, &path, &book)?;
+        Ok(book.cover)
+    })
+    .await;
+    match cover {
+        Ok(Some((mime, data))) => bytes_response(&mime, data),
+        _ => StatusCode::NOT_FOUND.into_response(),
     }
 }
 
@@ -1105,7 +1175,7 @@ pub fn generated_at() -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_range, RangeSpec};
+    use super::{parse_range, RangeSpec, APP_NAME};
 
     fn partial(spec: RangeSpec) -> Option<(u64, u64)> {
         match spec {

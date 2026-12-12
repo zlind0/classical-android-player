@@ -1026,6 +1026,17 @@ fn language_of(headers: &PartHeaders) -> String {
         .unwrap_or_else(|| "zh".to_string())
 }
 
+/// Read only the header and image records when browsing the shelf.
+pub fn read_cover(path: &Path) -> Option<Vec<u8>> {
+    let mut reader = PdbReader::open(path).ok()?;
+    let header = parse_headers(&reader.record(0).ok()?).ok()?;
+    extract_cover(&mut reader, &header, 0).or_else(|| {
+        let boundary = header.boundary()?;
+        let kf8 = parse_headers(&reader.record(boundary).ok()?).ok()?;
+        extract_cover(&mut reader, &kf8, boundary)
+    })
+}
+
 /// Parses a MOBI / AZW / AZW3 file into cleaned chapters and optional cover image.
 pub fn parse_mobi(path: &Path) -> std::result::Result<ParsedMobi, MobiError> {
     let mut reader = PdbReader::open(path)?;
@@ -1248,6 +1259,7 @@ mod tests {
         std::fs::write(&path, &pdb).unwrap();
 
         let parsed = parse_mobi(&path).unwrap();
+        assert_eq!(read_cover(&path), parsed.cover);
         assert_eq!(parsed.title, "Test MOBI");
         assert_eq!(parsed.author, "Alice");
         assert_eq!(parsed.chapters.len(), 1);

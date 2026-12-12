@@ -91,11 +91,12 @@
         <details open>
           <summary>浏览方式</summary>
           <div id="library-views">
-            <button class="source" data-library-view="songs">音乐</button>
+            <button class="source" data-library-view="songs">全部音乐</button>
             <button class="source" data-library-view="albums">专辑</button>
             <button class="source" data-library-view="artists" aria-current="true">艺人</button>
             <button class="source" data-library-view="genres">流派</button>
             <button class="source" data-library-view="recent">最近添加</button>
+            <button class="source" data-library-view="books">图书</button>
           </div>
         </details>
         <details open>
@@ -161,6 +162,35 @@
         </div>
       </div>
       <div id="browse-collection" class="browse-collection" hidden></div>
+      <section id="reader" hidden aria-label="图书阅读">
+        <div class="library-bar">
+          <button id="shelf-back">‹ 书架</button>
+          <button id="contents" aria-haspopup="dialog">目录</button>
+          <strong id="reading-title"></strong>
+          <div class="pagination">
+            <button id="prev-page" aria-label="上一页">‹</button>
+            <output id="page-count"></output>
+            <button id="next-page" aria-label="下一页">›</button>
+          </div>
+          <div class="toggle-group" role="group" aria-label="纸张颜色">
+            <button data-paper="white">白</button><button data-paper="brown">棕</button><button data-paper="dark">深灰</button>
+          </div>
+          <button id="read-aloud">朗读</button>
+          <a id="save-book" download>下载</a>
+        </div>
+        <div id="paper" tabindex="0" aria-label="点击左右半页或使用左右方向键翻页">
+          <div id="spread"><article></article></div>
+        </div>
+        <dialog id="toc" aria-labelledby="toc-title">
+          <div class="library-bar">
+            <strong id="toc-title">目录</strong>
+            <button id="expand-all">全部展开</button>
+            <button id="collapse-all">全部折叠</button>
+            <button id="toc-close">完成</button>
+          </div>
+          <div id="toc-list"></div>
+        </dialog>
+      </section>
       <div id="book-collection" class="book-collection" hidden></div>
     </main>
   </div>

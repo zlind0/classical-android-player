@@ -107,15 +107,55 @@ fn tag_text(xml: &str, tag: &str) -> Option<String> {
     }
 }
 
-fn attr_value(xml: &str, attr: &str) -> Option<String> {
-    let needle = format!("{attr}=\"");
-    let start = xml.find(&needle)? + needle.len();
-    let end = xml[start..].find('"')? + start;
-    Some(xml[start..end].to_string())
+fn elements(xml: &str) -> impl Iterator<Item = quick_xml::events::BytesStart<'_>> {
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_str(xml);
+    std::iter::from_fn(move || loop {
+        match reader.read_event() {
+            Ok(Event::Start(tag) | Event::Empty(tag)) => return Some(tag),
+            Err(_) | Ok(Event::Eof) => return None,
+            _ => {}
+        }
+    })
+}
+
+fn attr(tag: &quick_xml::events::BytesStart<'_>, key: &str) -> Option<String> {
+    let value = tag.try_get_attribute(key).ok()??;
+    Some(decode_entities(&value.value))
+}
+
+fn entry_path(base: &str, href: &str) -> Option<String> {
+    let href = href.split(['?', '#']).next()?;
+    let decoded = percent_encoding::percent_decode_str(href)
+        .decode_utf8()
+        .ok()?;
+    let mut parts = Vec::new();
+    if !decoded.starts_with('/') {
+        parts.extend(base.split('/'));
+        parts.pop();
+    }
+    for part in decoded.split('/') {
+        match part {
+            "" | "." => continue,
+            ".." => {
+                parts.pop()?;
+            }
+            _ => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+pub fn book_image(data: Vec<u8>) -> Option<(String, Vec<u8>)> {
+    let format = image::guess_format(&data).ok()?;
+    Some((format.to_mime_type().to_string(), data))
 }
 
 fn read_zip_entry(archive: &mut zip::ZipArchive<std::fs::File>, name: &str) -> Option<Vec<u8>> {
     let mut file = archive.by_name(name).ok()?;
+    if file.size() > 12 * 1024 * 1024 {
+        return None;
+    }
     let mut buf = Vec::new();
     file.read_to_end(&mut buf).ok()?;
     Some(buf)
@@ -137,7 +177,7 @@ pub fn read_epub(path: &Path) -> BookMeta {
         Some(c) => String::from_utf8_lossy(&c).to_string(),
         None => return meta,
     };
-    let opf_path = match attr_value(&container, "full-path") {
+    let opf_path = match elements(&container).find_map(|tag| attr(&tag, "full-path")) {
         Some(p) => p,
         None => return meta,
     };
@@ -149,64 +189,104 @@ pub fn read_epub(path: &Path) -> BookMeta {
     meta.title = tag_text(&opf, "dc:title").or_else(|| tag_text(&opf, "title"));
     meta.author = tag_text(&opf, "dc:creator").or_else(|| tag_text(&opf, "creator"));
 
-    // Cover: <item properties="cover-image" href="..."/> or <meta name="cover" content="id"/>
-    let mut cover_href: Option<String> = None;
-    let mut cover_id: Option<String> = None;
-    let mut rest = opf.as_str();
-    while let Some(pos) = rest.find("<item ") {
-        rest = &rest[pos + 6..];
-        let end = match rest.find('>') {
-            Some(e) => e,
-            None => break,
-        };
-        let item = &rest[..end];
-        if item.contains("cover-image") {
-            cover_href = attr_value(item, "href");
-            if cover_href.is_some() {
-                break;
+    let mut declared = None;
+    let mut cover_id = None;
+    let mut guide = None;
+    let mut items = Vec::new();
+    for tag in elements(&opf) {
+        match tag.local_name().as_ref() {
+            "meta" if attr(&tag, "name").as_deref() == Some("cover") => {
+                cover_id = attr(&tag, "content");
             }
-        }
-        if cover_id.is_none() {
-            if let (Some(id), Some(href)) = (attr_value(item, "id"), attr_value(item, "href")) {
-                if id.to_lowercase().contains("cover") {
-                    cover_id = Some(href);
+            "reference" if attr(&tag, "type").as_deref() == Some("cover") => {
+                guide = attr(&tag, "href");
+            }
+            "item" => {
+                let Some(href) = attr(&tag, "href") else {
+                    continue;
+                };
+                if attr(&tag, "properties")
+                    .is_some_and(|s| s.split_whitespace().any(|p| p == "cover-image"))
+                {
+                    declared = Some(href.clone());
                 }
+                items.push((attr(&tag, "id").unwrap_or_default(), href));
             }
+            _ => {}
         }
     }
-    if cover_href.is_none() {
-        cover_href = cover_id;
-    }
-    if cover_href.is_none() {
-        let needle = "name=\"cover\"";
-        if let Some(pos) = opf.find(needle) {
-            let fragment = &opf[pos..];
-            if let Some(content) = attr_value(fragment, "content") {
-                let id_needle = format!("id=\"{content}\"");
-                if let Some(p) = opf.find(&id_needle) {
-                    let start = opf[..p].rfind("<item ").unwrap_or(p);
-                    let end = opf[p..].find('>').map(|e| p + e).unwrap_or(p);
-                    cover_href = attr_value(&opf[start..end], "href");
-                }
-            }
+    let legacy = items
+        .iter()
+        .find(|(id, _)| Some(id) == cover_id.as_ref())
+        .map(|(_, href)| href.clone());
+    let named = items
+        .iter()
+        .filter(|(id, href)| {
+            id.to_lowercase().contains("cover")
+                || href
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or("")
+                    .to_lowercase()
+                    .starts_with("cover.")
+        })
+        .map(|(_, href)| href.clone());
+    let candidates = [declared, legacy, guide].into_iter().flatten().chain(named);
+    meta.cover = candidates.take(8).find_map(|href| {
+        let entry = entry_path(&opf_path, &href)?;
+        let data = read_zip_entry(&mut archive, &entry)?;
+        if image::guess_format(&data).is_ok() {
+            return book_image(data);
         }
-    }
-
-    if let Some(href) = cover_href {
-        let decoded = decode_entities(&href);
-        let opf_dir = Path::new(&opf_path)
-            .parent()
-            .map(|p| p.to_path_buf())
-            .unwrap_or_default();
-        let joined = opf_dir.join(decoded);
-        let entry = joined.to_string_lossy().replace('\\', "/");
-        let entry = entry.trim_start_matches('/').to_string();
-        if let Some(data) = read_zip_entry(&mut archive, &entry) {
-            if !data.is_empty() && data.len() <= 12 * 1024 * 1024 {
-                meta.cover = Some((sniff_image_mime(&data).to_string(), data));
-            }
-        }
-    }
-
+        // EPUB 2 guide references often lead to XHTML containing an SVG image.
+        let page = std::str::from_utf8(&data).ok()?;
+        let src = elements(page).find_map(|tag| match tag.local_name().as_ref() {
+            "img" => attr(&tag, "src"),
+            "image" => attr(&tag, "xlink:href").or_else(|| attr(&tag, "href")),
+            _ => None,
+        })?;
+        book_image(read_zip_entry(&mut archive, &entry_path(&entry, &src)?)?)
+    });
     meta
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn resolves_epub_cover_declarations_and_wrapped_images() {
+        for declaration in [
+            "<item properties='cover-image' href='images/a%20b.png'/>",
+            "<meta name='cover' content='i'/><item id='i' href='images/a%20b.png'/>",
+            "<reference type='cover' href='pages/front.xhtml#start'/>",
+        ] {
+            let path = std::env::temp_dir().join(format!("{}.epub", uuid::Uuid::new_v4()));
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            let opf =
+                format!("<package><item id='cover' href='wrong.xhtml'/>{declaration}</package>");
+            let png = b"\x89PNG\r\n\x1a\n";
+            for (name, bytes) in [
+                (
+                    "META-INF/container.xml",
+                    b"<rootfile full-path='OPS/book.opf'/>".as_slice(),
+                ),
+                ("OPS/book.opf", opf.as_bytes()),
+                (
+                    "OPS/pages/front.xhtml",
+                    b"<svg><image xlink:href='../images/a%20b.png'/></svg>",
+                ),
+                ("OPS/images/a b.png", png),
+            ] {
+                zip.start_file(name, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                zip.write_all(bytes).unwrap();
+            }
+            drop(zip.finish().unwrap());
+            let book = read_epub(&path);
+            std::fs::remove_file(path).unwrap();
+            assert_eq!(book.cover, Some(("image/png".into(), png.to_vec())));
+        }
+    }
 }
