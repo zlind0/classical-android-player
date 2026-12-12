@@ -339,6 +339,10 @@ export const api = {
   listBooksPage: (rootId: number | null, query: string, offset: number, limit: number) =>
     invoke<BookPage>("list_books_page", { rootId, query, offset, limit }),
   libraryStats: () => invoke<LibraryStats>("library_stats"),
+  receiverStatus: () => invoke<{ name: string } | null>("receiver_status"),
+  receiverPair: (code: string) => invoke<void>("receiver_pair", { code }),
+  receiverForget: () => invoke<void>("receiver_forget"),
+  receiverBackup: (restore: boolean) => invoke<boolean>("receiver_backup", { restore }),
   relayStatus: () => invoke<RelayStatus>("relay_status"),
   relayApplySettings: (settings: RelaySettings) =>
     invoke<RelayStatus>("relay_apply_settings", { settings }),

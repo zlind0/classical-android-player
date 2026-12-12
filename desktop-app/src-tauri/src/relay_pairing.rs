@@ -82,7 +82,7 @@ pub struct PairRequest {
     pub platform: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PairResponse {
     pub version: u8,
@@ -95,7 +95,7 @@ pub struct PairResponse {
     pub device_name: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct RelayInfo {
     pub addr: String,
     pub fingerprint: String,

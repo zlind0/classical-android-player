@@ -57,8 +57,11 @@ impl std::fmt::Display for MobiError {
 
 impl std::error::Error for MobiError {}
 
+trait ReadSeek: Read + Seek {}
+impl<T: Read + Seek> ReadSeek for T {}
+
 struct PdbReader {
-    file: File,
+    file: Box<dyn ReadSeek + Send>,
     file_len: u64,
     num_records: usize,
     offsets: Vec<u64>,
@@ -68,11 +71,15 @@ struct PdbReader {
 
 impl PdbReader {
     fn open(path: &Path) -> std::result::Result<Self, MobiError> {
-        let mut file = File::open(path).map_err(|e| MobiError::ParseFailed(e.to_string()))?;
+        let file = File::open(path).map_err(|e| MobiError::ParseFailed(e.to_string()))?;
         let file_len = file
             .metadata()
             .map_err(|e| MobiError::ParseFailed(e.to_string()))?
             .len();
+        Self::new(Box::new(file), file_len)
+    }
+
+    fn new(mut file: Box<dyn ReadSeek + Send>, file_len: u64) -> std::result::Result<Self, MobiError> {
         if file_len < 80 {
             return Err(MobiError::NotMobi);
         }
@@ -1039,7 +1046,15 @@ pub fn read_cover(path: &Path) -> Option<Vec<u8>> {
 
 /// Parses a MOBI / AZW / AZW3 file into cleaned chapters and optional cover image.
 pub fn parse_mobi(path: &Path) -> std::result::Result<ParsedMobi, MobiError> {
-    let mut reader = PdbReader::open(path)?;
+    parse_reader(PdbReader::open(path)?, path)
+}
+
+pub fn parse_bytes(bytes: impl AsRef<[u8]> + Send + 'static, path: &Path) -> std::result::Result<ParsedMobi, MobiError> {
+    let len = bytes.as_ref().len() as u64;
+    parse_reader(PdbReader::new(Box::new(std::io::Cursor::new(bytes)), len)?, path)
+}
+
+fn parse_reader(mut reader: PdbReader, path: &Path) -> std::result::Result<ParsedMobi, MobiError> {
     let rec0 = reader
         .record(0)
         .map_err(|e| MobiError::ParseFailed(e.to_string()))?;

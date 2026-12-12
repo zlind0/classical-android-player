@@ -1544,11 +1544,9 @@ body {
   color: #d95c5c;
 }
 
-.relay-uri {
-  font-size: 10px;
-  color: var(--muted);
-  overflow-wrap: anywhere;
-  max-width: 100%;
+.relay-textarea[readonly] {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .relay-devices {

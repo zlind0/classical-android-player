@@ -17,6 +17,7 @@ mod relay_access;
 mod relay_backend;
 mod relay_host;
 mod relay_pairing;
+mod relay_receiver;
 mod scanner;
 mod util;
 mod web_player;
@@ -150,6 +151,8 @@ pub fn run() {
             });
             eprintln!("[{APP_NAME}] relay {}", if relay.settings().enabled { "enabled" } else { "disabled" });
 
+            let receiver = Arc::new(relay_receiver::Receiver::load(&data_dir));
+            app.manage(receiver.clone());
             app.manage(AppState {
                 db: database.clone(),
                 info: info.clone(),
@@ -169,7 +172,7 @@ pub fn run() {
                 info.port, info.device_id
             );
             tauri::async_runtime::spawn(web_player::sync_lan_resources(http_state.clone()));
-            tauri::async_runtime::spawn(http_server::serve(listener, http_state));
+            tauri::async_runtime::spawn(http_server::serve(listener, http_state, receiver));
             web_player::show_player(app.handle(), port)?;
             Ok(())
         })
@@ -186,6 +189,10 @@ pub fn run() {
             commands::library_stats,
             commands::get_server_info,
             web_player::open_web_player,
+            relay_receiver::receiver_status,
+            relay_receiver::receiver_pair,
+            relay_receiver::receiver_forget,
+            relay_receiver::receiver_backup,
             commands::relay_status,
             commands::relay_apply_settings,
             commands::relay_apply_bootstrap,

@@ -570,7 +570,7 @@ fn parse_hex(text: &str) -> [u8; 16] {
     out
 }
 
-fn decode_key(text: &str) -> Result<[u8; 32]> {
+pub(crate) fn decode_key(text: &str) -> Result<[u8; 32]> {
     use base64::Engine;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(text.trim())

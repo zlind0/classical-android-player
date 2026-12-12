@@ -207,6 +207,17 @@ function paginate() {
   const fraction = page / pages;
   columns = spread.clientWidth >= 840 ? 2 : 1;
   paper.dataset.columns = columns;
+  // WebKit can retain the previous column gap after a resize. Rebuild
+  // the columns when the two margins at the spine change.
+  const columnGap = columns === 2
+    ? 2 * parseFloat(getComputedStyle(paper).paddingLeft) + "px"
+    : "";
+  if (article.style.columnGap !== columnGap) {
+    article.style.columnCount = "auto";
+    void article.offsetWidth;
+    article.style.columnGap = columnGap;
+    article.style.columnCount = "";
+  }
   const width = article.getBoundingClientRect().width;
   const gap = parseFloat(getComputedStyle(article).columnGap);
   stride = width + gap;

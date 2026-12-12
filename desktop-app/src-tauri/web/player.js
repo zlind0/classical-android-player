@@ -72,7 +72,8 @@ function resourceUrl(resource, host, values = {}) {
   const params = new URLSearchParams(values);
   if (host) {
     params.set("peer", host);
-    return `/player/peer/${resource}?${params}`;
+    const route = host.startsWith("relay:") ? "receiver" : "peer";
+    return `/player/${route}/${resource}?${params}`;
   }
   const paths = {
     library: "/library/all", music: "/media/music", art: "/media/songart",
@@ -91,8 +92,13 @@ function identify(track, device, host) {
   return { ...track, addedAt: track.addedAt || (track.dateAddedSec || 0) * 1000, device, host, key: JSON.stringify([device, identity]) };
 }
 
+// A scoped relay library may expose fewer folders than the same LAN host.
+function sourceId(snapshot, host) {
+  return host?.startsWith("relay:") ? host : snapshot.deviceId || host || "local";
+}
+
 function cacheLibrary(snapshot, host) {
-  const device = snapshot.deviceId || host || "local";
+  const device = sourceId(snapshot, host);
   snapshot.music = snapshot.music.map((track) => identify(track, device, host));
   snapshot.chapters = (snapshot.audiobooks || []).flatMap((book) => (book.chapters || []).map((chapter, index) =>
     identify({
@@ -771,7 +777,7 @@ async function connectPlaylistSources(list) {
     const host = discoveredPeers.find((entry) => entry.id === device)?.address ?? knownHosts.get(device) ?? oldHost;
     const response = await fetchOk(resourceUrl("library", host, host ? { device } : {}), { signal: AbortSignal.timeout(8000) });
     const snapshot = await response.json();
-    if (Array.isArray(snapshot.music) && (snapshot.deviceId || host || "local") === device) cacheLibrary(snapshot, host);
+    if (Array.isArray(snapshot.music) && sourceId(snapshot, host) === device) cacheLibrary(snapshot, host);
   }));
 }
 
@@ -957,11 +963,28 @@ async function loadLibrary(host = "", { device: expected, restoring = false, ref
 
 async function refreshPeers() {
   try {
-    const response = await fetchOk("/player/peers", { signal: AbortSignal.timeout(5000) });
-    const peers = await response.json();
+    const [peers, relay] = await Promise.all([
+      fetchOk("/player/peers", { signal: AbortSignal.timeout(5000) }).then(r => r.json()).catch(() => []),
+      location.hostname === "127.0.0.1"
+        ? fetchOk("/player/receiver/source", { cache: "no-store", signal: AbortSignal.timeout(3000) }).then(r => r.json()).catch(() => undefined)
+        : null,
+    ]);
+    // A failed poll says nothing about pairing. Only clear a library when
+    // the receiver explicitly reports a removed or replaced pairing.
+    if (relay !== undefined) {
+      for (const device of deviceLibraries.keys()) {
+        if (device.startsWith("relay:") && device !== relay?.address) {
+          deviceLibraries.delete(device);
+          knownHosts.delete(device);
+        }
+      }
+      if (peer.startsWith("relay:") && peer !== relay?.address) loadLibrary();
+    }
+    if (relay) peers.unshift({ ...relay, id: relay.address });
     discoveredPeers = peers;
     const focused = document.activeElement?.dataset.address;
-    if (focused && peers.some((entry) => entry.address === focused)) return;
+    if (focused && peers.length === $("peers").children.length &&
+        peers.every((entry, i) => entry.address === $("peers").children[i].dataset.address)) return;
     $("peers").replaceChildren(...peers.map(({ name, address }) => {
       const button = document.createElement("button");
       button.className = "source";
@@ -1810,7 +1833,7 @@ async function resumeQueue(saved) {
       signal: AbortSignal.timeout(8000),
     });
     const snapshot = await response.json();
-    if (Array.isArray(snapshot.music) && (snapshot.deviceId || host || "local") === source.device) {
+    if (Array.isArray(snapshot.music) && sourceId(snapshot, host) === source.device) {
       cacheLibrary(snapshot, host);
     }
   }));

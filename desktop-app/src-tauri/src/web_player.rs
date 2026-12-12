@@ -231,7 +231,7 @@ struct Peer {
     address: String,
 }
 
-fn lan_address(address: &str) -> Option<SocketAddrV4> {
+pub(crate) fn lan_address(address: &str) -> Option<SocketAddrV4> {
     let address: SocketAddrV4 = address.parse().ok()?;
     let ip = address.ip();
     (address.port() != 0 && (ip.is_private() || ip.is_link_local())).then_some(address)

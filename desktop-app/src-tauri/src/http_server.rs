@@ -687,6 +687,25 @@ async fn serve_media_source(
     serve_file(&resolved, &mime, range).await
 }
 
+pub(crate) async fn mobi_response(
+    parse: impl FnOnce() -> Result<crate::mobi_parse::ParsedMobi, crate::mobi_parse::MobiError> + Send + 'static,
+) -> Response {
+    match tokio::task::spawn_blocking(parse).await {
+        Ok(Ok(book)) => {
+            let chapters: Vec<_> = book
+                .chapters
+                .into_iter()
+                .map(|chapter| {
+                    let lines: Vec<_> = chapter.blocks.into_iter().map(|b| b.text).collect();
+                    json!({ "title": chapter.title, "text": lines.join("\n") })
+                })
+                .collect();
+            json_response(json!(chapters))
+        }
+        _ => StatusCode::UNPROCESSABLE_ENTITY.into_response(),
+    }
+}
+
 async fn media_ebook(
     State(state): State<HttpState>,
     Query(query): Query<HashMap<String, String>>,
@@ -718,21 +737,7 @@ async fn media_ebook(
         }
     };
     if query.contains_key("reader") && matches!(found.1.as_str(), "mobi" | "azw" | "azw3") {
-        let parsed = tokio::task::spawn_blocking(move || crate::mobi_parse::parse_mobi(&found.0));
-        return match parsed.await {
-            Ok(Ok(book)) => {
-                let chapters: Vec<_> = book
-                    .chapters
-                    .into_iter()
-                    .map(|chapter| {
-                        let lines: Vec<_> = chapter.blocks.into_iter().map(|b| b.text).collect();
-                        json!({ "title": chapter.title, "text": lines.join("\n") })
-                    })
-                    .collect();
-                json_response(json!(chapters))
-            }
-            _ => StatusCode::UNPROCESSABLE_ENTITY.into_response(),
-        };
+        return mobi_response(move || crate::mobi_parse::parse_mobi(&found.0)).await;
     }
     let mime = util::ebook_mime(&found.1).to_string();
     let range = headers
@@ -1001,13 +1006,13 @@ fn bytes_response(mime: &str, data: Vec<u8>) -> Response {
     response
 }
 
-enum RangeSpec {
+pub(crate) enum RangeSpec {
     Full,
     Partial(u64, u64),
     Invalid,
 }
 
-fn parse_range(header_value: Option<&str>, total: u64) -> RangeSpec {
+pub(crate) fn parse_range(header_value: Option<&str>, total: u64) -> RangeSpec {
     let Some(value) = header_value else {
         return RangeSpec::Full;
     };
@@ -1154,7 +1159,11 @@ pub fn pick_port_and_listener() -> std::io::Result<(std::net::TcpListener, u16)>
     Ok((listener, port))
 }
 
-pub async fn serve(listener: std::net::TcpListener, state: HttpState) {
+pub async fn serve(
+    listener: std::net::TcpListener,
+    state: HttpState,
+    receiver: Arc<crate::relay_receiver::Receiver>,
+) {
     let listener = match tokio::net::TcpListener::from_std(listener) {
         Ok(listener) => listener,
         Err(err) => {
@@ -1162,8 +1171,10 @@ pub async fn serve(listener: std::net::TcpListener, state: HttpState) {
             return;
         }
     };
-    let app = build_router(state);
-    if let Err(err) = axum::serve(listener, app).await {
+    // Never expose the receiving side through the in-process host backend.
+    let routes = crate::relay_receiver::routes(receiver, state.info.port);
+    let app = build_router(state).merge(routes);
+    if let Err(err) = axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>()).await {
         eprintln!("[{APP_NAME}] HTTP server stopped: {err}");
     }
 }

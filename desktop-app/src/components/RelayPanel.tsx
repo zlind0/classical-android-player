@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
   formatBytes,
@@ -15,7 +15,13 @@ interface RelayPanelProps {
 
 export function RelayPanel({ onClose, onToast }: RelayPanelProps) {
   const [status, setStatus] = useState<RelayStatus | null>(null);
+  const [receiver, setReceiver] = useState<string>();
+  const [invitation, setInvitation] = useState("");
+  const [receiverError, setReceiverError] = useState("");
+  const [receiving, setReceiving] = useState(false);
   const [bootstrap, setBootstrap] = useState("");
+  const lanCode = useRef<HTMLTextAreaElement>(null);
+  const remoteCode = useRef<HTMLTextAreaElement>(null);
   const [pairLabel, setPairLabel] = useState("");
   const [pairing, setPairing] = useState<RelayPairStart | null>(null);
   const [remotePairing, setRemotePairing] = useState<RelayRemotePairStart | null>(null);
@@ -33,6 +39,33 @@ export function RelayPanel({ onClose, onToast }: RelayPanelProps) {
       return new Set();
     }
   });
+
+  const loadReceiver = useCallback(async () => {
+    const source = await api.receiverStatus();
+    setReceiver(source?.name);
+  }, []);
+
+  useEffect(() => { loadReceiver().catch(err => setReceiverError(String(err))); }, [loadReceiver]);
+
+  const updateReceiver = async (action: "pair" | "forget" | "backup" | "restore") => {
+    if (action === "forget" && !window.confirm("从本机移除接收端凭据？提供端的设备授权将保留。")) return;
+    if (action === "restore" && !window.confirm("恢复将替换当前接收端配对。请只选择可信的备份。")) return;
+    setReceiving(true);
+    setReceiverError("");
+    try {
+      if (action === "pair") await api.receiverPair(invitation.trim());
+      else if (action === "forget") await api.receiverForget();
+      else if (!await api.receiverBackup(action === "restore")) return;
+      setInvitation("");
+      await loadReceiver();
+      onToast({ pair: "配对成功，请在播放器左侧的曲库中选择公网中继", forget: "已移除配对",
+        backup: "已备份接收端", restore: "已恢复接收端" }[action]);
+    } catch (err) {
+      setReceiverError(String(err));
+    } finally {
+      setReceiving(false);
+    }
+  };
 
   const load = useCallback(async () => {
     try {
@@ -117,14 +150,22 @@ export function RelayPanel({ onClose, onToast }: RelayPanelProps) {
     }
   };
 
-  const copyRemoteCode = async () => {
-    if (!remotePairing) return;
+  const copyPairing = async (field: HTMLTextAreaElement | null) => {
+    if (!field) return;
+    field.focus();
+    field.select();
     try {
-      await navigator.clipboard.writeText(remotePairing.code);
-      onToast("配对字符串已复制");
+      await navigator.clipboard.writeText(field.value);
     } catch {
-      onToast("复制失败，请手动选中复制");
+      // Some desktop WebViews only allow copying the current selection.
+      try {
+        if (!document.execCommand("copy")) throw new Error();
+      } catch {
+        onToast("配对码已选中，请按 ⌘C 或 Ctrl+C 复制");
+        return;
+      }
     }
+    onToast("配对码已复制");
   };
 
   const cancelPairing = async () => {
@@ -134,7 +175,7 @@ export function RelayPanel({ onClose, onToast }: RelayPanelProps) {
   };
 
   const revoke = async (id: string) => {
-    if (!window.confirm("撤销后该设备需要重新扫码配对，已下载的媒体不受影响。继续？")) return;
+    if (!window.confirm("撤销后该设备需要重新配对，已下载的媒体不受影响。继续？")) return;
     try {
       const next = await api.relayRevokeDevice(id);
       setStatus(next);
@@ -190,7 +231,7 @@ export function RelayPanel({ onClose, onToast }: RelayPanelProps) {
   const resetEncryption = async () => {
     if (
       !window.confirm(
-        "重置端到端加密会更换媒体密钥：中继上已缓存的分片、资料库快照、所有已配对设备全部作废，所有手机都要重新扫码配对。确定继续？",
+        "重置端到端加密会更换媒体密钥：中继上已缓存的分片、资料库快照、所有已配对设备全部作废，所有接收设备都要重新配对。确定继续？",
       )
     ) {
       return;
@@ -227,9 +268,40 @@ export function RelayPanel({ onClose, onToast }: RelayPanelProps) {
 
         {error && <div className="banner error">{error}</div>}
 
+        <section className="relay-section">
+          <h3>接收其他电脑的内容</h3>
+          {receiver ? (
+            <div className="relay-actions">
+              <strong>{receiver}</strong>
+              <button className="btn ghost small" disabled={receiving} onClick={() => updateReceiver("forget")}>移除配对</button>
+            </div>
+          ) : (
+            <>
+              <textarea className="relay-textarea" rows={2} spellCheck={false} autoComplete="off"
+                aria-label="接收端配对字符串" placeholder="粘贴提供端的远程配对字符串或局域网配对链接"
+                value={invitation} onChange={event => setInvitation(event.target.value)} />
+              <div className="relay-actions">
+                <button className="btn primary" disabled={receiving || !invitation.trim()} onClick={() => updateReceiver("pair")}>
+                  {receiving ? "处理中…" : "配对并连接"}
+                </button>
+              </div>
+            </>
+          )}
+          <p className="relay-hint">配对后，请在提供端为本机勾选共享文件夹，再从播放器左侧的「曲库」打开公网中继。</p>
+          {receiverError && <div className="banner error">{receiverError}</div>}
+          <details className="relay-advanced">
+            <summary>备份与恢复</summary>
+            <p className="relay-hint">仅备份接收端配对。文件含未加密的设备私钥和媒体密钥，请妥善保管。</p>
+            <div className="relay-actions">
+              <button className="btn ghost small" disabled={receiving} onClick={() => updateReceiver("backup")}>导出备份</button>
+              <button className="btn ghost small" disabled={receiving} onClick={() => updateReceiver("restore")}>恢复备份</button>
+            </div>
+          </details>
+        </section>
+
         {!configured && (
           <section className="relay-section">
-            <h3>连接中继服务器</h3>
+            <h3>提供本机内容 · 连接中继服务器</h3>
             <p className="relay-hint">{bootstrapHint}</p>
             <textarea
               className="relay-textarea"
@@ -249,7 +321,7 @@ export function RelayPanel({ onClose, onToast }: RelayPanelProps) {
         {configured && (
           <>
             <section className="relay-section">
-              <h3>运行状态</h3>
+              <h3>提供本机内容 · 运行状态</h3>
               <div className="relay-status-row">
                 <span className={agent?.connected ? "dot ok" : "dot bad"} />
                 {agent?.connected ? "已连接中继" : "未连接"}
@@ -270,7 +342,7 @@ export function RelayPanel({ onClose, onToast }: RelayPanelProps) {
             <section className="relay-section">
               <h3>添加设备</h3>
               <p className="relay-hint">
-                手机需要与这台电脑连同一个 Wi-Fi。用手机系统相机扫码，确认后自动完成证书与密钥交接。
+                同一局域网内，手机可扫码配对，电脑可复制二维码旁的配对链接。
               </p>
               <div className="relay-pair-row">
                 <input
@@ -292,11 +364,23 @@ export function RelayPanel({ onClose, onToast }: RelayPanelProps) {
                     <span className={remaining <= 60 ? "relay-countdown warn" : "relay-countdown"}>
                       {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, "0")}
                     </span>
+                    <button className="btn ghost small" onClick={() => copyPairing(lanCode.current)}>
+                      复制配对码
+                    </button>
                     <button className="btn ghost small" onClick={cancelPairing}>
                       作废
                     </button>
                   </div>
-                  <code className="relay-uri">{pairing.uri}</code>
+                  <textarea
+                    ref={lanCode}
+                    className="relay-textarea"
+                    aria-label="局域网配对码"
+                    rows={3}
+                    readOnly
+                    value={pairing.uri}
+                    onFocus={event => event.currentTarget.select()}
+                    onClick={event => event.currentTarget.select()}
+                  />
                 </div>
               )}
 
@@ -304,7 +388,7 @@ export function RelayPanel({ onClose, onToast }: RelayPanelProps) {
                 <summary>远程配对（不需要同一 Wi-Fi）</summary>
                 <p className="relay-hint">
                   生成一段包含中继地址、证书、私钥、媒体密钥的配对字符串，gzip + Base64 编码。
-                  发给手机后在「公网中继 → 配对」里粘贴即可；过期后手机端会拒绝导入。
+                  请通过安全渠道发送给接收设备，在「公网中继」里粘贴配对。
                 </p>
                 <div className="relay-pair-row">
                   <input
@@ -338,7 +422,7 @@ export function RelayPanel({ onClose, onToast }: RelayPanelProps) {
                       <span className={remoteRemaining <= 60 ? "relay-countdown warn" : "relay-countdown"}>
                         {Math.floor(remoteRemaining / 60)}:{String(remoteRemaining % 60).padStart(2, "0")}
                       </span>
-                      <button className="btn ghost small" onClick={copyRemoteCode}>
+                      <button className="btn ghost small" onClick={() => copyPairing(remoteCode.current)}>
                         复制
                       </button>
                       <button className="btn ghost small" onClick={() => setRemotePairing(null)}>
@@ -347,6 +431,7 @@ export function RelayPanel({ onClose, onToast }: RelayPanelProps) {
                     </div>
                     <textarea
                       className="relay-textarea"
+                      ref={remoteCode}
                       rows={4}
                       readOnly
                       value={remotePairing.code}
