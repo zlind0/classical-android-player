@@ -101,30 +101,57 @@ const legacySessionKey = "nostalgiaPod.player-session";
 const targets = new Set(["trackNumber", "discNumber", "title", "durationSec", "artist", "album",
   "genre", "year", "playCount", "addedAt"]);
 
-export function decodeSession(raw) {
-  if (!record(raw)) return null;
-  const text = (value) => typeof value === "string" ? value : "";
-  const offset = (value) => clamp(value, 0, Number.MAX_SAFE_INTEGER, 0);
+const text = (value) => typeof value === "string" ? value : "";
+const offset = (value) => clamp(value, 0, Number.MAX_SAFE_INTEGER, 0);
+function decodeBook(book) {
+  if (!record(book) || !text(book.path)) return null;
+  return {
+    path: book.path, title: text(book.title), author: text(book.author), hasCover: book.hasCover === true,
+    device: text(book.device), host: text(book.host),
+  };
+}
+
+export function decodeView(raw = {}) {
   const sorts = (value) => Array.isArray(value) ? value.filter((rule) =>
     record(rule) && targets.has(rule.key) && [1, -1].includes(rule.direction)) : [];
-  const playback = record(raw.playback) && record(raw.playback.current) && Array.isArray(raw.playback.sources)
-    && Array.isArray(raw.playback.queue) && Array.isArray(raw.playback.order) ? raw.playback : null;
   return {
     host: text(raw.host), device: text(raw.device),
-    view: ["music", "audiobooks", "books"].includes(raw.view) ? raw.view : "music",
+    view: ["music", "audiobooks", "books", "shelf"].includes(raw.view) ? raw.view : "music",
     libraryView: ["artists", "albums", "genres", "recent", "songs", "playlist"].includes(raw.libraryView) ? raw.libraryView : "artists",
     artist: text(raw.artist), album: text(raw.album), artistSearch: text(raw.artistSearch),
     playlist: text(raw.playlist), search: text(raw.search), genre: text(raw.genre),
     audiobook: text(raw.audiobook), bookRoot: text(raw.bookRoot), focused: text(raw.focused),
-    bookItems: Array.isArray(raw.bookItems) ? raw.bookItems.slice(0, 300)
-      .filter((book) => record(book) && typeof book.path === "string")
-      .map((book) => ({path: book.path, title: text(book.title), author: text(book.author), hasCover: book.hasCover === true})) : null,
+    bookItems: Array.isArray(raw.bookItems) ? raw.bookItems.slice(0, 300).map(decodeBook).filter(Boolean) : null,
+    reading: decodeBook(raw.reading),
+    albumPage: Math.floor(offset(raw.albumPage)),
     page: Math.floor(offset(raw.page)), top: offset(raw.top), left: offset(raw.left),
     artistScroll: offset(raw.artistScroll), albumScroll: offset(raw.albumScroll), sidebar: offset(raw.sidebar),
     selected: Array.isArray(raw.selected) ? raw.selected
       .filter((item) => Array.isArray(item) && typeof item[0] === "string") : [],
+    sorts: sorts(raw.sorts), albumSorts: sorts(raw.albumSorts),
+  };
+}
+
+export function decodeSession(raw) {
+  if (!record(raw)) return null;
+  const playback = record(raw.playback) && record(raw.playback.current) && Array.isArray(raw.playback.sources)
+    && Array.isArray(raw.playback.queue) && Array.isArray(raw.playback.order) ? raw.playback : null;
+  const history = [];
+  for (const entry of Array.isArray(raw.history) ? raw.history : []) {
+    const book = decodeBook(entry);
+    if (!book || !book.device) continue;
+    const point = record(entry.point) ? entry.point : {};
+    history.push({ ...book, point: {
+      chapter: Math.floor(offset(point.chapter)), fraction: clamp(point.fraction, 0, 1, 0),
+      anchor: text(point.anchor), end: point.end === true,
+      nodes: Array.isArray(point.nodes) && point.nodes.every(Number.isSafeInteger) ? point.nodes : [],
+      offset: Math.floor(offset(point.offset)),
+    } });
+  }
+  return {
+    ...decodeView(raw), playback, history,
+    tabs: Array.isArray(raw.tabs) ? raw.tabs.filter(record).map(decodeView) : [],
     groups: Array.isArray(raw.groups) ? raw.groups.filter((value) => typeof value === "boolean") : [],
-    sorts: sorts(raw.sorts), albumSorts: sorts(raw.albumSorts), playback,
   };
 }
 

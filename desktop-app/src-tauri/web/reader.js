@@ -7,7 +7,7 @@ const article = paper.querySelector("article");
 const contents = byId("contents");
 const speak = byId("read-aloud");
 const bar = document.querySelector("main > .library-bar");
-let request, publication, position, speech, origin;
+let request, publication, position, speech, origin, onProgress, onClose;
 const images = new Map();
 
 function decode(bytes) {
@@ -131,12 +131,18 @@ function epub(bytes) {
   return { spine, toc, render };
 }
 
+function speechState(active, label) {
+  speak.setAttribute("aria-pressed", String(active));
+  speak.setAttribute("aria-label", label);
+  speak.title = label;
+}
+
 function stop() {
   if (speech) {
     speech = null;
     window.speechSynthesis.cancel();
   }
-  speak.textContent = "朗读";
+  speechState(false, "朗读本章");
 }
 
 function clearPage() {
@@ -175,6 +181,27 @@ function firstVisibleText() {
   return range;
 }
 
+// A DOM path and text offset survive reflow. Keep a relative page as a
+// fallback for image-only pages or a book that has since changed.
+function readingPosition() {
+  const nodes = [];
+  for (let node = readingPoint?.startContainer; node && node !== article; node = node.parentNode) {
+    nodes.unshift(Array.prototype.indexOf.call(node.parentNode.childNodes, node));
+  }
+  return { chapter: position, nodes, offset: readingPoint?.startOffset || 0,
+    fraction: page / pages, anchor: targetAnchor, end: endOfChapter };
+}
+
+function restorePoint(point) {
+  if (!point?.nodes?.length) return null;
+  const node = point.nodes.reduce((parent, i) => parent?.childNodes[i], article);
+  if (!node || point.offset > (node.length ?? node.childNodes.length)) return null;
+  const range = document.createRange();
+  range.setStart(node, point.offset);
+  range.collapse(true);
+  return range;
+}
+
 function paginate() {
   if (!publication || reader.hidden || !spread.clientWidth) return;
   const fraction = page / pages;
@@ -190,6 +217,7 @@ function paginate() {
   page = Math.min(pages - 1, Math.max(0, page));
   article.style.transform = 'translateX(' + (-page * stride) + 'px)';
   if (!target && !endOfChapter && page > 0) readingPoint = firstVisibleText();
+  onProgress?.(readingPosition());
   previous.disabled = position === 0 && page === 0;
   nextPage.disabled = position === publication.spine.length - 1 && page === pages - 1;
   const first = page * columns + 1;
@@ -199,6 +227,18 @@ function paginate() {
 new ResizeObserver(paginate).observe(spread);
 article.addEventListener("load", paginate, true);
 document.fonts.addEventListener("loadingdone", paginate);
+
+const smaller = byId("font-down");
+const larger = byId("font-up");
+function resizeText(delta) {
+  const size = Math.max(13, Math.min(35, parseFloat(getComputedStyle(article).fontSize) + delta));
+  article.style.fontSize = size + "px";
+  smaller.disabled = size === 13;
+  larger.disabled = size === 35;
+  paginate();
+}
+smaller.onclick = () => resizeText(-2);
+larger.onclick = () => resizeText(2);
 
 function turn(direction) {
   if (!publication || (direction < 0 ? previous : nextPage).disabled) return;
@@ -213,11 +253,6 @@ function turn(direction) {
 }
 previous.onclick = () => turn(-1);
 nextPage.onclick = () => turn(1);
-paper.onclick = event => {
-  if (event.target.closest("a, button") || !window.getSelection().isCollapsed) return;
-  const rect = paper.getBoundingClientRect();
-  turn(event.clientX < rect.left + rect.width / 2 ? -1 : 1);
-};
 document.addEventListener("keydown", event => {
   if (reader.hidden || dialog.open || event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey ||
       event.target.closest("input, textarea, select, dialog, .toggle-group, [contenteditable]")) return;
@@ -228,7 +263,7 @@ document.addEventListener("keydown", event => {
   }
 });
 
-function show(index, anchor, last = false) {
+function show(index, anchor, last = false, saved) {
   clearPage();
   position = index;
   page = 0;
@@ -236,6 +271,11 @@ function show(index, anchor, last = false) {
   endOfChapter = last;
   try { publication.render(index); }
   catch (error) { article.textContent = error.message; }
+  if (saved) {
+    readingPoint = restorePoint(saved);
+    page = saved.fraction;
+    pages = 1;
+  }
   for (const element of article.querySelectorAll("[data-anchor]")) anchors.set(element.dataset.anchor, element);
   paginate();
   paper.focus({ preventScroll: true });
@@ -258,11 +298,11 @@ speak.onclick = () => {
     line.onerror = () => {
       if (speech !== line) return;
       stop();
-      speak.textContent = "朗读失败，重试";
+      speechState(false, "朗读失败，重试");
     };
     window.speechSynthesis.speak(line);
   }
-  speak.textContent = "停止";
+  speechState(true, "停止朗读");
   next();
 };
 // Match the mobile reader's adaptive expansion and reveal the entire current branch.
@@ -369,6 +409,9 @@ export function closeReader() {
   bar.hidden = false;
   byId("book-collection").hidden = false;
   origin?.focus({ preventScroll: true });
+  const closed = onClose;
+  onProgress = onClose = null;
+  closed?.();
 }
 byId("shelf-back").onclick = closeReader;
 reader.onkeydown = event => {
@@ -376,8 +419,11 @@ reader.onkeydown = event => {
   if (event.target === paper && event.code === "Space") event.stopPropagation();
 };
 
-export async function openReader(title, path, url) {
+export async function openReader(title, path, url, options) {
   closeReader();
+  onProgress = options.onProgress;
+  onClose = options.onClose;
+  byId("shelf-back").textContent = "‹ " + options.back;
   origin = document.activeElement;
   request = new AbortController();
   const { signal } = request;
@@ -404,8 +450,13 @@ export async function openReader(title, path, url) {
     if (!toc.length) spine.forEach((path, i) => toc.push({ path, title: "第 " + (i + 1) + " 节" }));
     for (const item of toc) item.level ??= 0;
     contents.disabled = false;
-    show(0);
+    const saved = options.point;
+    if (saved && saved.chapter < spine.length) show(saved.chapter, saved.anchor, saved.end, saved);
+    else show(0);
   } catch (error) {
-    if (!signal.aborted) article.textContent = "打开失败 · " + error.message;
+    if (!signal.aborted) {
+      publication = null;
+      article.textContent = "打开失败 · " + error.message;
+    }
   }
 }

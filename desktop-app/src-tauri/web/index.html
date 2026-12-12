@@ -96,7 +96,9 @@
             <button class="source" data-library-view="artists" aria-current="true">艺人</button>
             <button class="source" data-library-view="genres">流派</button>
             <button class="source" data-library-view="recent">最近添加</button>
-            <button class="source" data-library-view="books">图书</button>
+            <button class="source" data-library-view="books">书库</button>
+            <button class="source" data-library-view="shelf">书架</button>
+            <button class="source" data-library-view="audiobooks">有声书</button>
           </div>
         </details>
         <details open>
@@ -127,15 +129,11 @@
         <button id="browse-back" hidden>‹ 返回专辑</button>
         <label id="genre-label" hidden>流派<select id="genre"></select></label>
         <select id="audiobook-filter" aria-label="筛选有声书" hidden></select>
+        <strong id="recent-reading" hidden>最近阅读</strong>
         <div id="book-filters" hidden>
           <label>书库<select id="book-root"></select></label>
           <button id="random-books">随机选书</button>
         </div>
-        <nav class="media-tabs" aria-label="媒体类型">
-          <button id="show-music" aria-current="true">音乐</button>
-          <button id="show-audiobooks">有声书</button>
-          <button id="show-books">图书</button>
-        </nav>
         <div id="table-actions" hidden>
           <select id="add-to-playlist" aria-label="将勾选曲目加入歌单" disabled></select>
           <button id="remove-tracks" hidden disabled>移出歌单</button>
@@ -168,17 +166,36 @@
           <button id="contents" aria-haspopup="dialog">目录</button>
           <strong id="reading-title"></strong>
           <div class="pagination">
-            <button id="prev-page" aria-label="上一页">‹</button>
+            <button id="prev-page" class="reader-tool" aria-label="上一页" title="上一页">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
+            </button>
             <output id="page-count"></output>
-            <button id="next-page" aria-label="下一页">›</button>
+            <button id="next-page" class="reader-tool" aria-label="下一页" title="下一页">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
+            </button>
+          </div>
+          <div class="reader-tools" role="group" aria-label="正文字号">
+            <button id="font-down" class="reader-tool" aria-label="减小字号" title="减小字号">A−</button>
+            <button id="font-up" class="reader-tool" aria-label="增大字号" title="增大字号">A+</button>
           </div>
           <div class="toggle-group" role="group" aria-label="纸张颜色">
             <button data-paper="white">白</button><button data-paper="brown">棕</button><button data-paper="dark">深灰</button>
           </div>
-          <button id="read-aloud">朗读</button>
-          <a id="save-book" download>下载</a>
+          <div class="reader-tools">
+            <button id="read-aloud" class="reader-tool" aria-label="朗读本章" title="朗读本章" aria-pressed="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="8" cy="8" r="3.5"/>
+                <path d="M1.5 20v-1a6.5 5 0 0 1 13 0v1M15.5 7a5 5 0 0 1 0 7M19 4a9.5 9.5 0 0 1 0 13"/>
+              </svg>
+            </button>
+            <a id="save-book" class="reader-tool" download aria-label="下载图书" title="下载图书">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 3v12m-5-5 5 5 5-5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4"/>
+              </svg>
+            </a>
+          </div>
         </div>
-        <div id="paper" tabindex="0" aria-label="点击左右半页或使用左右方向键翻页">
+        <div id="paper" tabindex="0" aria-label="正文，使用工具栏按钮或左右方向键翻页">
           <div id="spread"><article></article></div>
         </div>
         <dialog id="toc" aria-labelledby="toc-title">

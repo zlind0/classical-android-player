@@ -151,7 +151,10 @@ pub fn book_image(data: Vec<u8>) -> Option<(String, Vec<u8>)> {
     Some((format.to_mime_type().to_string(), data))
 }
 
-fn read_zip_entry(archive: &mut zip::ZipArchive<std::fs::File>, name: &str) -> Option<Vec<u8>> {
+fn read_zip_entry(
+    archive: &mut zip::ZipArchive<impl Read + std::io::Seek>,
+    name: &str,
+) -> Option<Vec<u8>> {
     let mut file = archive.by_name(name).ok()?;
     if file.size() > 12 * 1024 * 1024 {
         return None;
@@ -163,11 +166,13 @@ fn read_zip_entry(archive: &mut zip::ZipArchive<std::fs::File>, name: &str) -> O
 
 /// Minimal EPUB parser: title, author and cover image from the OPF package.
 pub fn read_epub(path: &Path) -> BookMeta {
+    std::fs::File::open(path)
+        .map(read_epub_source)
+        .unwrap_or_default()
+}
+
+pub fn read_epub_source(file: impl Read + std::io::Seek) -> BookMeta {
     let mut meta = BookMeta::default();
-    let file = match std::fs::File::open(path) {
-        Ok(f) => f,
-        Err(_) => return meta,
-    };
     let mut archive = match zip::ZipArchive::new(file) {
         Ok(a) => a,
         Err(_) => return meta,
@@ -192,6 +197,7 @@ pub fn read_epub(path: &Path) -> BookMeta {
     let mut declared = None;
     let mut cover_id = None;
     let mut guide = None;
+    let mut first_page = None;
     let mut items = Vec::new();
     for tag in elements(&opf) {
         match tag.local_name().as_ref() {
@@ -201,6 +207,7 @@ pub fn read_epub(path: &Path) -> BookMeta {
             "reference" if attr(&tag, "type").as_deref() == Some("cover") => {
                 guide = attr(&tag, "href");
             }
+            "itemref" if first_page.is_none() => first_page = attr(&tag, "idref"),
             "item" => {
                 let Some(href) = attr(&tag, "href") else {
                     continue;
@@ -231,8 +238,15 @@ pub fn read_epub(path: &Path) -> BookMeta {
                     .starts_with("cover.")
         })
         .map(|(_, href)| href.clone());
-    let candidates = [declared, legacy, guide].into_iter().flatten().chain(named);
-    meta.cover = candidates.take(8).find_map(|href| {
+    let front = items.iter().find(|(id, _)| Some(id) == first_page.as_ref());
+    let candidates = [declared, legacy, guide]
+        .into_iter()
+        .flatten()
+        .chain(named)
+        .take(8)
+        .map(|href| (href, false))
+        .chain(front.map(|(_, href)| (href.clone(), true)));
+    meta.cover = candidates.into_iter().find_map(|(href, require_label)| {
         let entry = entry_path(&opf_path, &href)?;
         let data = read_zip_entry(&mut archive, &entry)?;
         if image::guess_format(&data).is_ok() {
@@ -240,11 +254,20 @@ pub fn read_epub(path: &Path) -> BookMeta {
         }
         // EPUB 2 guide references often lead to XHTML containing an SVG image.
         let page = std::str::from_utf8(&data).ok()?;
-        let src = elements(page).find_map(|tag| match tag.local_name().as_ref() {
-            "img" => attr(&tag, "src"),
-            "image" => attr(&tag, "xlink:href").or_else(|| attr(&tag, "href")),
-            _ => None,
-        })?;
+        // Some converted books only identify the cover in the first spine
+        // document. Do not mistake an unlabelled illustration for a cover.
+        let src = elements(page)
+            .filter(|tag| {
+                !require_label
+                    || attr(tag, "alt").is_some_and(|alt| {
+                        alt.trim().eq_ignore_ascii_case("cover") || alt.trim() == "封面"
+                    })
+            })
+            .find_map(|tag| match tag.local_name().as_ref() {
+                "img" => attr(&tag, "src"),
+                "image" => attr(&tag, "xlink:href").or_else(|| attr(&tag, "href")),
+                _ => None,
+            })?;
         book_image(read_zip_entry(&mut archive, &entry_path(&entry, &src)?)?)
     });
     meta
@@ -258,6 +281,7 @@ mod tests {
     #[test]
     fn resolves_epub_cover_declarations_and_wrapped_images() {
         for declaration in [
+            "<item id='front' href='pages/front.xhtml'/><itemref idref='front'/>",
             "<item properties='cover-image' href='images/a%20b.png'/>",
             "<meta name='cover' content='i'/><item id='i' href='images/a%20b.png'/>",
             "<reference type='cover' href='pages/front.xhtml#start'/>",
@@ -275,7 +299,7 @@ mod tests {
                 ("OPS/book.opf", opf.as_bytes()),
                 (
                     "OPS/pages/front.xhtml",
-                    b"<svg><image xlink:href='../images/a%20b.png'/></svg>",
+                    b"<svg><image alt='cover' xlink:href='../images/a%20b.png'/></svg>",
                 ),
                 ("OPS/images/a b.png", png),
             ] {

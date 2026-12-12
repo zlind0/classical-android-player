@@ -377,6 +377,8 @@ fn client() -> &'static reqwest::Client {
     })
 }
 
+mod peer_cover;
+
 const BAD_PEER: Failure = (StatusCode::BAD_GATEWAY, "无法连接媒体库，或对方返回了错误");
 
 async fn peer_resource(
@@ -399,12 +401,18 @@ async fn peer_resource(
         )
         .await;
     }
+    if resource == "book-cover" {
+        let path = query.get("path").ok_or((StatusCode::BAD_REQUEST, "缺少图书路径"))?;
+        return match peer_cover::load(address, path).await {
+            Some((mime, data)) => Ok(([(header::CONTENT_TYPE, mime)], data).into_response()),
+            None => Err((StatusCode::NOT_FOUND, "没有可用的图书封面")),
+        };
+    }
     let (path, parameters): (&str, &[&str]) = match resource.as_str() {
         "music" => ("/media/music", &["id"]),
         "audiobook" => ("/media/audiobook", &["path"]),
         "art" => ("/media/songart", &["id"]),
         "ebook" => ("/media/ebook", &["path", "reader"]),
-        "book-cover" => ("/media/book-cover", &["path"]),
         "book-search" => ("/library/ebook/search", &["rootKey", "q", "limit"]),
         "book-random" => ("/library/ebook/random", &["rootKey", "count"]),
         _ => return Err((StatusCode::NOT_FOUND, "未知媒体资源")),
@@ -442,7 +450,7 @@ async fn peer_resource(
     *response.status_mut() = status;
     let mime = match resource.as_str() {
         "library" | "book-search" | "book-random" => "application/json",
-        "art" | "book-cover" => "image/jpeg",
+        "art" => "image/jpeg",
         _ => "application/octet-stream",
     };
     response
@@ -457,7 +465,7 @@ async fn peer_resource(
                     "image/jpeg" | "image/png" | "image/webp" | "image/avif" | "image/gif"
                 )
         });
-        if matches!(resource.as_str(), "art" | "book-cover" | "music" | "audiobook") && passive {
+        if matches!(resource.as_str(), "art" | "music" | "audiobook") && passive {
             response
                 .headers_mut()
                 .insert(header::CONTENT_TYPE, value.clone());

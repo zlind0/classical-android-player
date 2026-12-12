@@ -41,6 +41,7 @@
   --well: var(--bevel-inset), 0 1px 0 var(--lip), 0 0 #0000;
   --float: var(--elev-float-2);
   --window: var(--elev-float-3);
+  --pill: 999px;
   --bezel: linear-gradient(#ffffff, #e6e6e6);
   --bezel-pressed: linear-gradient(#d4d4d4, #e2e2e2);
   --bezel-edge: #7a7a7a;
@@ -80,21 +81,35 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 button, select, input, textarea { font: inherit; color: inherit; }
-/* The Aqua bezel and well utilities on native controls. Navigation and table
-   buttons use their own surfaces so selected rows can paint edge to edge. */
-:where(button, select, input:not([type=range], [type=checkbox], [type=file]), textarea) {
+/* Shared Aqua push buttons and input wells. */
+:where(button, a.reader-tool, select, input:not([type=range], [type=checkbox], [type=file]), textarea) {
   border: 1px solid var(--bezel-edge);
   border-radius: 4px;
   padding: .24rem .5rem;
 }
-:where(button:not(.source, #now-cover, #now-info, #elapsed), select) {
+:where(button, a.reader-tool, select) {
+  border-radius: var(--pill);
+  padding-inline: .78rem;
+}
+:where(button:not(.source, #now-cover, #now-info, #elapsed), a.reader-tool, select) {
   background: var(--bezel);
   box-shadow: var(--raised);
   text-shadow: var(--text-engrave);
 }
-:where(button, select):active:not(:disabled) {
+:where(button, a.reader-tool, select):active:not(:disabled) {
   background: var(--bezel-pressed);
   box-shadow: var(--pressed);
+}
+select {
+  appearance: none;
+  padding-inline-end: 1.7rem;
+  background:
+    linear-gradient(45deg, transparent 46%, currentColor 48% 65%, transparent 67%) right 13px center / 5px 5px no-repeat,
+    linear-gradient(-45deg, transparent 46%, currentColor 48% 65%, transparent 67%) right 9px center / 5px 5px no-repeat,
+    var(--bezel);
+}
+@media (forced-colors: active) {
+  select { appearance: auto; }
 }
 :where(input:not([type=range], [type=checkbox], [type=file]), textarea) {
   background: #fff;
@@ -102,7 +117,7 @@ button, select, input, textarea { font: inherit; color: inherit; }
   box-shadow: var(--well);
 }
 button { cursor: pointer; }
-:where(button:not(.source, #now-cover, #now-info, #elapsed)):hover:not(:disabled, :active) {
+:where(button:not(.source, #now-cover, #now-info, #elapsed), a.reader-tool):hover:not(:disabled, :active) {
   filter: brightness(.96);
 }
 button:disabled { opacity: .55; cursor: default; }
@@ -151,13 +166,61 @@ input[type=range]::-moz-range-thumb {
   input[type=range] { appearance: auto; }
 }
 
-/* Single-selection ToggleGroup */
-.toggle-group { display: inline-flex; }
-.toggle-group button { border-radius: 0; min-width: 38px; }
-.toggle-group button:first-child { border-radius: 5px 0 0 5px; }
-.toggle-group button:last-child { border-radius: 0 5px 5px 0; }
-.toggle-group button + button { margin-left: -1px; }
-.toggle-group button[aria-pressed=true] {
-  position: relative; background: var(--aqua-active); border-color: var(--aqua-edge);
-  box-shadow: var(--pressed); color: #101c2b;
+/* Segmented controls share one outline, with only the exposed ends rounded. */
+:is(.toggle-group, .tabs, .segmented) {
+  display: inline-flex;
+  border-radius: var(--pill);
+  box-shadow: var(--raised);
+}
+:is(.toggle-group, .tabs, .segmented) > button {
+  flex: 1 0 auto;
+  border-radius: 0;
+  box-shadow: inset 0 1px #ffffff80, inset 0 -1px #00000010;
+}
+:is(.toggle-group, .tabs, .segmented) > button + button { border-inline-start: 0; }
+:is(.toggle-group, .tabs, .segmented) > button:first-child {
+  border-start-start-radius: var(--pill);
+  border-end-start-radius: var(--pill);
+}
+:is(.toggle-group, .tabs, .segmented) > button:last-child {
+  border-start-end-radius: var(--pill);
+  border-end-end-radius: var(--pill);
+}
+:is(.toggle-group, .tabs, .segmented) > button:is([aria-pressed=true], .active) {
+  background: var(--aqua-active);
+  border-color: var(--aqua-edge);
+  box-shadow: var(--pressed);
+  color: #101c2b;
+}
+.toggle-group button { min-width: 42px; }
+
+/* Native scroll areas keep their keyboard, wheel and thumb-drag behavior. */
+@media (forced-colors: none) {
+  ::-webkit-scrollbar { width: 15px; height: 15px; }
+  ::-webkit-scrollbar-corner { background: #e8e8e8; }
+  ::-webkit-scrollbar-track {
+    background: linear-gradient(to right, #d4d4d4, #f5f5f5 60%, #e4e4e4);
+    box-shadow: inset 1px 0 #aaa, inset 3px 0 4px #0001;
+  }
+  ::-webkit-scrollbar-track:horizontal {
+    background: linear-gradient(#d4d4d4, #f5f5f5 60%, #e4e4e4);
+    box-shadow: inset 0 1px #aaa, inset 0 3px 4px #0001;
+  }
+  ::-webkit-scrollbar-thumb {
+    min-height: 26px;
+    min-width: 26px;
+    border: 2px solid transparent;
+    border-radius: var(--pill);
+    background: linear-gradient(to right, #c4ddf5, #83b4e7 40%, #5797d3 41%, #a9dcf5) padding-box;
+    box-shadow: inset 0 0 0 1px #315b99, inset 0 0 0 2px #ffffff50;
+  }
+  ::-webkit-scrollbar-thumb:horizontal {
+    background: linear-gradient(#c4ddf5, #83b4e7 40%, #5797d3 41%, #a9dcf5) padding-box;
+  }
+  ::-webkit-scrollbar-thumb:active {
+    box-shadow: inset 0 0 0 1px #214779, inset 0 0 5px #194b8fa6;
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    * { scrollbar-color: #79ade0 #e7e7e7; }
+  }
 }

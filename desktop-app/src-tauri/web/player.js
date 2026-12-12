@@ -1,5 +1,5 @@
 import { openReader, closeReader } from "./reader.js";
-import { albumCoverSize, appName, columnDefinitions, defaultPreferences, loadSession, loadState, saveSession, saveState } from "./player-state.js";
+import { albumCoverSize, appName, columnDefinitions, defaultPreferences, decodeView, loadSession, loadState, saveSession, saveState } from "./player-state.js";
 
 document.title = appName;
 
@@ -30,6 +30,7 @@ let focusedKey = "";
 let artistScroll = 0;
 let artistSearch = "";
 let albumScroll = 0;
+let albumPage = 0;
 let recentInferred = false;
 let dragging = [];
 let playOrder = [];
@@ -116,8 +117,7 @@ function currentTracks() {
 function trackArtist(track) { return track.artistId || track.artist || ""; }
 function trackAlbum(track) { return track.albumId || JSON.stringify([track.artist, track.album]); }
 
-function options(element, items, defaultName) {
-  const selected = element.value;
+function options(element, items, defaultName, selected = element.value) {
   const entries = [...items].sort((a, b) => collator.compare(a[1], b[1]));
   element.replaceChildren(new Option(defaultName, ""), ...entries.map(([value, label]) => new Option(label, value)));
   element.value = items.has(selected) ? selected : "";
@@ -143,27 +143,38 @@ function trackReference(track) {
   return { device, key, title: title || "未命名曲目", artist, album, host };
 }
 
-function selectView(next, playlist = "") {
-  view = next === "audiobooks" || next === "books" ? next : "music";
-  libraryView = next === "audiobooks" || next === "books" ? "songs" : next;
-  activePlaylist = playlist;
-  artistSearch = "";
-  artistScroll = 0;
-  albumScroll = 0;
-  selection.clear();
-  focusedKey = "";
-  $("search").value = "";
-  selectedArtist = "";
-  selectedAlbum = "";
-  albumSorts.length = 0;
-  $("genre").value = "";
-  $("audiobook-filter").value = "";
-  renderView();
-  if (playlist) resolvePlaylist();
+const tabs = new Map();
+const recentBooks = new Map();
+let reading = null;
+let bookScroll = 0;
+
+function isBookView() { return view === "books" || view === "shelf"; }
+
+function tabKey(tab) {
+  return JSON.stringify([tab.device, tab.view, tab.libraryView, tab.playlist]);
 }
 
-function filter() {
-  page = 0;
+// Insertion order also records the last active tab for each media source.
+function rememberTab(tab) {
+  const key = tabKey(tab);
+  tabs.delete(key);
+  tabs.set(key, tab);
+}
+
+function selectView(next, playlist = "") {
+  const media = ["audiobooks", "books", "shelf"].includes(next);
+  if (media && view === next) {
+    closeReader();
+    return;
+  }
+  const target = decodeView({ device: viewingDevice, view: media ? next : "music",
+    libraryView: media ? "songs" : next, playlist });
+  rememberTab(viewCheckpoint());
+  restoreView(tabs.get(tabKey(target)) || target);
+}
+
+function filter(saved) {
+  page = saved?.page || 0;
   const words = $("search").value.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const list = state.playlists.find((entry) => entry.id === activePlaylist);
   const all = list ? refsForPlaylist(list) : currentTracks();
@@ -176,11 +187,11 @@ function filter() {
     artistChoices = [...artists].sort((a, b) => collator.compare(a[1], b[1]));
   }
   const byArtist = hits.filter((track) => !selectedArtist || trackArtist(track) === selectedArtist);
-  options($("genre"), new Map(byArtist.filter((track) => track.genre).map((track) => [track.genre, track.genre])), "所有流派");
+  options($("genre"), new Map(byArtist.filter((track) => track.genre).map((track) => [track.genre, track.genre])), "所有流派", saved?.genre);
   const genre = libraryView === "genres" ? $("genre").value : "";
   const byGenre = byArtist.filter((track) => !genre || track.genre === genre);
   if (view === "audiobooks") {
-    options($("audiobook-filter"), new Map(byGenre.map((track) => [trackAlbum(track), track.album || "未知有声书"])), "所有有声书");
+    options($("audiobook-filter"), new Map(byGenre.map((track) => [trackAlbum(track), track.album || "未知有声书"])), "所有有声书", saved?.audiobook);
   }
   const album = view === "audiobooks" ? $("audiobook-filter").value : selectedAlbum;
   visible = byGenre.filter((track) => !album || trackAlbum(track) === album);
@@ -386,6 +397,7 @@ function updateSelection() {
 function render() {
   queueCheckpoint();
   if (renderBrowse()) return;
+  page = Math.min(page, Math.max(0, Math.ceil(visible.length / pageSize) - 1));
   renderHeaders();
   const definitions = displayedColumns();
   const rows = document.createDocumentFragment();
@@ -513,6 +525,7 @@ function albumCards(container, tracks) {
     }
   }
   const ordered = [...albums].sort((a, b) => collator.compare(a[1].track.album || "", b[1].track.album || ""));
+  page = Math.min(page, Math.max(0, Math.ceil(ordered.length / browseSize) - 1));
   const grid = document.createElement("div");
   grid.className = "album-grid";
   for (const [key, { track, cover }] of ordered.slice(page * browseSize, (page + 1) * browseSize)) {
@@ -533,6 +546,8 @@ function albumCards(container, tracks) {
     button.title = track.album || "未知专辑";
     button.append(image, title);
     button.onclick = () => {
+      albumPage = page;
+      albumScroll = container.scrollTop;
       selectedAlbum = key;
       albumSorts.length = 0;
       filter();
@@ -764,7 +779,10 @@ async function resolvePlaylist() {
   const list = state.playlists.find((item) => item.id === activePlaylist);
   if (!list || list.smart) return;
   await connectPlaylistSources(list);
-  if (list.id === activePlaylist && view === "music") filter();
+  if (list.id === activePlaylist && view === "music") {
+    const current = viewCheckpoint();
+    restoreTracks(current);
+  }
 }
 
 function download(name, content, type) {
@@ -874,7 +892,8 @@ function setupCollections() {
   $("browse-back").onclick = () => {
     selectedAlbum = "";
     albumSorts.length = 0;
-    filter();
+    filter({ page: albumPage });
+    currentPane().scrollTop = albumScroll;
   };
   $("restore-album-order").onclick = () => {
     albumSorts.length = 0;
@@ -896,7 +915,7 @@ function markSource() {
   }
 }
 
-async function loadLibrary(host = "", { device: expected, cached = false, refresh = false } = {}) {
+async function loadLibrary(host = "", { device: expected, restoring = false, refresh = false } = {}) {
   request?.abort();
   const controller = new AbortController();
   request = controller;
@@ -904,7 +923,7 @@ async function loadLibrary(host = "", { device: expected, cached = false, refres
   const discovered = discoveredPeers.find((entry) => entry.address === host)?.id;
   const query = {};
   if (expected || discovered) query.device = expected || discovered;
-  if (cached) query.cached = "1";
+  if (restoring) query.cached = "1";
   if (refresh) query.refresh = "1";
   const url = resourceUrl("library", host, query);
   try {
@@ -912,17 +931,7 @@ async function loadLibrary(host = "", { device: expected, cached = false, refres
     const snapshot = await response.json();
     if (!Array.isArray(snapshot.music)) throw new Error("对方未返回兼容的音乐库");
     if (controller.signal.aborted) return;
-    if (peer !== host) {
-      selectedArtist = "";
-      selectedAlbum = "";
-      albumSorts.length = 0;
-      $("genre").value = "";
-      $("audiobook-filter").value = "";
-      artistSearch = "";
-      artistScroll = 0;
-      albumScroll = 0;
-      selection.clear();
-    }
+    if (viewingDevice && !restoring) rememberTab(viewCheckpoint());
     const device = cacheLibrary(snapshot, host);
     if (host) knownHosts.set(device, host);
     peer = host;
@@ -933,7 +942,11 @@ async function loadLibrary(host = "", { device: expected, cached = false, refres
     $("status").textContent = !host ? "本机媒体" : usedCache === "offline" ? `${source} · 离线目录`
       : usedCache === "cached" ? `${source} · 缓存目录` : source;
     markSource();
-    renderView();
+    if (!restoring) {
+      const last = [...tabs.values()].reverse().find(tab => tab.device === device);
+      const target = last || decodeView({ view, libraryView, playlist: activePlaylist });
+      restoreView(refresh ? { ...target, bookItems: null } : target);
+    }
     queueCheckpoint();
     return true;
   } catch (err) {
@@ -1157,7 +1170,7 @@ function finishTrack() {
   if (row && column >= 0) row.cells[column].textContent = trackValue(track, "playCount");
   if ($("now-details").open) renderDetails();
   const smartList = state.playlists.some((item) => item.id === activePlaylist && item.smart);
-  if (view !== "books" && (smartList || activeSorts().some(({ key }) => key === "playCount"))) filter();
+  if (!isBookView() && (smartList || activeSorts().some(({ key }) => key === "playCount"))) filter();
   if (state.prefs.repeat === "one") {
     audio.currentTime = bounds().start;
     completed = false;
@@ -1170,7 +1183,7 @@ function togglePlayback() {
     finishAutomaticIntro(true);
     return;
   }
-  if (playing < 0 && visible.length && view !== "books") {
+  if (playing < 0 && visible.length && !isBookView()) {
     const index = visible.findIndex((track, position) => position >= page * pageSize && !track.unavailable);
     if (index >= 0) playVisible(index);
   } else if (playing >= 0) {
@@ -1275,11 +1288,9 @@ if ("mediaSession" in navigator) {
   }
 }
 
-function renderView() {
-  closeReader();
+function renderView(saved) {
   queueCheckpoint();
-  const books = view === "books";
-  for (const id of ["music", "audiobooks", "books"]) currentItem($("show-" + id), view === id);
+  const books = isBookView();
   for (const button of $("library-views").querySelectorAll("button")) {
     currentItem(button, button.dataset.libraryView === (view === "music" ? libraryView : view));
   }
@@ -1293,20 +1304,70 @@ function renderView() {
     $("table-actions").hidden = true;
   }
   $("music-collection").hidden = books;
-  $("book-filters").hidden = !books;
+  $("book-filters").hidden = view !== "books";
+  $("recent-reading").hidden = view !== "shelf";
   $("book-collection").hidden = !books;
   $("search").placeholder = books ? "搜索书名或作者" : "搜索曲名、艺人或专辑";
   $("search").setAttribute("aria-label", books ? "搜索图书" : "搜索音乐与有声书");
-  if (books) {
+  if (!books) return restoreTracks(saved);
+  $("pages").hidden = true;
+  if (view === "books") {
     options($("book-root"), new Map((library.ebookRoots || []).map((root) => [
       root.key, `${root.displayName}（${root.bookCount.toLocaleString()}）`,
-    ])), "选择书库");
+    ])), "选择书库", saved.bookRoot);
     if (!$("book-root").value && $("book-root").options.length > 1) $("book-root").selectedIndex = 1;
-    loadBooks();
-  } else {
-    bookRequest?.abort();
-    filter();
+    $("random-books").disabled = !$("book-root").value;
   }
+  if (view === "shelf") displayShelf();
+  else if (saved.bookItems && (saved.bookRoot === $("book-root").value || !library.ebookRoots?.length)) {
+    displayBooks(saved.bookItems);
+  } else return loadBooks(false, saved.top);
+  $("book-collection").scrollTop = saved.top;
+  if (saved.reading) readBook(saved.reading);
+}
+
+function bookKey(book) { return JSON.stringify([book.device, book.path]); }
+
+function bookHost(book) {
+  if (book.device === viewingDevice) return peer;
+  return discoveredPeers.find(entry => entry.id === book.device)?.address ?? knownHosts.get(book.device) ?? book.host;
+}
+
+function displayShelf() {
+  const term = $("search").value.trim().toLocaleLowerCase();
+  const matches = [...recentBooks.values()].reverse().filter(book =>
+    `${book.title} ${book.author}`.toLocaleLowerCase().includes(term));
+  displayBooks(matches);
+}
+
+function readBook(book) {
+  const pane = $("book-collection");
+  bookScroll = pane.scrollTop;
+  const key = bookKey(book);
+  const host = bookHost(book);
+  reading = { ...book, host };
+  const entry = { ...reading };
+  const shelf = view === "shelf";
+  let opened = false;
+  openReader(book.title, book.path, resourceUrl("ebook", host, { path: book.path }), {
+    back: shelf ? "书架" : "书库",
+    point: recentBooks.get(key)?.point,
+    onProgress(point) {
+      if (!opened) {
+        recentBooks.delete(key);
+        recentBooks.set(key, entry);
+        opened = true;
+      }
+      entry.point = point;
+      queueCheckpoint();
+    },
+    onClose() {
+      reading = null;
+      if (shelf && opened && view === "shelf") displayShelf();
+      pane.scrollTop = bookScroll;
+      queueCheckpoint();
+    },
+  });
 }
 
 // Fill the visible area even when a search only returns a single book.
@@ -1326,7 +1387,7 @@ const shelfLayout = new ResizeObserver(([entry]) => {
 });
 
 function displayBooks(books) {
-  bookItems = books.map(({ path, title, author, hasCover }) => ({ path, title, author, hasCover }));
+  bookItems = view === "books" ? books.map(({ path, title, author, hasCover }) => ({ path, title, author, hasCover })) : null;
   queueCheckpoint();
   const pane = $("book-collection");
   const list = document.createElement("ul");
@@ -1334,7 +1395,9 @@ function displayBooks(books) {
     const row = document.createElement("li");
     const binding = document.createElement("button");
     const title = book.title || book.path.split(/[\\/]/).at(-1);
-    binding.title = [title, book.author].filter(Boolean).join(" · ");
+    const source = view === "shelf" ? book : { ...book, device: viewingDevice, host: peer };
+    const location = view === "shelf" ? (source.host ? discoveredPeers.find(item => item.id === source.device)?.name || source.host : "本机") : "";
+    binding.title = [title, book.author, location].filter(Boolean).join(" · ");
     binding.setAttribute("aria-label", binding.title);
     const label = document.createElement("strong");
     label.textContent = title;
@@ -1350,15 +1413,18 @@ function displayBooks(books) {
       cover.loading = "lazy";
       cover.onload = () => binding.classList.add("illustrated");
       cover.onerror = () => cover.remove();
-      cover.src = resourceUrl("book-cover", peer, { path: book.path });
+      cover.src = resourceUrl("book-cover", bookHost(source), { path: book.path });
       binding.append(cover);
     }
-    binding.onclick = () => openReader(title, book.path, resourceUrl("ebook", peer, { path: book.path }));
+    binding.onclick = () => readBook({ title, path: book.path, author: book.author, hasCover: book.hasCover,
+      device: source.device, host: source.host });
     row.append(binding);
     list.append(row);
   }
   const empty = document.createElement("p");
-  empty.textContent = library.ebookRoots?.length ? "没有找到图书" : "请先在设置中添加图书文件夹";
+  empty.textContent = "没有找到图书";
+  if (view === "shelf" && !recentBooks.size) empty.textContent = "从书库打开一本书，最近阅读的图书会出现在这里";
+  if (view === "books" && !library.ebookRoots?.length) empty.textContent = "请先在设置中添加图书文件夹";
   const cabinet = document.createElement("div");
   cabinet.className = "cabinet";
   const bays = document.createElement("div");
@@ -1371,8 +1437,10 @@ function displayBooks(books) {
   $("summary").textContent = `${books.length} 本`;
 }
 
-async function loadBooks(random = false) {
+async function loadBooks(random = false, top = 0) {
+  clearTimeout(bookTimer);
   closeReader();
+  $("book-collection").scrollTop = top;
   bookRequest?.abort();
   const controller = new AbortController();
   bookRequest = controller;
@@ -1394,6 +1462,7 @@ async function loadBooks(random = false) {
       books = books.filter((book) => `${book.title} ${book.author}`.toLocaleLowerCase().includes(term));
     }
     displayBooks(books.slice(0, 300));
+    pane.scrollTop = top;
     return;
   }
   bookItems = null;
@@ -1404,15 +1473,15 @@ async function loadBooks(random = false) {
       sample ? { rootKey, count: "20" } : { rootKey, q: query, limit: "100" });
     const response = await fetchOk(url, { signal: controller.signal });
     const result = await response.json();
-    if (!controller.signal.aborted) displayBooks(result.books || []);
+    if (!controller.signal.aborted) {
+      displayBooks(result.books || []);
+      pane.scrollTop = top;
+    }
   } catch (err) {
     if (!controller.signal.aborted) pane.textContent = err.message;
   }
 }
 
-$("show-music").onclick = () => { if (view !== "music") selectView("artists"); };
-$("show-audiobooks").onclick = () => selectView("audiobooks");
-$("show-books").onclick = () => selectView("books");
 for (const button of $("library-views").querySelectorAll("button")) {
   button.onclick = () => selectView(button.dataset.libraryView);
 }
@@ -1420,7 +1489,10 @@ $("book-root").onchange = () => loadBooks();
 $("random-books").onclick = () => { $("search").value = ""; loadBooks(true); };
 $("search").oninput = () => {
   clearTimeout(bookTimer);
-  if (view !== "books") { filter(); return; }
+  if (!isBookView()) { filter(); return; }
+  closeReader();
+  if (view === "shelf") { displayShelf(); return; }
+  bookItems = null;
   bookRequest?.abort();
   bookTimer = setTimeout(() => { if (view === "books") loadBooks(); }, 250);
 };
@@ -1430,8 +1502,8 @@ $("clear-search").onclick = () => {
   search.dispatchEvent(new Event("input", { bubbles: true }));
   search.focus();
 };
-$("audiobook-filter").onchange = filter;
-$("genre").onchange = filter;
+$("audiobook-filter").onchange = () => filter();
+$("genre").onchange = () => filter();
 for (const [id, offset] of [["page-back", -1], ["page-forward", 1]]) {
   $(id).onclick = () => {
     page += offset;
@@ -1660,7 +1732,7 @@ let unresolvedPlayback;
 let saveTimer;
 
 function currentPane() {
-  if (view === "books") return $("book-collection");
+  if (isBookView()) return $("book-collection");
   if ($("browse-collection").hidden) return document.querySelector(".table-view");
   return $("browse-collection").querySelector(".artist-albums") || $("browse-collection");
 }
@@ -1688,19 +1760,29 @@ function playbackCheckpoint() {
   };
 }
 
-function checkpoint() {
+function viewCheckpoint() {
   const pane = currentPane();
+  const browsing = !$("browse-collection").hidden;
   return {
     host: peer, device: viewingDevice, view, libraryView, artist: selectedArtist, album: selectedAlbum,
     artistSearch, playlist: activePlaylist, search: $("search").value, genre: $("genre").value,
     audiobook: $("audiobook-filter").value, bookRoot: $("book-root").value,
     bookItems: view === "books" ? bookItems : null, focused: focusedKey,
-    page, top: pane.scrollTop, left: pane.scrollLeft,
-    artistScroll: document.querySelector(".artist-list")?.scrollTop ?? artistScroll,
-    albumScroll: $("browse-collection").querySelector(".artist-albums")?.scrollTop ?? albumScroll,
-    sidebar: sidebar.scrollTop,
+    page, albumPage, reading, top: reading ? bookScroll : pane.scrollTop, left: pane.scrollLeft,
+    artistScroll: browsing ? document.querySelector(".artist-list")?.scrollTop ?? artistScroll : artistScroll,
+    albumScroll: browsing ? pane.scrollTop : albumScroll,
     selected: [...selection.values()].map((track) => [track.device, track.id, track.unavailable ? track.key : ""]),
-    groups: groups.map((group) => group.open), sorts, albumSorts, playback: playbackCheckpoint(),
+    sorts: sorts.map(rule => ({ ...rule })), albumSorts: albumSorts.map(rule => ({ ...rule })),
+  };
+}
+
+function checkpoint() {
+  const active = viewCheckpoint();
+  const key = tabKey(active);
+  return {
+    ...active, sidebar: sidebar.scrollTop, groups: groups.map(group => group.open),
+    tabs: [...tabs.values()].filter(tab => tabKey(tab) !== key),
+    history: [...recentBooks.values()], playback: playbackCheckpoint(),
   };
 }
 
@@ -1709,7 +1791,7 @@ function writeCheckpoint() {
   clearTimeout(saveTimer);
   saveTimer = undefined;
   try { saveSession(checkpoint()); }
-  catch { /* Keep the existing checkpoint if browser storage is full or unavailable. */ }
+  catch { $("status").textContent = "无法保存浏览状态和阅读进度，请检查本地存储空间"; }
 }
 
 function queueCheckpoint() {
@@ -1757,6 +1839,53 @@ async function resumeQueue(saved) {
   });
 }
 
+function restoreTracks(saved) {
+  selection.clear();
+  for (const [device, id] of saved.selected) {
+    const track = deviceLibraries.get(device)?.byId.get(id);
+    if (track) selection.set(track.key, track);
+  }
+  focusedKey = saved.focused;
+  filter(saved);
+  if (activePlaylist && saved.selected.some(([, , key]) => key)) {
+    for (const [, , key] of saved.selected) {
+      const track = key && visible.find(entry => entry.key === key);
+      if (track) selection.set(track.key, track);
+    }
+    if (selection.size) render();
+  }
+  const pane = currentPane();
+  pane.scrollTop = saved.top;
+  pane.scrollLeft = saved.left;
+}
+
+function restoreView(saved) {
+  clearTimeout(bookTimer);
+  bookRequest?.abort();
+  closeReader();
+  selection.clear();
+  bookItems = null;
+  page = 0;
+  view = saved.view;
+  libraryView = saved.libraryView;
+  activePlaylist = state.playlists.some(({ id }) => id === saved.playlist) ? saved.playlist : "";
+  if (!activePlaylist && libraryView === "playlist") libraryView = "songs";
+  selectedArtist = saved.artist;
+  selectedAlbum = saved.album;
+  artistSearch = saved.artistSearch;
+  artistScroll = saved.artistScroll;
+  albumScroll = saved.albumScroll;
+  albumPage = saved.albumPage;
+  focusedKey = saved.focused;
+  $("search").value = saved.search;
+  sorts = saved.sorts.map(rule => ({ ...rule }));
+  albumSorts.splice(0, albumSorts.length, ...saved.albumSorts.map(rule => ({ ...rule })));
+  pruneSorts();
+  const result = renderView(saved);
+  if (activePlaylist) return resolvePlaylist();
+  return result;
+}
+
 async function resumeSession(saved) {
   resuming = true;
   const defaultView = !saved;
@@ -1765,6 +1894,8 @@ async function resumeSession(saved) {
     resuming = false;
     return;
   }
+  for (const tab of saved.tabs) rememberTab(tab);
+  for (const book of saved.history) recentBooks.set(bookKey(book), book);
   audio.pause();
   audio.removeAttribute("src");
   audio.load();
@@ -1786,52 +1917,14 @@ async function resumeSession(saved) {
   });
   if (saved.host) await refreshPeers();
   const host = saved.host ? discoveredPeers.find(({ id }) => id === saved.device)?.address ?? saved.host : "";
-  const loaded = await loadLibrary(host, { device: saved.device, cached: true });
+  const loaded = await loadLibrary(host, { device: saved.device, restoring: true });
   if (!loaded && host) {
     // Retain the intended source even if there is no cached copy yet.
     peer = host;
     viewingDevice = saved.device;
   }
 
-  view = saved.view;
-  libraryView = saved.libraryView;
-  activePlaylist = state.playlists.some(({ id }) => id === saved.playlist) ? saved.playlist : "";
-  if (!activePlaylist && libraryView === "playlist") libraryView = "songs";
-  selectedArtist = saved.artist;
-  selectedAlbum = saved.album;
-  artistSearch = saved.artistSearch;
-  artistScroll = saved.artistScroll;
-  albumScroll = saved.albumScroll;
-  focusedKey = saved.focused;
-  $("search").value = saved.search;
-  sorts = saved.sorts;
-  albumSorts.splice(0, albumSorts.length, ...saved.albumSorts);
-  pruneSorts();
-  renderView();
-  const filters = [["genre", saved.genre], ["audiobook-filter", saved.audiobook], ["book-root", saved.bookRoot]];
-  for (const [id, value] of filters) {
-    if ([...$(id).options].some((option) => option.value === value)) $(id).value = value;
-  }
-  if (view === "books") {
-    if (saved.bookItems) {
-      bookRequest?.abort();
-      displayBooks(saved.bookItems);
-    } else await loadBooks();
-  } else {
-    if (activePlaylist) await resolvePlaylist();
-    filter();
-    const browse = !$("browse-collection").hidden;
-    const count = browse ? Number($("page-label").textContent.split("/")[1]) : Math.ceil(visible.length / pageSize);
-    page = Math.min(saved.page, Math.max(0, count - 1));
-    for (const [device, id, key] of saved.selected) {
-      const track = deviceLibraries.get(device)?.byId.get(id) || (key ? visible.find((entry) => entry.key === key) : undefined);
-      if (track) selection.set(track.key, track);
-    }
-    render();
-  }
-  const pane = currentPane();
-  pane.scrollTop = saved.top;
-  pane.scrollLeft = saved.left;
+  await restoreView(saved);
   sidebar.scrollTop = saved.sidebar;
   await resumeQueue(saved.playback);
   resuming = false;
