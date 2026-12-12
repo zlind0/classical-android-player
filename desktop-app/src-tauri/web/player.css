@@ -15,6 +15,22 @@
 }
 
 body { min-height: 100dvh; height: 100dvh; margin: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+html.desktop-player, html.desktop-player body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+html.desktop-player body {
+  position: fixed;
+  inset: 0;
+}
+html.desktop-player .player-chrome {
+  -webkit-user-select: none;
+  user-select: none;
+}
+html.desktop-player #search {
+  -webkit-user-select: text;
+  user-select: text;
+}
 .player-chrome {
   position: relative;
   background: linear-gradient(#f5f5f5b3, #c6c6c699), var(--material-metal);

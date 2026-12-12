@@ -1809,8 +1809,23 @@ for (const event of ["timeupdate", "play", "pause", "seeked"]) audio.addEventLis
 
 const desktopWindow = window.__TAURI_INTERNALS__;
 if (desktopWindow?.metadata?.currentWindow?.label === "web-player") {
+  document.documentElement.classList.add("desktop-player");
   const windowControls = $("window-controls");
   windowControls.hidden = false;
+  const chrome = document.querySelector(".player-chrome");
+  const maximize = windowControls.querySelector('[data-window-action="toggle_maximize"]');
+  // Keep Tauri's single-press drag, but handle the second press before its
+  // document listeners (mousedown on Windows/Linux, mouseup on macOS).
+  for (const type of ["mousedown", "mouseup"]) {
+    chrome.addEventListener(type, (event) => {
+      if (event.button !== 0 || event.detail !== 2 || event.target.closest("button, input")) return;
+      event.stopPropagation();
+      if (type === "mousedown") {
+        event.preventDefault();
+        maximize.click();
+      }
+    });
+  }
   const settings = $("settings");
   settings.parentElement.hidden = false;
   settings.onclick = async () => {
