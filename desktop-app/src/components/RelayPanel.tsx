@@ -47,18 +47,31 @@ export function RelayPanel({ onClose, onToast }: RelayPanelProps) {
 
   useEffect(() => { loadReceiver().catch(err => setReceiverError(String(err))); }, [loadReceiver]);
 
-  const updateReceiver = async (action: "pair" | "forget" | "backup" | "restore") => {
+  const updateReceiver = async (action: "pair" | "connect" | "forget" | "backup" | "restore") => {
     if (action === "forget" && !window.confirm("从本机移除接收端凭据？提供端的设备授权将保留。")) return;
     if (action === "restore" && !window.confirm("恢复将替换当前接收端配对。请只选择可信的备份。")) return;
     setReceiving(true);
     setReceiverError("");
     try {
-      if (action === "pair") await api.receiverPair(invitation.trim());
-      else if (action === "forget") await api.receiverForget();
+      if (action === "pair" || action === "connect") {
+        if (action === "pair") {
+          await api.receiverPair(invitation.trim());
+          setInvitation("");
+          await loadReceiver();
+        }
+        try {
+          await api.receiverConnect();
+          onToast("中继已连接，请在播放器左侧的曲库中选择公网中继");
+        } catch (err) {
+          setReceiverError(`配对已保存。连接失败：${String(err)}。请确认提供端已同步授权，然后点击「重新连接」。`);
+        }
+        return;
+      }
+      if (action === "forget") await api.receiverForget();
       else if (!await api.receiverBackup(action === "restore")) return;
       setInvitation("");
       await loadReceiver();
-      onToast({ pair: "配对成功，请在播放器左侧的曲库中选择公网中继", forget: "已移除配对",
+      onToast({ forget: "已移除配对",
         backup: "已备份接收端", restore: "已恢复接收端" }[action]);
     } catch (err) {
       setReceiverError(String(err));
@@ -273,6 +286,9 @@ export function RelayPanel({ onClose, onToast }: RelayPanelProps) {
           {receiver ? (
             <div className="relay-actions">
               <strong>{receiver}</strong>
+              <button className="btn ghost small" disabled={receiving} onClick={() => updateReceiver("connect")}>
+                {receiving ? "处理中…" : "重新连接"}
+              </button>
               <button className="btn ghost small" disabled={receiving} onClick={() => updateReceiver("forget")}>移除配对</button>
             </div>
           ) : (

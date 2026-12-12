@@ -216,7 +216,19 @@ pub async fn receiver_pair(
         } else {
             remote_pair(code)?
         };
-        let client = Client::new(pair)?;
+        Client::new(pair)
+    }
+    .await
+    .map_err(|e| e.to_string())?;
+    // The LAN token has been consumed. Persist its credentials before
+    // attempting a separate connection to the public relay.
+    receiver.replace(Some(client)).await
+}
+
+#[tauri::command]
+pub async fn receiver_connect(receiver: Managed<'_>) -> Result<(), String> {
+    let client = receiver.current.lock().await.clone()?.ok_or("尚未配对")?;
+    async {
         // A LAN invitation is single-use. Give the host time to publish the
         // new certificate before treating an authorization failure as final.
         for delay in [400, 1000, 0] {
@@ -235,11 +247,10 @@ pub async fn receiver_pair(
                 Err(e) => return Err(e),
             }
         }
-        Ok::<_, anyhow::Error>(client)
+        Ok::<_, anyhow::Error>(())
     }
     .await
-    .map_err(|e| e.to_string())?;
-    receiver.replace(Some(client)).await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

@@ -267,7 +267,13 @@ impl RelayManager {
     fn access_plan(&self) -> (Vec<AuthorizedDevice>, Vec<Scope>) {
         let roots = self.local_roots();
         let known: BTreeSet<i64> = roots.iter().map(|root| root.id).collect();
-        let devices = self.devices();
+        Self::plan_devices(self.devices(), known)
+    }
+
+    pub(crate) fn plan_devices(
+        devices: Vec<DeviceRecord>,
+        known: BTreeSet<i64>,
+    ) -> (Vec<AuthorizedDevice>, Vec<Scope>) {
         let mut authorized = Vec::with_capacity(devices.len());
         let mut scopes = Vec::new();
         let mut seen = HashSet::new();
@@ -285,10 +291,9 @@ impl RelayManager {
                 granted.into_iter().collect()
             };
             let scope = Scope::new(roots.clone(), all);
-            if scope.id == 0 {
-                continue;
-            }
-            if seen.insert(scope.id) {
+            // The agent always publishes an empty snapshot. Register the
+            // certificate even when the device cannot read any folders yet.
+            if scope.id != 0 && seen.insert(scope.id) {
                 scopes.push(scope);
             }
             authorized.push(AuthorizedDevice {

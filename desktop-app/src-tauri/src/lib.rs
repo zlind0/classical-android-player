@@ -191,6 +191,7 @@ pub fn run() {
             web_player::open_web_player,
             relay_receiver::receiver_status,
             relay_receiver::receiver_pair,
+            relay_receiver::receiver_connect,
             relay_receiver::receiver_forget,
             relay_receiver::receiver_backup,
             commands::relay_status,

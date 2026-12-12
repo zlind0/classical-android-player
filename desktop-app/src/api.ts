@@ -341,6 +341,7 @@ export const api = {
   libraryStats: () => invoke<LibraryStats>("library_stats"),
   receiverStatus: () => invoke<{ name: string } | null>("receiver_status"),
   receiverPair: (code: string) => invoke<void>("receiver_pair", { code }),
+  receiverConnect: () => invoke<void>("receiver_connect"),
   receiverForget: () => invoke<void>("receiver_forget"),
   receiverBackup: (restore: boolean) => invoke<boolean>("receiver_backup", { restore }),
   relayStatus: () => invoke<RelayStatus>("relay_status"),

@@ -1,10 +1,10 @@
 use super::*;
+use crate::relay_host::{DeviceRecord, RelayManager};
 use crate::relay_pairing::{PairContext, PairingState};
 use pod_relay_agent::{
     config::{AgentConfig, MediaConfig, RelayEndpoint},
     LibraryBackend, LiveRequest, LiveResponse, Stat,
 };
-use pod_relay_protocol::access::AuthorizedDevice;
 use pod_relay_server::{cert, Config, Relay};
 use tokio::time::{sleep, timeout};
 
@@ -47,14 +47,23 @@ fn payload(a: u64, b: u64) -> Vec<u8> {
 
 #[tokio::test]
 async fn receive_scoped_library_stream_and_restore() -> Result<()> {
+    run_pairing(false).await
+}
+
+#[tokio::test]
+async fn lan_pair_before_granting_folders() -> Result<()> {
+    run_pairing(true).await
+}
+
+async fn run_pairing(lan: bool) -> Result<()> {
     let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
     fs::create_dir(&dir)?;
-    let result = timeout(Duration::from_secs(20), exercise(&dir)).await;
+    let result = timeout(Duration::from_secs(20), exercise(&dir, lan)).await;
     let _ = fs::remove_dir_all(dir);
     result?
 }
 
-async fn exercise(dir: &FilePath) -> Result<()> {
+async fn exercise(dir: &FilePath, lan: bool) -> Result<()> {
     let relay = Relay::bind(Config {
         listen: "127.0.0.1:0".into(),
         public_addr: None,
@@ -83,10 +92,41 @@ async fn exercise(dir: &FilePath) -> Result<()> {
         key_id,
         device_id: "host".into(),
         device_name: "Host".into(),
-        ..Default::default()
+        lan_host: "192.168.1.3".into(),
+        lan_port: 8080,
     });
-    let invitation = pairing.start_remote("desktop", 600)?;
+    let pair = if lan {
+        let invitation = pairing.start("desktop")?;
+        let token = reqwest::Url::parse(&invitation.uri)?
+            .query_pairs()
+            .find(|(key, _)| key == "t")
+            .unwrap()
+            .1
+            .into_owned();
+        let request = crate::relay_pairing::PairRequest {
+            token,
+            device_name: "desktop".into(),
+            platform: "desktop".into(),
+        };
+        let response = pairing.fulfill(&request)?;
+        assert!(pairing.fulfill(&request).is_err());
+        response
+    } else {
+        remote_pair(&pairing.start_remote("desktop", 600)?.code)?
+    };
     let device = rx.recv().await.unwrap();
+    let (mut devices, scopes) = RelayManager::plan_devices(
+        vec![DeviceRecord {
+            id: pod_relay_protocol::file_id::hex(&device.client_id),
+            label: device.label,
+            fingerprint: device.fingerprint,
+            created_at: 0,
+            grants: vec![],
+        }],
+        [1, 2].into(),
+    );
+    assert_eq!(devices.len(), 1);
+    assert!(!devices[0].all && devices[0].roots.is_empty());
     let agent = pod_relay_agent::spawn(
         Arc::new(Library),
         AgentConfig {
@@ -100,14 +140,8 @@ async fn exercise(dir: &FilePath) -> Result<()> {
             media: MediaConfig { key_b64 },
             push: Default::default(),
             snapshot: Default::default(),
-            devices: vec![AuthorizedDevice {
-                id: device.client_id,
-                label: device.label,
-                fingerprint: device.fingerprint,
-                roots: vec![1],
-                all: false,
-            }],
-            scopes: vec![],
+            devices: devices.clone(),
+            scopes,
         },
     );
     while !agent.status().connected {
@@ -118,7 +152,7 @@ async fn exercise(dir: &FilePath) -> Result<()> {
     let backup = dir.join("explicit.json");
     let default = dir.join("default.json");
     write(&default, None)?;
-    let client = Client::new(remote_pair(&invitation.code)?)?;
+    let client = Client::new(pair)?;
     write(&backup, Some(&client))?;
     receiver.replace(Some(client)).await.unwrap();
     receiver.replace(read(&default)?).await.unwrap();
@@ -131,6 +165,24 @@ async fn exercise(dir: &FilePath) -> Result<()> {
         .is_none());
     receiver.replace(read(&backup)?).await.unwrap();
     let client = receiver.current.lock().await.clone().unwrap().unwrap();
+    let empty: Value = serde_json::from_slice(&client.library().await?)?;
+    assert_eq!(empty["music"], json!([]));
+    let file_id = pod_relay_protocol::file_id::file_id("music", "7");
+    assert!(matches!(
+        client.call(Msg::StatReq { file_id }).await?,
+        Msg::StatErr { .. }
+    ));
+    devices[0].roots.push(1);
+    agent.set_devices(devices.clone());
+    loop {
+        if let Ok(bytes) = client.library().await {
+            let snapshot: Value = serde_json::from_slice(&bytes)?;
+            if snapshot["music"] != json!([]) {
+                break;
+            }
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
     let app = routes(receiver.clone(), 8123);
     let request = |address: &str, host: &str| {
         use tower::ServiceExt;
@@ -175,6 +227,15 @@ async fn exercise(dir: &FilePath) -> Result<()> {
             .as_ref(),
         br#"{"books":[]}"#
     );
+    devices[0].roots.clear();
+    agent.set_devices(devices);
+    while serde_json::from_slice::<Value>(&client.library().await?)? != empty {
+        sleep(Duration::from_millis(50)).await;
+    }
+    assert!(matches!(
+        client.call(Msg::StatReq { file_id }).await?,
+        Msg::StatErr { .. }
+    ));
     agent.revoke_client(device.client_id);
     timeout(Duration::from_secs(5), async {
         while client.library().await.is_ok() {
