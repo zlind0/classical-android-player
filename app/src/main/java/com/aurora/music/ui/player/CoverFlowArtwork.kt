@@ -15,9 +15,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -55,6 +60,7 @@ internal fun CoverFlowArtwork(
     imageSize: Int,
     shadeOpacity: State<Float>,
     onClick: () -> Unit,
+    entryArtwork: GraphicsLayer? = null,
 ) {
     val context = LocalContext.current
     val url = album.artworkUrl
@@ -82,7 +88,12 @@ internal fun CoverFlowArtwork(
     }
 
     val drawable = (painter.state as? AsyncImagePainter.State.Success)?.result?.drawable
-    if (drawable != null && drawable !is BitmapDrawable) {
+    if (entryArtwork != null && drawable == null && painter.state !is AsyncImagePainter.State.Error) {
+        // Keep the moving cover in place until Coil finishes the rounded album texture.
+        Box(modifier.drawBehind {
+            scale(size.width / entryArtwork.size.width, pivot = Offset.Zero) { drawLayer(entryArtwork) }
+        })
+    } else if (drawable != null && drawable !is BitmapDrawable) {
         Artwork(url, album.tracks.first().accent, modifier, avatarCorner = side * 0.03f)
     } else {
         val bitmap = (drawable as? BitmapDrawable)?.bitmap ?: placeholder.asAndroidBitmap()

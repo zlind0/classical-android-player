@@ -2,7 +2,9 @@ package com.aurora.music.ui.player
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -48,6 +50,8 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
@@ -86,6 +90,8 @@ internal data class CoverFlowEntry(
 internal fun CoverFlow(
     entry: CoverFlowEntry,
     portrait: CoverFlowPortraitFrame,
+    sideTransition: CoverFlowSideTransition?,
+    exitProgress: Animatable<Float, AnimationVector1D>,
     container: AppContainer,
     player: PlayerUiState,
     onClose: () -> Unit,
@@ -94,11 +100,15 @@ internal fun CoverFlow(
     val context = LocalContext.current
     var library by remember(entry) { mutableStateOf<List<CoverFlowAlbum>?>(null) }
     var failed by remember(entry) { mutableStateOf(false) }
+    var initialIndex by remember(entry) { mutableStateOf(-1) }
     var active by remember(entry) { mutableStateOf(0) }
     var target by remember(entry) { mutableFloatStateOf(0f) }
     val scroll = remember(entry) { Animatable(0f) }
     val position = scroll.asState()
     var flipped by remember { mutableStateOf(false) }
+    var closing by remember(entry) { mutableStateOf(false) }
+    var viewportCenter by remember { mutableStateOf(Offset.Zero) }
+    val returningCard = closing && sideTransition != null && !sideTransition.flying && !library.isNullOrEmpty()
 
     LaunchedEffect(entry) {
         try {
@@ -106,6 +116,7 @@ internal fun CoverFlow(
             val index = coverFlowStartIndex(loaded, entry.song)
             // Snap before publishing the cards so layout and hit-testing start at the same index.
             scroll.snapTo(index.toFloat())
+            initialIndex = index
             active = index
             target = index.toFloat()
             library = loaded
@@ -116,9 +127,23 @@ internal fun CoverFlow(
         }
     }
 
-    var entrance by remember { mutableFloatStateOf(if (entry.quarterTurns == 0) 1f else 0f) }
-    LaunchedEffect(entry) {
-        if (entry.quarterTurns != 0) {
+    var entrance by remember(entry) { mutableFloatStateOf(if (entry.quarterTurns == 0) 1f else 0f) }
+    LaunchedEffect(entry, closing) {
+        if (closing) {
+            if (returningCard) {
+                exitProgress.animateTo(1f, tween(460, easing = FastOutSlowInEasing))
+            } else if (sideTransition != null && !failed && library?.isEmpty() != true) {
+                // Reverse from the current frame even if Back interrupted the entrance.
+                val duration = (460 * sideTransition.progress.value).roundToInt()
+                sideTransition.progress.animateTo(0f, tween(duration, easing = LinearEasing))
+            } else {
+                // No side artwork or no album to return.
+                exitProgress.animateTo(1f, tween(300))
+            }
+            onClose()
+        } else if (sideTransition != null) {
+            sideTransition.progress.animateTo(1f, tween(680, easing = LinearEasing))
+        } else if (entry.quarterTurns != 0) {
             withFrameNanos { }
             animate(0f, 1f, animationSpec = tween(520, easing = FastOutSlowInEasing)) { value, _ ->
                 entrance = value
@@ -134,7 +159,8 @@ internal fun CoverFlow(
     val scrollSpring = remember {
         spring<Float>(dampingRatio = 1.2247449f, stiffness = 150f, visibilityThreshold = 0.001f)
     }
-    LaunchedEffect(scroll) {
+    LaunchedEffect(scroll, closing) {
+        if (closing) return@LaunchedEffect
         snapshotFlow { target }.collect { destination ->
             if (scroll.targetValue != destination) {
                 launch { scroll.animateTo(destination, scrollSpring) }
@@ -142,12 +168,22 @@ internal fun CoverFlow(
         }
     }
     fun back() {
-        if (flipped) flipped = false else onClose()
+        if (closing) return
+        if (flipped) {
+            flipped = false
+            return
+        }
+        closing = true
     }
     BackHandler { back() }
 
     BoxWithConstraints(
-        Modifier.fillMaxSize().clipToBounds().background(Color.Black)
+        Modifier.fillMaxSize().clipToBounds()
+            .onGloballyPositioned {
+                viewportCenter = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f)
+            }
+            .graphicsLayer { alpha = if (returningCard) 1f else 1f - exitProgress.value }
+            .then(if (sideTransition == null) Modifier.background(Color.Black) else Modifier)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -171,8 +207,9 @@ internal fun CoverFlow(
         val flipAtRest by remember { derivedStateOf { flip == 0f } }
         val focused = cards.getOrNull(active)
         val showEntryCover = entrance < 1f && portrait.ready && entry.quarterTurns != 0
-        val sideOpacity = if (entry.quarterTurns == 0) 1f
-            else ((entrance - 0.65f) / 0.35f).coerceIn(0f, 1f)
+        val flying = sideTransition?.flying == true
+        val sideOpacity = if (returningCard) 1f - exitProgress.value else sideTransition?.albumAlpha
+            ?: ((entrance - 0.65f) / 0.35f).coerceIn(0f, 1f)
 
         val sidePx = with(density) { side.roundToPx().coerceAtLeast(1).toFloat() }
         val viewportWidth = with(density) { maxWidth.toPx() }
@@ -196,7 +233,7 @@ internal fun CoverFlow(
                 abs(distance) <= visibleDistance && projection.contains(distance, local)
             }
         }
-        val gesturesEnabled = cards.isNotEmpty() && flipAtRest && entrance == 1f
+        val gesturesEnabled = cards.isNotEmpty() && flipAtRest && entrance == 1f && !flying && !closing
 
         Box(
             Modifier.fillMaxSize().pointerInput(gesturesEnabled, flipped, cards.size, dragStride, sidePx) {
@@ -266,11 +303,24 @@ internal fun CoverFlow(
                     val centerCard = index == selected
                     val showingBack = centerCard && flipShowsTracks
                     val opacity = when {
-                        centerCard && showEntryCover -> 0f
+                        centerCard && (showEntryCover || flying) -> 0f
                         centerCard -> 1f
                         else -> sideOpacity
                     }
-                    val animationLayer = if ((centerCard && !flipAtRest) || (opacity > 0f && opacity < 1f)) {
+                    val returning = centerCard && returningCard
+                    val animationLayer = if (returning) {
+                        Modifier.graphicsLayer {
+                            val progress = exitProgress.value
+                            val delta = sideTransition.sideCenter - viewportCenter
+                            translationX = delta.x * progress
+                            translationY = delta.y * progress
+                            scaleX = 1f + (sideTransition.sideSize / sidePx - 1f) * progress
+                            scaleY = scaleX
+                            rotationY = flip
+                            // Reveal the live sidebar only at the destination, even after a track change.
+                            alpha = ((1f - progress) / 0.12f).coerceIn(0f, 1f)
+                        }
+                    } else if ((centerCard && !flipAtRest) || (opacity > 0f && opacity < 1f)) {
                         Modifier.graphicsLayer {
                             rotationY = if (centerCard) flip else 0f
                             alpha = opacity
@@ -285,10 +335,11 @@ internal fun CoverFlow(
                             .drawWithCache {
                                 val projection = CoverFlowProjection(sidePx)
                                 onDrawWithContent {
-                                    if (centerCard && flip != 0f) {
+                                    if (centerCard && flip != 0f && opacity > 0f) {
                                         drawContent()
                                     } else if (opacity > 0f) {
-                                        val distance = index - position.value
+                                        val distance = (index - position.value) *
+                                            (if (returning) 1f - exitProgress.value else 1f)
                                         if (abs(distance) <= visibleDistance) {
                                             val canvas = drawContext.canvas.nativeCanvas
                                             val checkpoint = canvas.save()
@@ -315,16 +366,19 @@ internal fun CoverFlow(
                             val onClick = remember(index, tapCard, gesturesEnabled) {
                                 { if (gesturesEnabled) tapCard.value(index) }
                             }
-                            CoverFlowArtwork(album, side, sidePx.toInt(), shade, onClick)
+                            CoverFlowArtwork(
+                                album, side, sidePx.toInt(), shade, onClick,
+                                entryArtwork = if (index == initialIndex) sideTransition?.layer else null,
+                            )
                         }
                     }
                 }
             }
 
-            if (cards.isEmpty() && !showEntryCover && library == null && !failed) {
+            if (!flying && cards.isEmpty() && !showEntryCover && library == null && !failed) {
                 val song = entry.song
                 if (song != null) {
-                    TrackArtwork(song, Modifier.size(side))
+                    if (sideTransition == null) TrackArtwork(song, Modifier.size(side))
                     Ios5Spinner(
                         Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(12.dp).size(20.dp),
                         color = Color.White,
@@ -333,9 +387,12 @@ internal fun CoverFlow(
                 } else {
                     Ios5Spinner(color = Color.White)
                 }
-            } else if (library?.isEmpty() == true || failed) {
+            } else if (!flying && (library?.isEmpty() == true || failed)) {
                 Text(if (failed) "无法载入资料库" else "当前资料库没有专辑", color = Color.White)
             }
+        }
+        if (flying || (library == null && !failed)) {
+            sideTransition?.AnimateCover(sidePx)
         }
         if (showEntryCover) {
             with(density) {

@@ -1,8 +1,15 @@
 package com.aurora.music.ui.player
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -17,6 +24,7 @@ import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 
 internal class CoverFlowPortraitFrame(private val layer: GraphicsLayer) {
@@ -74,6 +82,53 @@ internal class CoverFlowPortraitFrame(private val layer: GraphicsLayer) {
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+// Record only the artwork so the seek bar stays with the landscape controls.
+internal class CoverFlowSideArtwork(private val layer: GraphicsLayer) {
+    private var origin = Offset.Zero
+
+    fun capture(): Modifier = Modifier.onGloballyPositioned {
+        origin = it.positionInRoot()
+    }.drawWithContent {
+        layer.record { this@drawWithContent.drawContent() }
+        drawLayer(layer)
+    }
+
+    fun transition(): CoverFlowSideTransition? =
+        if (layer.size.width > 0) CoverFlowSideTransition(layer, origin) else null
+}
+
+internal class CoverFlowSideTransition(
+    val layer: GraphicsLayer,
+    private val origin: Offset,
+) {
+    val progress = Animatable(0f)
+    private val motion: Float get() = FastOutSlowInEasing.transform(progress.value)
+    val backgroundAlpha: Float get() = 1f - motion
+    val flying by derivedStateOf { progress.value < 1f }
+    val albumAlpha by derivedStateOf {
+        FastOutSlowInEasing.transform(((progress.value - 0.1f) / 0.9f).coerceIn(0f, 1f))
+    }
+
+    // Exit uses the live card. The sidebar layer may no longer have drawable content.
+    val sideCenter: Offset get() = origin + Offset(sideSize / 2f, sideSize / 2f)
+    val sideSize = layer.size.width.toFloat()
+
+    @Composable
+    fun AnimateCover(side: Float) {
+        var viewport by remember { mutableStateOf(Offset.Zero) }
+        Canvas(
+            Modifier.fillMaxSize().onGloballyPositioned { viewport = it.positionInRoot() },
+        ) {
+            val half = layer.size.width / 2f
+            val position = lerp(origin - viewport + Offset(half, half), center, motion)
+            val zoom = 1f + (side / layer.size.width - 1f) * motion
+            translate(position.x - half, position.y - half) {
+                scale(zoom, zoom, Offset(half, half)) { drawLayer(layer) }
             }
         }
     }

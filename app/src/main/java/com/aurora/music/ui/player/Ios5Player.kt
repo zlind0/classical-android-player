@@ -1052,6 +1052,7 @@ fun Ios5LandscapeSidePlayer(
     onSpeedClick: (() -> Unit)? = null,
     onVolumeClick: (() -> Unit)? = null,
     caption: String = "",
+    artworkModifier: Modifier = Modifier,
 ) {
     val song = state.current
     // 横屏侧栏在本机播放时进度取 200ms 的 progress flow；投屏接收用接收端 state 的位置。
@@ -1076,7 +1077,7 @@ fun Ios5LandscapeSidePlayer(
                 ) {
                     TrackArtwork(
                         song,
-                        Modifier.size(coverSide),
+                        Modifier.size(coverSide).then(artworkModifier),
                         fullQuality = true,
                         placeholderRes = if (mode == NowPlayingMode.AUDIOBOOK) R.drawable.audiobook else R.drawable.default_cover,
                     )
