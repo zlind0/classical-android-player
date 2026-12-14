@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
+    <cache-path name="audio_share" path="audio_share/" />
     <!-- 压缩书合成 / 远程书下载后的分享缓存 -->
     <cache-path name="ebook_share" path="ebook_share/" />
     <!-- 默认书架里的原始电子书 -->

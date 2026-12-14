@@ -1,6 +1,10 @@
 package com.aurora.music.ui.tabs
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -100,8 +104,9 @@ fun EbooksTab(
                         accentKey = b.path,
                         onClick = { onOpenBook(b.path) },
                         pinned = b.isPinned,
-                        trailing = {
+                        trailing = { menuOpen ->
                             com.aurora.music.ui.ebook.EbookMoreButton(
+                                menuOpen,
                                 path = b.path,
                                 onOpenExport = onOpenExport,
                                 onMessage = onMessage,
@@ -270,21 +275,27 @@ internal fun authorAndProgress(author: String, pct: Float): String {
 }
 
 @Composable
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 internal fun EbookRow(
     title: String,
     subtitle: String,
     coverPath: String,
     accentKey: String,
     onClick: () -> Unit,
-    trailing: (@Composable () -> Unit)? = null,
+    trailing: (@Composable (MutableState<Boolean>) -> Unit)? = null,
     remote: Boolean = false,
     pinned: Boolean = false,
 ) {
     val available = com.aurora.music.ui.components.LocalRemoteAvailable.current
+    val menuOpen = remember(accentKey) { mutableStateOf(false) }
     ScaledListText {
         Row(
             Modifier.fillMaxWidth()
-                .clickable(enabled = available, onClick = onClick)
+                .combinedClickable(
+                    enabled = available,
+                    onClick = onClick,
+                    onLongClick = if (trailing == null) null else ({ menuOpen.value = true }),
+                )
                 .alpha(if (available) 1f else 0.45f)
                 .padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -319,7 +330,7 @@ internal fun EbookRow(
                     Text(subtitle, color = Ios5Colors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            trailing?.invoke()
+            trailing?.invoke(menuOpen)
         }
     }
 }

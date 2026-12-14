@@ -1,6 +1,7 @@
 package com.aurora.music.ui.screens.player
 
 import androidx.compose.foundation.clickable
+import com.aurora.music.ui.ios5.audioActions
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -244,7 +245,7 @@ private fun QueueTrackRow(
                     if (dragging) { shadowElevation = 16f; scaleX = 1.02f; scaleY = 1.02f }
                 }
                 .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onClick)
+                .audioActions(song.title, true, onClick, isSong = true) { it.share(song) }
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

@@ -405,7 +405,6 @@ private fun LazyListScope.remoteMergedAlbumRows(
                             Ios5CellDivider()
                             row.items.forEachIndexed { vi, sub ->
                                 if (vi > 0) Ios5CellDivider()
-                                val subSong = sub.song.copy(title = sub.minor.ifBlank { sub.song.title })
                                 RemoteDownloadSwipeRow(
                                     kind = RemoteDownloadKind.TRACK,
                                     deviceId = deviceId,
@@ -414,9 +413,10 @@ private fun LazyListScope.remoteMergedAlbumRows(
                                     onDownload = { downloads.downloadSong(deviceId, deviceName, sub.song) },
                                 ) {
                                     Ios5SongRow(
-                                        subSong,
+                                        sub.song,
                                         sub.song.id == player.current.id,
                                         player.isPlaying,
+                                        rowTitle = sub.minor.ifBlank { sub.song.title },
                                         showArtwork = false,
                                         showSubtitle = false,
                                         remote = true,

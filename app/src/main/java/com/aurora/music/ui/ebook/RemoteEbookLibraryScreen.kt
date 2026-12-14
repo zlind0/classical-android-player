@@ -783,8 +783,9 @@ private fun BookRow(
                         accentKey = book.key,
                         remote = true,
                         onClick = onOpen,
-                        trailing = {
+                        trailing = { menuOpen ->
                             EbookMoreButton(
+                                menuOpen,
                                 path = book.localPath.ifBlank { book.remotePath },
                                 onOpenExport = onOpenExport,
                                 onMessage = onMessage,
@@ -820,8 +821,9 @@ private fun BookRow(
                 accentKey = book.key,
                 remote = true,
                 onClick = onOpen,
-                trailing = {
+                trailing = { menuOpen ->
                     EbookMoreButton(
+                        menuOpen,
                         path = book.localPath.ifBlank { book.remotePath },
                         onOpenExport = onOpenExport,
                         onMessage = onMessage,

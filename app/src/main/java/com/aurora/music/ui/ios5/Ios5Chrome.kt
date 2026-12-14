@@ -1592,6 +1592,7 @@ fun Ios5SongRow(
     isPlaying: Boolean,
     showArtwork: Boolean = true,
     showSubtitle: Boolean = true,
+    rowTitle: String = song.title,
     remote: Boolean = false,
     /** 远程曲目正在等待首批数据时，云图标显示的缓冲进度；null = 未在打开。 */
     openProgress: Float? = null,
@@ -1602,13 +1603,13 @@ fun Ios5SongRow(
     val display = if (showSubtitle) {
         translatedSong(song)
     } else {
-        song.copy(title = translatedText(song.title))
+        song.copy(title = translatedText(rowTitle))
     }
     val available = song.available && remoteAvailable
     ScaledListText {
         Row(
             modifier.fillMaxWidth()
-                .clickable(enabled = available, onClick = onClick)
+                .audioActions(song.title, available, onClick, isSong = true) { it.share(song) }
                 .alpha(if (available) 1f else 0.45f)
                 .padding(horizontal = 12.dp, vertical = 5.dp)
                 .heightIn(min = Ios5Dimens.CellHeight),

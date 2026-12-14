@@ -43,6 +43,7 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 fun EbookMoreButton(
+    menuOpen: androidx.compose.runtime.MutableState<Boolean>,
     path: String,
     onOpenExport: (path: String) -> Unit,
     onMessage: (String) -> Unit = {},
@@ -59,7 +60,7 @@ fun EbookMoreButton(
     val isArchive = isArchiveBookPath(path)
     val isFavorite = path in favorites
     var anchor by remember { mutableStateOf<Rect?>(null) }
-    var open by remember { mutableStateOf(false) }
+    var open by menuOpen
 
     Box(
         Modifier

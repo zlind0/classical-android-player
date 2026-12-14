@@ -124,8 +124,9 @@ fun HomeTab(
                         accentKey = b.path,
                         onClick = { onOpenBook(b.path) },
                         pinned = b.isPinned,
-                        trailing = {
+                        trailing = { menuOpen ->
                             com.aurora.music.ui.ebook.EbookMoreButton(
+                                menuOpen,
                                 path = b.path,
                                 onOpenExport = onOpenExport,
                                 onMessage = onMessage,
@@ -147,6 +148,7 @@ fun HomeTab(
                         subtitle = bookSubtitle(b.chapterCount, b.currentIndex, b.progressPct, b.skippedCount, played = b.lastPlayedAt > 0),
                         coverPath = b.coverPath,
                         accentKey = b.id,
+                        onShare = { it.share(b.chapters.map { chapter -> chapter.path }) },
                         onClick = { onPlayAudiobook(b.id) },
                     )
                 }
@@ -171,6 +173,7 @@ fun HomeTab(
                             subtitle = bookSubtitle(b.chapters.size, b.currentIndex, 0f, 0, played = true),
                             coverPath = b.coverUrl,
                             accentKey = b.key,
+                            onShare = { it.share(b) },
                             remote = true,
                             onClick = { onPlayRemoteAudiobook(b) },
                         )

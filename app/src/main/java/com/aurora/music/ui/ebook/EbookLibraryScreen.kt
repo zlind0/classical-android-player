@@ -153,7 +153,7 @@ fun EbookLibraryScreen(
                                 coverPath = b.coverPath,
                                 accentKey = b.path,
                                 onClick = { onOpenBook(b.path) },
-                                trailing = { EbookMoreButton(b.path, onOpenExport, onMessage) },
+                                trailing = { menuOpen -> EbookMoreButton(menuOpen, b.path, onOpenExport, onMessage) },
                             )
                         }
                     }
@@ -225,7 +225,7 @@ fun EbookLibraryScreen(
                                     coverPath = b.coverPath,
                                     accentKey = b.path,
                                     onClick = { onOpenBook(b.path) },
-                                    trailing = { EbookMoreButton(b.path, onOpenExport, onMessage) },
+                                    trailing = { menuOpen -> EbookMoreButton(menuOpen, b.path, onOpenExport, onMessage) },
                                 )
                             }
                         }
@@ -332,7 +332,7 @@ fun EbookSearchScreen(
                                 coverPath = b.coverPath,
                                 accentKey = b.path,
                                 onClick = { onOpenBook(b.path) },
-                                trailing = { EbookMoreButton(b.path, onOpenExport, onMessage) },
+                                trailing = { menuOpen -> EbookMoreButton(menuOpen, b.path, onOpenExport, onMessage) },
                             )
                         }
                     }

@@ -572,9 +572,9 @@ fun Ios5Detail(
                                                 Ios5CellDivider()
                                                 segRow.items.forEachIndexed { vi, subItem ->
                                                     if (vi > 0) Ios5CellDivider()
-                                                    val sub = subItem.song.copy(title = subItem.minor.ifBlank { subItem.song.title })
                                                     Ios5SongRow(
-                                                        sub, subItem.song.id == player.current.id, player.isPlaying,
+                                                        subItem.song, subItem.song.id == player.current.id, player.isPlaying,
+                                                        rowTitle = subItem.minor.ifBlank { subItem.song.title },
                                                         showArtwork = false, showSubtitle = false,
                                                         modifier = albumTrackFocusModifier(
                                                             focusedChild, subItem.song.id, onTrackFocused,

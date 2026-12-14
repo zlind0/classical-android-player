@@ -1,6 +1,7 @@
 package com.aurora.music.ui.tabs
 
-import androidx.compose.foundation.clickable
+import com.aurora.music.ui.ios5.audioActions
+import com.aurora.music.data.AudioShareManager
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -76,6 +77,7 @@ fun AudiobooksTab(
                         subtitle = bookSubtitle(b.chapterCount, b.currentIndex, b.progressPct, b.skippedCount, played = b.lastPlayedAt > 0),
                         coverPath = b.coverPath,
                         accentKey = b.id,
+                        onShare = { it.share(b.chapters.map { chapter -> chapter.path }) },
                         onClick = { onPlayBook(b.id) },
                     )
                 }
@@ -105,6 +107,7 @@ fun AudiobooksTab(
                                 subtitle = bookSubtitle(b.chapters.size, b.currentIndex, 0f, 0, played = true),
                                 coverPath = b.coverUrl,
                                 accentKey = b.key,
+                                onShare = { it.share(b) },
                                 remote = true,
                                 onClick = { onPlayRemoteBook(b) },
                             )
@@ -122,6 +125,7 @@ fun AudiobooksTab(
                         subtitle = bookSubtitle(b.chapterCount, b.currentIndex, b.progressPct, b.skippedCount, played = b.lastPlayedAt > 0),
                         coverPath = b.coverPath,
                         accentKey = b.id,
+                        onShare = { it.share(b.chapters.map { chapter -> chapter.path }) },
                         onClick = { onPlayBook(b.id) },
                     )
                 }
@@ -166,6 +170,7 @@ fun AudiobooksTab(
                                 subtitle = bookSubtitle(entry.chapters.size, entry.currentIndex, 0f, 0, played = entry.lastPlayedAt > 0),
                                 coverPath = entry.coverUrl,
                                 accentKey = entry.key,
+                                onShare = { it.share(entry) },
                                 remote = true,
                                 onClick = { onPlayRemoteBook(entry) },
                             )
@@ -206,6 +211,7 @@ internal fun AudiobookRow(
     subtitle: String,
     coverPath: String,
     accentKey: String,
+    onShare: (AudioShareManager) -> Unit,
     onClick: () -> Unit,
     remote: Boolean = false,
 ) {
@@ -213,7 +219,7 @@ internal fun AudiobookRow(
     ScaledListText {
         Row(
             Modifier.fillMaxWidth()
-                .clickable(enabled = available, onClick = onClick)
+                .audioActions(title, available, onClick, share = onShare)
                 .alpha(if (available) 1f else 0.45f)
                 .padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,

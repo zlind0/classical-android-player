@@ -519,8 +519,9 @@ private fun ArchiveBookRow(
         coverPath = b.coverUri,
         accentKey = b.bookPath,
         onClick = onOpen,
-        trailing = {
+        trailing = { menuOpen ->
             EbookMoreButton(
+                menuOpen,
                 path = b.bookPath,
                 onOpenExport = onOpenExport,
                 onMessage = onMessage,

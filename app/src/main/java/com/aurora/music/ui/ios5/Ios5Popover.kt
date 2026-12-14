@@ -39,8 +39,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -63,7 +65,8 @@ enum class Ios5ArrowSide { Up, Down }
  * [Ios5PopoverItem] / [Ios5PopoverDivider] 使用。
  *
  * @param anchor 触发按钮在窗口坐标系中的位置，用 `boundsInWindow()` 获取。
- * @param width 面板固定宽度；固定宽度才能在不测量内容的情况下把箭头对准锚点。
+ * @param width 面板默认宽度。
+ * @param expandTitle 按标题扩展到最多 90% 窗宽，超长标题换行并可滚动。
  * @param side 强制箭头方向；null 表示按上下可用空间自动选择。
  */
 @Composable
@@ -73,6 +76,7 @@ fun Ios5ArrowPopup(
     modifier: Modifier = Modifier,
     title: String? = null,
     width: Dp = 240.dp,
+    expandTitle: Boolean = false,
     side: Ios5ArrowSide? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -80,7 +84,24 @@ fun Ios5ArrowPopup(
     val view = LocalView.current
     val windowWidth = view.width
     val windowHeight = view.height
-    val widthPx = with(density) { width.roundToPx() }
+    val titleStyle = TextStyle(
+        fontSize = Ios5Type.AlertTitle,
+        fontWeight = FontWeight.Bold,
+        fontFamily = Ios5Sans,
+        textAlign = TextAlign.Center,
+        shadow = Shadow(Color.Black.copy(alpha = 0.8f), Offset(0f, 1f)),
+    )
+    val titlePadding = 14.dp
+    val widthPx = if (expandTitle && title != null) {
+        val maxWidth = (windowWidth * 0.9f).toInt()
+        val padding = with(density) { titlePadding.roundToPx() * 2 }
+        val measured = rememberTextMeasurer().measure(
+            text = title,
+            style = titleStyle,
+            constraints = Constraints(maxWidth = (maxWidth - padding).coerceAtLeast(0)),
+        )
+        maxOf(with(density) { width.roundToPx() }, measured.size.width + padding).coerceAtMost(maxWidth)
+    } else with(density) { width.roundToPx() }
     val marginPx = with(density) { 8.dp.roundToPx() }
     val gapPx = with(density) { 8.dp.roundToPx() }
     val arrowWidthPx = with(density) { 18.dp.toPx() }
@@ -124,7 +145,7 @@ fun Ios5ArrowPopup(
     ) {
         Box(
             modifier
-                .width(width)
+                .width(with(density) { widthPx.toDp() })
                 .drawBehind {
                     // 先描一圈深色边，再用面板填充盖住内侧，得到包住箭头的 1dp 描边。
                     val outline = shape.createOutline(size, layoutDirection, this)
@@ -151,16 +172,14 @@ fun Ios5ArrowPopup(
                     Text(
                         title,
                         color = Color.White,
-                        fontSize = Ios5Type.AlertTitle,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = Ios5Sans,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp),
-                        style = TextStyle(
-                            shadow = Shadow(Color.Black.copy(alpha = 0.8f), Offset(0f, 1f)),
-                        ),
+                        style = titleStyle,
+                        maxLines = if (expandTitle) Int.MAX_VALUE else 1,
+                        overflow = if (expandTitle) TextOverflow.Clip else TextOverflow.Ellipsis,
+                        // Reserve the action rows first so even a very long title leaves them accessible.
+                        modifier = Modifier.fillMaxWidth()
+                            .then(if (expandTitle) Modifier.weight(1f, fill = false)
+                                .verticalScroll(rememberScrollState()) else Modifier)
+                            .padding(horizontal = titlePadding, vertical = 9.dp),
                     )
                     Ios5PopoverDivider()
                 }

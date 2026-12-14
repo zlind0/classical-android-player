@@ -834,6 +834,9 @@ class RemoteDownloadManager(context: Context) {
      * [url] 可能是稳定虚拟 URL（pod-remote://）、中继/局域网 http URL 或本地 file://
      * （封面比对时本地封面缓存已经在盘上）。
      */
+    internal fun fetchForShare(url: String, dest: File): Boolean =
+        RemoteUrls.isRemoteStream(url) && fetch(url, dest, 0L) { _, _ -> }
+
     private fun fetch(
         url: String,
         dest: File,

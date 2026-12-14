@@ -2,6 +2,7 @@ package com.aurora.music.ui.player
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import com.aurora.music.ui.ios5.audioActions
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -945,6 +946,7 @@ internal fun ChapterBubble(
     onSelect: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as com.aurora.music.AuroraApplication
     // 在播章节默认居中：列表高度按当前屏幕取（横屏也不会超出），行高约 39。
     val listState = rememberLazyListState()
     val density = LocalDensity.current
@@ -997,7 +999,13 @@ internal fun ChapterBubble(
                     ScaledListText {
                         Row(
                             Modifier.fillMaxWidth()
-                                .clickable(enabled = available) { onSelect(i) }
+                                .audioActions(c.displayTitle, available, { onSelect(i) }) { manager ->
+                                    if (book.rootId == -1L) {
+                                        val remote = app.container.remoteLibrary.remoteAudiobookForPlayId(book.id)
+                                        if (remote != null) manager.share(remote, i)
+                                        else android.widget.Toast.makeText(app, "远程有声书不可用", android.widget.Toast.LENGTH_SHORT).show()
+                                    } else manager.share(listOf(c.path))
+                                }
                                 .background(if (i == currentIndex) Color(0xFF0A60D6).copy(alpha = 0.12f) else Color.Transparent)
                                 .padding(horizontal = 16.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
