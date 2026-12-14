@@ -8,10 +8,13 @@ internal data class SiriToolCall(val action: String, val args: JsonObject, val s
     val endsTurn: Boolean get() = action == "play_tracks" || action == "listen"
 }
 
-internal data class SiriCommand(val json: JsonObject, val preamble: String, val calls: List<SiriToolCall>)
+internal data class SiriCommand(val json: JsonObject, val preamble: String, val calls: List<SiriToolCall>) {
+    val memory: String? get() = json.get("memory")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isString }
+        ?.asString?.trim()?.takeIf { it.isNotEmpty() }?.limitSiriMemory()
+}
 
 private const val MAX_BATCH_SIZE = 8
-private val commandStart = Regex("""\{\s*"(?:action|args|calls|done|announce|show_hint)"\s*:""")
+private val commandStart = Regex("""\{\s*"(?:action|args|calls|done|announce|show_hint|memory)"\s*:""")
 private val openingFence = Regex("""\s*```(?:json)?\s*$""", RegexOption.IGNORE_CASE)
 
 internal fun parseSiriCommand(response: String): SiriCommand? {
@@ -20,10 +23,10 @@ internal fun parseSiriCommand(response: String): SiriCommand? {
     val json = runCatching { JsonParser.parseString(payload).asJsonObject }.getOrNull() ?: return null
     val defaultShowHint = json.get("show_hint")?.toString() != "false"
     val calls = when {
-        json.keySet().all { it == "done" || it == "announce" } && json.get("done")?.toString() == "true" ->
+        json.keySet().all { it in setOf("done", "announce", "memory") } && json.get("done")?.toString() == "true" ->
             emptyList()
         json.has("calls") -> {
-            if (json.keySet().any { it !in setOf("calls", "announce", "show_hint") }) return null
+            if (json.keySet().any { it !in setOf("calls", "announce", "show_hint", "memory") }) return null
             val batch = json.get("calls").takeIf { it.isJsonArray }?.asJsonArray ?: return null
             if (batch.size() !in 1..MAX_BATCH_SIZE) return null
             batch.map { item ->

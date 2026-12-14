@@ -12,6 +12,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.aurora.music.data.llm.llmGpuCrashMarker
+import com.aurora.music.data.siri.SiriMemory
+import com.aurora.music.data.siri.limitSiriMemory
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.flow.Flow
@@ -1338,6 +1340,13 @@ class SettingsStore(private val context: Context) {
         AiTaskId.all.associateWith { id -> applyTaskDto(defaultAiTask(p, id), stored[id]) }
     }.distinctUntilChanged()
 
+    internal val siriMemory: Flow<SiriMemory> = context.dataStore.data.map { it.readSiriMemory() }
+        .distinctUntilChanged()
+
+    internal suspend fun setSiriMemory(text: String) {
+        context.dataStore.edit { it.writeSiriMemory(text, System.currentTimeMillis()) }
+    }
+
     fun aiTaskPrefs(taskId: String): Flow<AiTaskPrefs> =
         aiTasks.map { it[taskId] ?: AiTaskPrefs() }.distinctUntilChanged()
 
@@ -1553,5 +1562,21 @@ class SettingsStore(private val context: Context) {
 
     suspend fun importPrefs(backup: PrefsBackup, replace: Boolean) {
         context.dataStore.edit { it.restoreBackup(backup, replace) }
+    }
+}
+
+private val siriSummaryKey = stringPreferencesKey("siri_memory")
+private val siriUpdatedKey = longPreferencesKey("siri_memory_updated")
+
+internal fun Preferences.readSiriMemory() =
+    SiriMemory(this[siriSummaryKey].orEmpty().limitSiriMemory(), this[siriUpdatedKey] ?: 0L)
+
+internal fun androidx.datastore.preferences.core.MutablePreferences.writeSiriMemory(text: String, now: Long) {
+    if (text.isBlank()) {
+        remove(siriSummaryKey)
+        remove(siriUpdatedKey)
+    } else {
+        this[siriSummaryKey] = text.trim().limitSiriMemory()
+        this[siriUpdatedKey] = now
     }
 }

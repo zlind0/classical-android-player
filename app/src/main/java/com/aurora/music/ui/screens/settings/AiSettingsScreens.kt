@@ -49,6 +49,9 @@ import com.aurora.music.data.llm.remoteBulkPlan
 import com.aurora.music.data.mapMergeRows
 import com.aurora.music.data.mergeEnabledFor
 import com.aurora.music.data.albumTrackComparator
+import com.aurora.music.data.siri.SiriMemory
+import com.aurora.music.data.siri.limitSiriMemory
+import com.aurora.music.ui.ios5.Ios5Input
 import com.aurora.music.ui.ios5.Ios5ActionRow
 import com.aurora.music.ui.ios5.Ios5ButtonTone
 import com.aurora.music.ui.ios5.Ios5Cell
@@ -459,7 +462,7 @@ fun AiTaskSettingsScreen(
                 Ios5CellDivider()
                 Ios5SwitchRow(
                     title = "调试信息",
-                    subtitle = "保留最近 20 次对话及录音。关闭时删除所有记录。",
+                    subtitle = "保留最近 20 次对话及录音。关闭时删除调试记录和录音，保留短期记忆。",
                     checked = prefs.debugInfo,
                     onCheckedChange = { enabled ->
                         scope.launch {
@@ -484,6 +487,8 @@ fun AiTaskSettingsScreen(
                 Ios5CellDivider()
                 AiNavRow("调试记录与曲库导出", "", onOpenSiriHistory)
             }
+            ios5Section("短期记忆") { SiriMemorySettings(container.settingsStore) }
+            ios5FootNote("本次打开期间，Siri 会参考最近 20 次工具调用。重新打开后只保留约 200 字的摘要。摘要随设置备份，使用在线模型时会发送给该模型。")
             ios5Section("语音") {
                 Ios5StaticText("语音识别跟随「本地模型」中的选择。")
                 Ios5CellDivider()
@@ -1192,5 +1197,37 @@ private fun LanguageRows(current: String, onSelect: (String) -> Unit) {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SiriMemorySettings(store: SettingsStore) {
+    val memory by store.siriMemory.collectAsStateWithLifecycle(initialValue = SiriMemory())
+    val scope = rememberCoroutineScope()
+    var draft by remember(memory) { mutableStateOf<String?>(null) }
+    val editing = draft
+    if (editing == null) {
+        Ios5StaticText(memory.text.ifEmpty { "暂无记忆" })
+        if (memory.updatedAt > 0) {
+            val date = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(memory.updatedAt))
+            Ios5StaticText("上次更新于 $date")
+        }
+        Ios5CellDivider()
+        Ios5ActionRow("编辑记忆") { draft = memory.text }
+    } else {
+        Ios5Input(editing, { draft = it.limitSiriMemory() }, "输入短期记忆",
+            Modifier.fillMaxWidth().padding(10.dp).height(148.dp), singleLine = false)
+        Ios5ActionRow("保存") {
+            scope.launch {
+                store.setSiriMemory(editing)
+                draft = null
+            }
+        }
+        Ios5CellDivider()
+        Ios5ActionRow("取消") { draft = null }
+    }
+    if (memory.text.isNotEmpty() && editing == null) {
+        Ios5CellDivider()
+        Ios5ActionRow("清空记忆", danger = true) { scope.launch { store.setSiriMemory("") } }
     }
 }

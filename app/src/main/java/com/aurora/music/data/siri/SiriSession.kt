@@ -48,7 +48,7 @@ internal class SiriSession(
     private var job: Job? = null
     private var sessionId = ""
     private var library: SiriLibrary? = null
-    private val messages = mutableListOf<ChatMessage>()
+    private var conversation = SiriConversation()
     @Volatile private var finishRecording = false
 
     fun activate() {
@@ -60,7 +60,6 @@ internal class SiriSession(
         if (!_state.value.visible) {
             sessionId = UUID.randomUUID().toString()
             library = null
-            messages.clear()
             _state.value = SiriState(visible = true)
         }
         val activeSession = sessionId
@@ -88,6 +87,8 @@ internal class SiriSession(
 
     fun close() {
         job?.cancel()
+        conversation = SiriConversation()
+        library = null
         _state.value = SiriState()
         _level.value = 0f
     }
@@ -146,17 +147,17 @@ internal class SiriSession(
             context.assets.open("siri_prompt.txt").bufferedReader().use { it.readText() }
         }
         val system = ChatMessage("system", siriPrompt(template, prefs.siriToolHintMode))
-        if (messages.isEmpty()) messages += system else messages[0] = system
-        messages += ChatMessage("user", text)
+        val history = conversation
+        history.begin(text)
+        val memory = container.settingsStore.siriMemory.first()
         var searches = 0
         var answered = false
         // Bound the number of model responses independently of the individual lookup budget.
         repeat(prefs.maxLibrarySteps + 24) {
             phase(SiriPhase.THINKING)
-            val raw = generate(prefs)
+            val raw = generate(prefs, history.messages(system, memory))
             val response = raw.substringAfterLast("</think>").trim()
             val parsed = parseSiriCommand(response)
-            messages += ChatMessage("assistant", parsed?.json?.toString() ?: response)
             if (parsed == null || (parsed.calls.isEmpty() && !answered)) {
                 val error = if (parsed == null) {
                     "Return a single tool call or a calls array of 1–8 calls. Put play_tracks or listen last."
@@ -165,10 +166,13 @@ internal class SiriSession(
                 }
                 val observation = gson.toJson(mapOf("error" to error))
                 log("结果", observation)
-                messages += ChatMessage("user", "Tool observation (JSON data):\n$observation")
+                history.retry(error)
                 return@repeat
             }
-            if (parsed.calls.isEmpty()) return false
+            if (parsed.calls.isEmpty()) {
+                saveMemory(parsed)
+                return false
+            }
 
             val preamble = parsed.preamble.take(800)
             if (preamble.isNotBlank() && parsed.calls.first().action != "display_or_speak") {
@@ -195,12 +199,17 @@ internal class SiriSession(
                             val reply = parseSiriReply(args)
                             line(reply.text)
                             answered = true
+                            if (index == parsed.calls.lastIndex) {
+                                // The text is already visible even if the user dismisses Siri during speech.
+                                saveMemory(parsed)
+                                listenAgain = false
+                            }
                             if (reply.speak) readAloud(reply.text, prefs)
-                            if (index == parsed.calls.lastIndex) listenAgain = false
                             mapOf("shown" to true)
                         }
                         "listen" -> {
                             check(answered) { "Ask the user a question before listening." }
+                            saveMemory(parsed)
                             listenAgain = true
                             mapOf("listening" to true)
                         }
@@ -216,7 +225,11 @@ internal class SiriSession(
                             check(playback(songs, tail, queued)) { "音乐播放器暂不可用。" }
                             line(if (queued) "已加入队列：${songs.first().title}" else "正在播放：${songs.first().title}")
                             val output = currentLibrary.selectionResult(songs)
-                            if (queued) answered = true else listenAgain = false
+                            if (queued) answered = true
+                            if (index == parsed.calls.lastIndex) {
+                                saveMemory(parsed)
+                                listenAgain = false
+                            }
                             mapOf("entries" to output)
                         }
                         else -> error("Unknown action. Use a listed tool.")
@@ -235,12 +248,21 @@ internal class SiriSession(
                     break
                 }
             }
-            val observation = gson.toJson(mapOf("results" to results))
-            messages += ChatMessage("user", "Tool observation (JSON data):\n$observation")
+            history.record(parsed, results)
             listenAgain?.let { return it }
         }
         line("这次请求未完成。可以换一种说法再试。")
         return false
+    }
+
+    private suspend fun saveMemory(command: SiriCommand) {
+        val text = command.memory ?: return
+        try {
+            withContext(NonCancellable) { container.settingsStore.setSiriMemory(text) }
+        } catch (error: java.io.IOException) {
+            // A storage failure must never cause the model to replay a successful action.
+            log("记忆", error.message.orEmpty())
+        }
     }
 
     private suspend fun lookup(
@@ -281,7 +303,7 @@ internal class SiriSession(
         }
     }
 
-    private suspend fun generate(task: AiTaskPrefs): String {
+    private suspend fun generate(task: AiTaskPrefs, messages: List<ChatMessage>): String {
         val modelPrefs = container.settingsStore.multimodalPrefs.first()
         val spec = container.llmModels.pickUsable(modelPrefs.modelId).takeIf { task.localEnabled }
         val online = task.resolveOnline(container.settingsStore.onlineLlmConfigs.first()).takeIf { task.onlineEnabled }
@@ -293,14 +315,14 @@ internal class SiriSession(
                 spec = model,
                 prefs = LlmGenerationPrefs(maxOutputTokens = task.maxTokens, contextTokens = tokens,
                     temperature = task.temperature, useGpu = modelPrefs.useGpu),
-                messages = messages.toList(),
+                messages = messages,
                 onToken = { context.ensureActive() },
             )
         }
         suspend fun remote(): String {
             val config = requireNotNull(online)
             val output = StringBuilder()
-            container.onlineLlm.chatStream(config.endpoint, config.apiKey, config.model, messages.toList(),
+            container.onlineLlm.chatStream(config.endpoint, config.apiKey, config.model, messages,
                 task.maxTokens, task.temperature) {
                 context.ensureActive()
                 output.append(it)

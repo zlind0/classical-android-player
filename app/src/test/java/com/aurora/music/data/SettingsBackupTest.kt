@@ -14,6 +14,28 @@ import org.junit.Test
 
 class SettingsBackupTest {
     @Test
+    fun siriMemoryRestoresSummaryAndTimeIncludingEmptyAndLegacyDefaults() {
+        val gson = Gson()
+        val prefs = mutablePreferencesOf()
+        fun backup() = gson.fromJson(gson.toJson(prefs.toBackup()), PrefsBackup::class.java)
+        val legacy = backup()
+        val empty = prefs.readSiriMemory()
+        prefs.writeSiriMemory("喜欢吉列尔斯", 1234)
+        val snapshot = backup()
+        prefs.writeSiriMemory("后来编辑", 5678)
+        prefs.restoreBackup(snapshot, replace = true)
+        assertEquals("喜欢吉列尔斯", prefs.readSiriMemory().text)
+        assertEquals(1234L, prefs.readSiriMemory().updatedAt)
+        prefs.writeSiriMemory("", 9999)
+        assertEquals(empty, prefs.readSiriMemory())
+        for (defaults in listOf(legacy, backup())) {
+            prefs.writeSiriMemory("新记忆", 10000)
+            prefs.restoreBackup(defaults, replace = true)
+            assertEquals(empty, prefs.readSiriMemory())
+        }
+    }
+
+    @Test
     fun introModesRoundTripExplicitValuesAndOlderBackupDefaults() {
         val appleMusic = booleanPreferencesKey("apple_music_intro")
         val alwaysOn = booleanPreferencesKey("intro_always_on")
