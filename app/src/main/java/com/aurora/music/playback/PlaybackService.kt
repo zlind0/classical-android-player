@@ -35,6 +35,7 @@ import androidx.media3.session.MediaSession
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.SettableFuture
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionCommands
 import androidx.media3.session.SessionResult
 import com.aurora.music.AuroraApplication
 import com.aurora.music.MainActivity
@@ -65,6 +66,17 @@ import kotlinx.coroutines.withContext
 class PlaybackService : MediaLibraryService() {
 
     private var mediaSession: MediaLibrarySession? = null
+    private var publishSystemQueue = true
+
+    // Media3 mirrors the notification controller's timeline to the framework session.
+    // System UI on API 29 runs out of memory unparcelling repeated large queue updates.
+    // Only suppress that mirror. Keep the app controller and library browser intact.
+    private fun notificationCommands(): Player.Commands {
+        val commands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+        return if (publishSystemQueue) commands
+        else commands.buildUpon().remove(Player.COMMAND_GET_TIMELINE).build()
+    }
+
     private val container by lazy { (application as AuroraApplication).container }
     private val browseCache = java.util.concurrent.ConcurrentHashMap<String, MediaItem>()
     private val searchCache = java.util.concurrent.ConcurrentHashMap<String, List<MediaItem>>()
@@ -289,6 +301,16 @@ class PlaybackService : MediaLibraryService() {
         }
 
         player.addListener(object : Player.Listener {
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                val publish = timeline.windowCount <= SYSTEM_QUEUE_LIMIT
+                if (publish == publishSystemQueue) return
+                publishSystemQueue = publish
+                val session = mediaSession ?: return
+                session.connectedControllers.filter(session::isMediaNotificationController).forEach {
+                    session.setAvailableCommands(it, sessionCommands, notificationCommands())
+                }
+            }
+
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
                     if (handleIntroAtEndOfMediaItem()) {
@@ -1466,6 +1488,32 @@ class PlaybackService : MediaLibraryService() {
         }
     }
 
+    // must keep library commands or android auto browser connection is refused
+    private val sessionCommands: SessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
+        .add(SessionCommand(CMD_SHUFFLE, Bundle.EMPTY))
+        .add(SessionCommand(CMD_REPEAT, Bundle.EMPTY))
+        .add(SessionCommand(CMD_TRANSLATE, Bundle.EMPTY))
+        .add(SessionCommand(CMD_SLEEP_FADE, Bundle.EMPTY))
+        .add(SessionCommand(CMD_MUSIC_TOGGLE, Bundle.EMPTY))
+        .add(SessionCommand(CMD_MUSIC_PAUSE, Bundle.EMPTY))
+        .add(SessionCommand(CMD_MUSIC_PLAY, Bundle.EMPTY))
+        .add(SessionCommand(CMD_MUSIC_SOLO, Bundle.EMPTY))
+        .add(SessionCommand(CMD_MUSIC_JUMP, Bundle.EMPTY))
+        .add(SessionCommand(CMD_MUSIC_NEXT, Bundle.EMPTY))
+        .add(SessionCommand(CMD_MUSIC_PREV, Bundle.EMPTY))
+        .add(SessionCommand(CMD_MUSIC_SEEK, Bundle.EMPTY))
+        .add(SessionCommand(CMD_MUSIC_PAUSE_TEMP, Bundle.EMPTY))
+        .add(SessionCommand(CMD_MUSIC_RESUME_TEMP, Bundle.EMPTY))
+        .add(SessionCommand(CMD_SIRI_PAUSE_MUSIC, Bundle.EMPTY))
+        .add(SessionCommand(CMD_SIRI_RESUME_MUSIC, Bundle.EMPTY))
+        .add(SessionCommand(CMD_INTRO_ARM, Bundle.EMPTY))
+        .add(SessionCommand(CMD_BOOK_STARTED, Bundle.EMPTY))
+        .add(SessionCommand(CMD_UNIFIED_TOGGLE, Bundle.EMPTY))
+        .add(SessionCommand(CMD_UNIFIED_NEXT, Bundle.EMPTY))
+        .add(SessionCommand(CMD_UNIFIED_PREV, Bundle.EMPTY))
+        .add(SessionCommand(CMD_UNIFIED_SEEK, Bundle.EMPTY))
+        .build()
+
     private inner class MediaCallback : MediaLibrarySession.Callback {
         /**
          * 有声书态：系统上一首/下一首（通知栏、Auto、系统播放键经 controller 下发）
@@ -1600,33 +1648,13 @@ class PlaybackService : MediaLibraryService() {
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
         ): MediaSession.ConnectionResult {
-            // must keep library commands or android auto browser connection is refused
-            val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS.buildUpon()
-                .add(SessionCommand(CMD_SHUFFLE, Bundle.EMPTY))
-                .add(SessionCommand(CMD_REPEAT, Bundle.EMPTY))
-                .add(SessionCommand(CMD_TRANSLATE, Bundle.EMPTY))
-                .add(SessionCommand(CMD_SLEEP_FADE, Bundle.EMPTY))
-                .add(SessionCommand(CMD_MUSIC_TOGGLE, Bundle.EMPTY))
-                .add(SessionCommand(CMD_MUSIC_PAUSE, Bundle.EMPTY))
-                .add(SessionCommand(CMD_MUSIC_PLAY, Bundle.EMPTY))
-                .add(SessionCommand(CMD_MUSIC_SOLO, Bundle.EMPTY))
-                .add(SessionCommand(CMD_MUSIC_JUMP, Bundle.EMPTY))
-                .add(SessionCommand(CMD_MUSIC_NEXT, Bundle.EMPTY))
-                .add(SessionCommand(CMD_MUSIC_PREV, Bundle.EMPTY))
-                .add(SessionCommand(CMD_MUSIC_SEEK, Bundle.EMPTY))
-                .add(SessionCommand(CMD_MUSIC_PAUSE_TEMP, Bundle.EMPTY))
-                .add(SessionCommand(CMD_MUSIC_RESUME_TEMP, Bundle.EMPTY))
-                .add(SessionCommand(CMD_SIRI_PAUSE_MUSIC, Bundle.EMPTY))
-                .add(SessionCommand(CMD_SIRI_RESUME_MUSIC, Bundle.EMPTY))
-                .add(SessionCommand(CMD_INTRO_ARM, Bundle.EMPTY))
-                .add(SessionCommand(CMD_BOOK_STARTED, Bundle.EMPTY))
-                .add(SessionCommand(CMD_UNIFIED_TOGGLE, Bundle.EMPTY))
-                .add(SessionCommand(CMD_UNIFIED_NEXT, Bundle.EMPTY))
-                .add(SessionCommand(CMD_UNIFIED_PREV, Bundle.EMPTY))
-                .add(SessionCommand(CMD_UNIFIED_SEEK, Bundle.EMPTY))
-                .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(sessionCommands)
+                .apply {
+                    if (session.isMediaNotificationController(controller)) {
+                        setAvailablePlayerCommands(notificationCommands())
+                    }
+                }
                 .build()
         }
 
@@ -2164,6 +2192,7 @@ class PlaybackService : MediaLibraryService() {
         const val ACTION_SLEEP_PAUSE = "com.aurora.music.action.SLEEP_PAUSE"
         const val ACTION_CAST_TAKEOVER = "com.aurora.music.action.CAST_TAKEOVER"
         /** 耳机双击识别窗口：略大于常见 300~400ms。 */
+        private const val SYSTEM_QUEUE_LIMIT = 1_000
         private const val CAST_CLICK_WINDOW_MS = 450L
 
         // 书单播拉起统一服务的入口（占位前台防超时崩溃，见 startPlaceholderForeground）。

@@ -17,7 +17,6 @@ import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -31,11 +30,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -52,6 +51,7 @@ import com.aurora.music.ui.ios5.Ios5ConfirmDialog
 import com.aurora.music.ui.ios5.Ios5GlossButton
 import com.aurora.music.ui.ios5.Ios5MiniButton
 import com.aurora.music.ui.ios5.Ios5NavRow
+import com.aurora.music.ui.ios5.Ios5ProgressBar
 import com.aurora.music.ui.ios5.Ios5SettingsPage
 import com.aurora.music.ui.ios5.Ios5SliderRow
 import com.aurora.music.ui.ios5.Ios5StaticText
@@ -370,12 +370,12 @@ private fun RootCard(
         if (progress != null) {
             // 总数已知后走确定性进度（found/total），遍历文件清单阶段总数未知则不定
             if (progress.total > 0) {
-                LinearProgressIndicator(
-                    progress = { (progress.found.toFloat() / progress.total).coerceIn(0f, 1f) },
+                Ios5ProgressBar(
+                    progress = progress.found.toFloat() / progress.total,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                 )
             } else {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp))
+                com.aurora.music.ui.ios5.Ios5IndeterminateBar(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp))
             }
             Ios5StaticText(strScanning)
         }

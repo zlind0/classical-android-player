@@ -18,7 +18,7 @@ import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.aurora.music.R
 
-internal val ArtworkCorner = 8.dp
+internal val ArtworkCorner = 3.dp
 
 @Composable
 fun Artwork(

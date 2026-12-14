@@ -18,7 +18,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -48,6 +47,7 @@ import com.aurora.music.ui.components.formatTime
 import com.aurora.music.ui.ios5.Ios5Sans
 import com.aurora.music.ui.ios5.Ios5SongDurationSize
 import com.aurora.music.ui.ios5.Ios5SongTitleSize
+import com.aurora.music.ui.ios5.Ios5Spinner
 import com.aurora.music.ui.ios5.ScaledListText
 import com.aurora.music.ui.songtranslation.prefetchAlbumSongs
 import com.aurora.music.ui.songtranslation.translatedText
@@ -100,7 +100,7 @@ internal fun CoverFlowTracks(
             .border(1.dp, TrackListDivider, shape),
     ) {
         if (albumRows == null) {
-            CircularProgressIndicator(Modifier.align(Alignment.Center), color = TrackListAccent)
+            Ios5Spinner(Modifier.align(Alignment.Center), color = TrackListAccent)
         } else {
             ScaledListText {
                 LazyColumn(Modifier.fillMaxSize()) {

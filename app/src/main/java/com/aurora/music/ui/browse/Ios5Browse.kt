@@ -15,13 +15,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -52,14 +52,14 @@ import com.aurora.music.model.Song
 import com.aurora.music.navigation.Ios5Routes
 import com.aurora.music.ui.components.Artwork
 import com.aurora.music.ui.components.RemoteDownloadSwipeRow
+import com.aurora.music.ui.ios5.Ios5ActionsHeader
 import com.aurora.music.ui.ios5.Ios5CellDivider
-import com.aurora.music.ui.ios5.Ios5MusicCell
 import com.aurora.music.ui.ios5.Ios5Empty
 import com.aurora.music.ui.ios5.Ios5Group
-import com.aurora.music.ui.ios5.Ios5Loading
-import com.aurora.music.ui.ios5.Ios5NavBar
-import com.aurora.music.ui.ios5.Ios5ActionsHeader
 import com.aurora.music.ui.ios5.Ios5HeaderAction
+import com.aurora.music.ui.ios5.Ios5Loading
+import com.aurora.music.ui.ios5.Ios5MusicCell
+import com.aurora.music.ui.ios5.Ios5NavBar
 import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.Ios5SongRow
 import com.aurora.music.ui.ios5.ScaledListText
@@ -472,9 +472,9 @@ fun Ios5Detail(
                                         androidx.compose.material3.Text(
                                             translatedText(d.info.title.ifBlank { title }),
                                             fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                                            fontSize = 18.sp,
+                                            fontSize = 18.sp, lineHeight = 22.sp,
                                             color = com.aurora.music.ui.ios5.Ios5Colors.TextPrimary,
-                                            maxLines = 2,
+                                            maxLines = 4,
                                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                         )
                                         // 艺人详情的 subtitle 只是「N songs」，下面已有「N 首」，

@@ -1,5 +1,8 @@
 package com.aurora.music.ui.screens.settings
 
+import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,23 +25,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,17 +51,17 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aurora.music.AuroraApplication
 import com.aurora.music.R
 import com.aurora.music.data.AppContainer
-import com.aurora.music.data.describe
 import com.aurora.music.data.AudioPrefs
-import com.aurora.music.data.applyCorrectionCutoffs
-import com.aurora.music.data.correctionFreqs
-import com.aurora.music.data.DspMode
 import com.aurora.music.data.DrivingMode
+import com.aurora.music.data.DspMode
 import com.aurora.music.data.EqBinding
-import com.aurora.music.data.EqProfile
 import com.aurora.music.data.EqDeviceKind
+import com.aurora.music.data.EqProfile
 import com.aurora.music.data.ParamBand
 import com.aurora.music.data.SettingsStore
+import com.aurora.music.data.applyCorrectionCutoffs
+import com.aurora.music.data.correctionFreqs
+import com.aurora.music.data.describe
 import com.aurora.music.playback.DspBand
 import com.aurora.music.playback.DspCoeffBuilder
 import com.aurora.music.playback.DspParams
@@ -74,18 +72,18 @@ import com.aurora.music.ui.ios5.Ios5CheckRow
 import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5GlossButton
 import com.aurora.music.ui.ios5.Ios5Group
+import com.aurora.music.ui.ios5.Ios5Input
 import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.Ios5SegmentRow
 import com.aurora.music.ui.ios5.Ios5SettingsPage
 import com.aurora.music.ui.ios5.Ios5SliderRow
 import com.aurora.music.ui.ios5.Ios5Switch
 import com.aurora.music.ui.ios5.Ios5SwitchRow
-import android.content.Context
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 @Composable
 fun EqualizerScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
@@ -332,21 +330,9 @@ private fun AutoEqPanel(container: AppContainer, prefs: AudioPrefs, store: Setti
             }
             Ios5CellDivider()
         }
-        TextField(
-            value = query,
-            onValueChange = { query = it },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-            placeholder = { Text(stringResource(R.string.eq_search_device)) },
-            leadingIcon = { Icon(Icons.Filled.Search, null, tint = Ios5Colors.TextSecondary) },
-            trailingIcon = { if (query.isNotEmpty()) Icon(Icons.Filled.Close, stringResource(R.string.eq_clear), tint = Ios5Colors.TextSecondary, modifier = Modifier.clip(RoundedCornerShape(50)).clickable { query = "" }.padding(4.dp)) },
-            singleLine = true,
-            shape = RoundedCornerShape(10.dp),
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = Color.White,
-                unfocusedContainerColor = Color.White,
-                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
-                cursorColor = Ios5Colors.IosBlue,
-            ),
+        com.aurora.music.ui.ios5.Ios5SearchBar(
+            value = query, onValueChange = { query = it },
+            placeholder = stringResource(R.string.eq_search_device),
         )
         if (working || searching) {
             Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
@@ -1060,17 +1046,7 @@ private fun AudioProfilesPanel(
     val outLabel = container.autoEqController.currentOutputLabel()
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextField(
-                value = name, onValueChange = { name = it },
-                modifier = Modifier.weight(1f),
-                placeholder = { Text(stringResource(R.string.eq_new_profile_hint)) }, singleLine = true, shape = RoundedCornerShape(10.dp),
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = Color.White,
-                    unfocusedContainerColor = Color.White,
-                    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
-                    cursorColor = Ios5Colors.IosBlue,
-                ),
-            )
+            Ios5Input(name, { name = it }, stringResource(R.string.eq_new_profile_hint), Modifier.weight(1f))
             Spacer(Modifier.width(8.dp))
             Ios5GlossButton(
                 text = stringResource(R.string.eq_save),

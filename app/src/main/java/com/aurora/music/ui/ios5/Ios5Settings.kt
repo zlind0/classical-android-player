@@ -7,14 +7,15 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -28,13 +29,13 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -42,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -142,7 +144,7 @@ fun Ios5Switch(
             .size(trackW, trackH)
             .clip(shape)
             .background(Ios5Colors.switchOffBrush)
-            .border(1.dp, Color(0xFF1D2627), shape)
+            .border(0.75.dp, Color(0xFF777B7F), shape)
             .toggleable(
                 value = checked,
                 enabled = enabled,
@@ -201,20 +203,11 @@ fun Ios5Switch(
             Modifier.align(Alignment.CenterStart)
                 .offset(x = thumbX)
                 .size(thumb)
-                .shadow(1.dp, CircleShape)
+                .shadow(3.dp, CircleShape)
                 .clip(CircleShape)
                 .background(Ios5Colors.switchHandleBrush)
-                .border(1.dp, Color(0xFF7C7C7C), CircleShape),
-        ) {
-            Box(
-                Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(
-                        0f to Color.White.copy(alpha = 0.85f),
-                        0.5f to Color.Transparent,
-                    ),
-                ),
-            )
-        }
+                .border(1.dp, Color.White, CircleShape),
+        )
     }
 }
 
@@ -267,13 +260,19 @@ fun Ios5ActionRow(
     danger: Boolean = false,
     onClick: () -> Unit,
 ) {
+    val interaction = remember { MutableInteractionSource() }
+    val highlight = cellHighlight(interaction)
     Box(
-        Modifier.fillMaxWidth().heightIn(min = Ios5Dimens.CellHeight).clickable(onClick = onClick).padding(vertical = 12.dp),
+        Modifier.fillMaxWidth().heightIn(min = Ios5Dimens.CellHeight)
+            .drawBehind { if (highlight > 0f) drawRect(cellSelection, alpha = highlight) }
+            .clickable(interaction, indication = null, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             title,
-            color = if (danger) Color(0xFFD63A3A) else Ios5Colors.IosBlue,
+            color = lerp(if (danger) Color(0xFFD63A3A) else Ios5Colors.IosBlue, Color.White, highlight),
+            textAlign = TextAlign.Center,
             fontSize = Ios5Type.CellTitle, fontWeight = FontWeight.Bold, fontFamily = Ios5Sans,
         )
     }
@@ -322,27 +321,7 @@ fun Ios5TextRow(
             Text(title, color = Ios5Colors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.height(6.dp))
-        TextField(
-            value = value,
-            onValueChange = onValueChange,
-            placeholder = { Text(placeholder, fontSize = 14.sp) },
-            singleLine = singleLine,
-            textStyle = androidx.compose.ui.text.TextStyle(color = Color.Black, fontSize = 15.sp),
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)),
-            colors = TextFieldDefaults.colors(
-                focusedTextColor = Color.Black,
-                unfocusedTextColor = Color.Black,
-                disabledTextColor = Color.Black,
-                cursorColor = Color.Black,
-                focusedContainerColor = Ios5Colors.GroupBg,
-                unfocusedContainerColor = Ios5Colors.GroupBg,
-                disabledContainerColor = Ios5Colors.GroupBg,
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent,
-                focusedPlaceholderColor = Color(0xFF8E8E93),
-                unfocusedPlaceholderColor = Color(0xFF8E8E93),
-            ),
-        )
+        Ios5Input(value, onValueChange, placeholder, Modifier.fillMaxWidth(), singleLine)
     }
 }
 
@@ -437,5 +416,35 @@ fun Ios5StaticText(text: String) {
         fontSize = 15.sp,
         fontWeight = FontWeight.Bold,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+    )
+}
+
+@Composable
+internal fun Ios5Input(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    singleLine: Boolean = true,
+) {
+    val shape = RoundedCornerShape(6.dp)
+    androidx.compose.foundation.text.BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = singleLine,
+        textStyle = androidx.compose.ui.text.TextStyle(
+            color = Color.Black, fontFamily = Ios5Sans, fontSize = 15.sp,
+        ),
+        cursorBrush = androidx.compose.ui.graphics.SolidColor(Ios5Colors.IosBlueBright),
+        modifier = modifier.clip(shape).background(Color.White)
+            .border(1.dp, Color(0xFFADB2B8), shape)
+            .background(Brush.verticalGradient(0f to Color(0x26000000), 0.16f to Color.Transparent))
+            .padding(horizontal = 9.dp, vertical = 7.dp),
+        decorationBox = { inner ->
+            Box(contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty()) Text(placeholder, fontSize = 15.sp, lineHeight = 18.sp, color = Ios5Colors.SearchPlaceholder)
+                inner()
+            }
+        },
     )
 }

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.content.res.Configuration
 import android.net.Uri
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -43,7 +44,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Translate
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -145,16 +145,15 @@ import kotlinx.coroutines.launch
 
 /** 页面前进/后退转场时长（iOS 推入大约 0.35s）。 */
 private const val PAGE_SLIDE_MS = 340
-private val pageSlideSpec = tween<Float>(PAGE_SLIDE_MS, easing = FastOutSlowInEasing)
+private val pageSlideSpec = tween<Float>(PAGE_SLIDE_MS, easing = CubicBezierEasing(0.42f, 0f, 0.58f, 1f))
 
 /**
  * iOS5 页栈转场容器。
  *
  * 和 AnimatedContent 不同，这里显式保留“出场页”和“入场页”两棵树，直到动画播完才移除出场页，
  * 所以返回时旧页面不会在动画刚开始就被卸载：
- * - push：新页从右侧推入，旧页左移 1/3 并淡出；
- * - pop：上一页从左侧回到原位，当前页右移整屏并淡出；
- * - 切 Tab：原地淡入淡出。
+ * - 前进/返回时两页同步平移一屏，保持相邻，避免列表文字叠印。
+ * - 标签切换直接显示目标页。
  *
  * 两个槽位在树里的位置固定，页面只会在自己的槽里出现/消失，转场结束不会把当前页搬来搬去重建。
  * 位移/透明度都在 graphicsLayer 里读取 [Animatable]，逐帧只更新图层，不触发整页重组。
@@ -191,8 +190,10 @@ private fun PageTransitionHost(
         motion = direction
         if (frontIsA) slotBId = pageId else slotAId = pageId
         frontIsA = !frontIsA
-        animating = true
-        progress.animateTo(1f, pageSlideSpec)
+        if (motion != NavDirection.SWITCH) {
+            animating = true
+            progress.animateTo(1f, pageSlideSpec)
+        }
         animating = false
         if (frontIsA) slotBId = null else slotAId = null
         // 动画播完才允许释放已退栈条目的 ViewModel/SaveableState
@@ -230,23 +231,13 @@ private fun PageSlot(
                         alpha = 1f
                         return@graphicsLayer
                     }
-                    if (isFront) {
-                        translationX = when (motion) {
-                            NavDirection.FORWARD -> (1f - p) * widthPx
-                            NavDirection.BACKWARD -> -(1f - p) * widthPx
-                            NavDirection.SWITCH -> 0f
-                        }
-                        alpha = if (motion == NavDirection.SWITCH) p else 1f
-                    } else {
-                        translationX = when (motion) {
-                            // 旧页左移 1/3 后淡出，新页从右侧盖上来
-                            NavDirection.FORWARD -> -p * widthPx / 3f
-                            // 旧页右移整屏并淡出，上一页从左侧顶上来
-                            NavDirection.BACKWARD -> p * widthPx
-                            NavDirection.SWITCH -> 0f
-                        }
-                        alpha = 1f - p
+                    val direction = when (motion) {
+                        NavDirection.FORWARD -> 1f
+                        NavDirection.BACKWARD -> -1f
+                        NavDirection.SWITCH -> 0f
                     }
+                    translationX = ((if (isFront) 1f else 0f) - p) * direction * widthPx
+                    alpha = 1f
                 },
         ) { content(id) }
     }
@@ -896,7 +887,7 @@ fun Ios5App() {
         val flipDensity = LocalDensity.current
         val flip by animateFloatAsState(
             targetValue = if (!landscape && nowPlayingExpanded) 1f else 0f,
-            animationSpec = tween(600, easing = FastOutSlowInEasing),
+            animationSpec = tween(480, easing = FastOutSlowInEasing),
             label = "playerFlip",
         )
         // 翻转衬底永远是黑色：动画首尾两帧卡片仍带一点角度，边缘会露底，
@@ -1870,7 +1861,7 @@ fun Ios5App() {
                 // 横向时下栏挪到底部整条栏里拼走带键，这里只留内容
                 if (showTabBar) {
                 Box(
-                    Modifier.fillMaxWidth().background(Ios5Colors.tabBrush),
+                    Modifier.fillMaxWidth().background(Color.Black),
                 ) {
                     Column(
                         Modifier.fillMaxWidth()
@@ -1987,7 +1978,7 @@ fun Ios5App() {
                                                 }
                                                 Ios5BarKey(onClick = toggle, dark = true, horizontalPadding = 8.dp) {
                                                     if (topSpec.translating) {
-                                                        CircularProgressIndicator(
+                                                        Ios5Spinner(
                                                             modifier = Modifier.size(16.dp),
                                                             strokeWidth = 2.dp,
                                                             color = Color.White,
@@ -2385,8 +2376,8 @@ fun Ios5App() {
 
             AnimatedVisibility(
                 visible = showQueue,
-                enter = slideInVertically(tween(300)) { it } + fadeIn(tween(200)),
-                exit = slideOutVertically(tween(260)) { it } + fadeOut(tween(160)),
+                enter = slideInVertically(tween(320)) { it },
+                exit = slideOutVertically(tween(280)) { it },
             ) {
                 NowPlayingTranslationScope {
                     com.aurora.music.ui.screens.player.QueueScreen(
@@ -2406,6 +2397,7 @@ fun Ios5App() {
             SnackbarHost(
                 snackbarHostState,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 140.dp),
+                snackbar = { Ios5Notice(it) },
             )
 
             // 注册在 NavHost 之后 → 后注册优先级高于主页面导航：

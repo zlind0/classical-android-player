@@ -1,7 +1,5 @@
 package com.aurora.music.ui.tabs
 
-import com.aurora.music.ui.ios5.audioActions
-import com.aurora.music.data.AudioShareManager
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,6 +12,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -27,19 +26,20 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aurora.music.AuroraApplication
 import com.aurora.music.R
+import com.aurora.music.data.AudioShareManager
 import com.aurora.music.data.cast.RemoteDownloadKind
-import androidx.compose.runtime.CompositionLocalProvider
 import com.aurora.music.ui.components.Artwork
 import com.aurora.music.ui.components.LocalRemoteOpenProgress
 import com.aurora.music.ui.components.RemoteDownloadSwipeRow
-import com.aurora.music.viewmodel.PlayerUiState
 import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5Empty
 import com.aurora.music.ui.ios5.Ios5NavBar
 import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.ScaledListText
+import com.aurora.music.ui.ios5.audioActions
 import com.aurora.music.ui.ios5.ios5Rows
 import com.aurora.music.util.accentFor
+import com.aurora.music.viewmodel.PlayerUiState
 
 // 有声书 Tab：顶部是在听（按最后播放倒序），下面是书库（一本书一行）。
 // 点一行 = 整本续播（直接替换音乐队列），不进详情选曲。
@@ -54,8 +54,6 @@ fun AudiobooksTab(
     val container = (LocalContext.current.applicationContext as AuroraApplication).container
     val books by container.audiobookStore.books.collectAsStateWithLifecycle()
     val recents by container.audiobookStore.recents.collectAsStateWithLifecycle()
-    val roots by container.audiobookStore.roots.collectAsStateWithLifecycle()
-    val enabledRoots = roots.filter { it.enabled }
     // 在听里的书只在上面出现一次，避免同 LazyColumn key 重复闪退
     val rest = remember(books, recents) {
         val recentIds = recents.map { it.id }.toSet()
@@ -115,10 +113,8 @@ fun AudiobooksTab(
                     }
                 }
             }
-            item { Ios5SectionTitle("书库（${books.size}）") }
-            if (books.isEmpty()) {
-                item { Ios5Empty("还没有有声书\n请到 设置 → 有声书 → 有声书来源 添加目录并扫描") }
-            } else {
+            if (rest.isNotEmpty()) {
+                item { Ios5SectionTitle("书库（${rest.size}）") }
                 ios5Rows(rest, key = { it.id }) { _, b ->
                     AudiobookRow(
                         title = b.displayTitle,
@@ -178,7 +174,7 @@ fun AudiobooksTab(
                     }
                 }
             }
-            if (recents.isEmpty() && books.isEmpty() && enabledRoots.isEmpty() && remoteLibraries.all { it.audiobooks.isEmpty() }) {
+            if (recents.isEmpty() && books.isEmpty() && remoteRecents.isEmpty() && remoteLibraries.all { it.audiobooks.isEmpty() }) {
                 item { Ios5Empty("还没有有声书\n请到 设置 → 有声书 → 有声书来源 添加目录并扫描") }
             }
         }

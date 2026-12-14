@@ -43,8 +43,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Airplay
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -56,10 +54,9 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
+import com.aurora.music.ui.ios5.Ios5ProgressBar
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
+import com.aurora.music.ui.ios5.Ios5Input
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -1367,8 +1364,8 @@ internal fun ReaderBody(
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.height(12.dp))
-                    LinearProgressIndicator(
-                        progress = { (done.toFloat() / total.coerceAtLeast(1)).coerceIn(0f, 1f) },
+                    Ios5ProgressBar(
+                        progress = done.toFloat() / total.coerceAtLeast(1),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(Modifier.height(8.dp))
@@ -2062,27 +2059,7 @@ internal fun EbookOptionsPage(
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextField(
-                        value = draft,
-                        onValueChange = { draft = it },
-                        placeholder = { Text("如 12:34", fontSize = 14.sp) },
-                        singleLine = true,
-                        textStyle = androidx.compose.ui.text.TextStyle(color = Color.Black, fontSize = 15.sp),
-                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp)),
-                        colors = TextFieldDefaults.colors(
-                            focusedTextColor = Color.Black,
-                            unfocusedTextColor = Color.Black,
-                            disabledTextColor = Color.Black,
-                            cursorColor = Color.Black,
-                            focusedContainerColor = Ios5Colors.GroupBg,
-                            unfocusedContainerColor = Ios5Colors.GroupBg,
-                            disabledContainerColor = Ios5Colors.GroupBg,
-                            focusedIndicatorColor = Color.Transparent,
-                            unfocusedIndicatorColor = Color.Transparent,
-                            focusedPlaceholderColor = Color(0xFF8E8E93),
-                            unfocusedPlaceholderColor = Color(0xFF8E8E93),
-                        ),
-                    )
+                    Ios5Input(draft, { draft = it }, "如 12:34", Modifier.weight(1f))
                     Spacer(Modifier.width(8.dp))
                     Ios5GlossButton("跳转", onClick = ::doJump)
                 }

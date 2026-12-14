@@ -1,7 +1,8 @@
 package com.aurora.music.ui.screens.player
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import com.aurora.music.ui.ios5.audioActions
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -16,16 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DragHandle
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -36,10 +29,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,23 +45,25 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.aurora.music.R
 import com.aurora.music.model.Song
-import com.aurora.music.ui.songtranslation.translatedSong
-import com.aurora.music.ui.songtranslation.translatedText
 import com.aurora.music.ui.components.Artwork
 import com.aurora.music.ui.components.TrackArtwork
 import com.aurora.music.ui.components.formatTime
 import com.aurora.music.ui.ios5.Ios5ActionRow
 import com.aurora.music.ui.ios5.Ios5CellDivider
+import com.aurora.music.ui.ios5.Ios5CollapsibleSectionTitle
 import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5ConfirmTextInput
 import com.aurora.music.ui.ios5.Ios5Dialog
 import com.aurora.music.ui.ios5.Ios5Group
-import com.aurora.music.ui.ios5.ios5Rows
 import com.aurora.music.ui.ios5.Ios5NavBar
 import com.aurora.music.ui.ios5.Ios5SectionTitle
-import com.aurora.music.ui.ios5.ScaledListText
 import com.aurora.music.ui.ios5.LocalListTextScale
+import com.aurora.music.ui.ios5.ScaledListText
+import com.aurora.music.ui.ios5.audioActions
+import com.aurora.music.ui.ios5.ios5Rows
 import com.aurora.music.ui.songtranslation.prefetchSongs
+import com.aurora.music.ui.songtranslation.translatedSong
+import com.aurora.music.ui.songtranslation.translatedText
 import kotlin.math.roundToInt
 
 @Composable
@@ -80,8 +80,8 @@ fun QueueScreen(
 ) {
     val current = queue.getOrNull(currentIndex)
     val startIdx = (currentIndex + 1).coerceAtLeast(0)
-    val upcoming = (startIdx until queue.size).toList()
-    val played = (currentIndex - 1 downTo 0).toList()
+    val upcoming = remember(startIdx, queue.size) { (startIdx until queue.size).toList() }
+    val played = remember(currentIndex) { (currentIndex - 1 downTo 0).toList() }
     // 队列是长列表：打开页面就把整条队列入队翻译，不依赖滚动。
     prefetchSongs(queue)
     val listScale = LocalListTextScale.current
@@ -102,7 +102,7 @@ fun QueueScreen(
     val strSaveAs = stringResource(R.string.queue_save_as)
     val strClear = stringResource(R.string.queue_clear)
 
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(Color.Black).navigationBarsPadding().background(Ios5Colors.linenBrush)) {
         Ios5NavBar(title = strTitle, onBack = onClose, backLabel = "正在播放")
         LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().weight(1f)) {
             item {
@@ -144,27 +144,11 @@ fun QueueScreen(
                 }
             }
             if (played.isNotEmpty()) {
-                item { Ios5SectionTitle(strPreviously) }
                 item {
-                    Ios5Group(Modifier.padding(horizontal = 12.dp)) {
-                        Row(
-                            Modifier.fillMaxWidth().clickable { showHistory = !showHistory }.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                strPreviously,
-                                color = Ios5Colors.TextSecondary, fontSize = 14.sp, fontWeight = FontWeight.Bold,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Icon(
-                                if (showHistory) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null,
-                                tint = Ios5Colors.TextSecondary, modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
+                    Ios5CollapsibleSectionTitle(strPreviously, showHistory) { showHistory = !showHistory }
                 }
                 if (showHistory) {
-                    ios5Rows(played, key = { queue[it].id }) { _, i ->
+                    ios5Rows(played, key = { "$it:${queue[it].id}" }) { _, i ->
                         QueueTrackRow(
                             song = queue[i], index = null, rowHeight = rowHeight,
                             dimmed = true, onClick = { onJump(i) }, onRemove = null, dragHandle = null,
@@ -174,7 +158,7 @@ fun QueueScreen(
             }
             item { Ios5SectionTitle(strUpNext) }
             if (upcoming.isNotEmpty()) {
-                ios5Rows(upcoming, key = { queue[it].id }) { vi, i ->
+                ios5Rows(upcoming, key = { "$it:${queue[it].id}" }) { vi, i ->
                     val dragging = i == dragIndex
                     QueueTrackRow(
                         song = queue[i],
@@ -265,18 +249,31 @@ private fun QueueTrackRow(
             }
             Text(formatTime(song.durationSec), color = Ios5Colors.TextSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp))
             if (onRemove != null) {
-                Icon(
-                    Icons.Filled.Close, stringResource(R.string.queue_remove),
-                    tint = Ios5Colors.TextSecondary,
-                    modifier = Modifier.size(32.dp).clip(CircleShape).clickable(onClick = onRemove).padding(7.dp),
-                )
+                val remove = stringResource(R.string.queue_remove)
+                Canvas(
+                    Modifier.size(36.dp).clip(CircleShape)
+                        .clickable(role = Role.Button, onClick = onRemove)
+                        .semantics { contentDescription = remove }.padding(7.dp),
+                ) {
+                    drawCircle(Color(0x55000000), center = center + Offset(0f, 1.dp.toPx()))
+                    drawCircle(Color.White)
+                    drawCircle(Ios5Colors.buttonRedBrush, radius = center.x - 1.5.dp.toPx())
+                    drawLine(Color.White, Offset(5.dp.toPx(), center.y),
+                        Offset(size.width - 5.dp.toPx(), center.y), 3.dp.toPx())
+                }
             }
             if (dragHandle != null) {
-                Icon(
-                    Icons.Filled.DragHandle, stringResource(R.string.queue_reorder),
-                    tint = Ios5Colors.TextSecondary,
-                    modifier = Modifier.size(34.dp).padding(6.dp).then(dragHandle),
-                )
+                val reorder = stringResource(R.string.queue_reorder)
+                Canvas(Modifier.size(34.dp).then(dragHandle).semantics { contentDescription = reorder }) {
+                    for (i in -1..1) {
+                        val y = center.y + i * 5.dp.toPx()
+                        val start = Offset(6.dp.toPx(), y)
+                        val end = Offset(size.width - 6.dp.toPx(), y)
+                        val relief = Offset(0f, 1.dp.toPx())
+                        drawLine(Color.White, start + relief, end + relief, 3.dp.toPx())
+                        drawLine(Color(0xFF91969D), start, end, 3.dp.toPx())
+                    }
+                }
             }
         }
     }

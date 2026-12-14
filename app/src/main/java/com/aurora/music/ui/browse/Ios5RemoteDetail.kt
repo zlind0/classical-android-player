@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -51,11 +51,11 @@ import com.aurora.music.ui.components.LocalRemoteRelay
 import com.aurora.music.ui.components.RemoteDownloadSwipeRow
 import com.aurora.music.ui.ios5.Ios5ActionsHeader
 import com.aurora.music.ui.ios5.Ios5CellDivider
-import com.aurora.music.ui.ios5.Ios5MusicCell
 import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5Empty
 import com.aurora.music.ui.ios5.Ios5Group
 import com.aurora.music.ui.ios5.Ios5HeaderAction
+import com.aurora.music.ui.ios5.Ios5MusicCell
 import com.aurora.music.ui.ios5.Ios5NavBar
 import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.Ios5SongRow
@@ -166,18 +166,13 @@ fun Ios5RemoteDetail(
                             )
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Ios5RemoteStatusIcon()
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        translatedText(shownTitle.ifBlank { "远程资料库" }),
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 18.sp,
-                                        color = Ios5Colors.TextPrimary,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
+                                Text(
+                                    translatedText(shownTitle.ifBlank { "远程资料库" }),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 18.sp, lineHeight = 22.sp,
+                                    color = Ios5Colors.TextPrimary,
+                                    maxLines = 4, overflow = TextOverflow.Ellipsis,
+                                )
                                 if (shownSubtitle.isNotBlank()) {
                                     Text(
                                         translatedText(shownSubtitle),
@@ -187,11 +182,14 @@ fun Ios5RemoteDetail(
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                 }
-                                Text(
-                                    "$songCount 首",
-                                    fontSize = 13.sp,
-                                    color = Ios5Colors.TextSecondary,
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Ios5RemoteStatusIcon()
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        "$songCount 首", fontSize = 13.sp,
+                                        color = Ios5Colors.TextSecondary,
+                                    )
+                                }
                             }
                         }
                     }
@@ -468,7 +466,7 @@ fun Ios5RemoteDetailEmpty(onBack: () -> Unit) {
     // 背景只铺内容区：导航栏的金属底由外层静态绘制
     Column(Modifier.fillMaxSize()) {
         Ios5NavBar(title = "远程资料库", onBack = onBack)
-        Box(Modifier.fillMaxSize().background(Ios5Colors.CellBg)) {
+        Box(Modifier.fillMaxSize().background(Ios5Colors.linenBrush)) {
             Ios5Empty("这台设备的资料库暂时不可用")
         }
     }

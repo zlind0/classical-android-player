@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -36,6 +35,7 @@ import com.aurora.music.data.subtitle.SubtitleCue
 import com.aurora.music.data.subtitle.SubtitleSession
 import com.aurora.music.ui.ios5.Ios5Sans
 import com.aurora.music.ui.ios5.Ios5SmallButton
+import com.aurora.music.ui.ios5.Ios5Spinner
 import kotlinx.coroutines.delay
 
 /** 当前正在念的那一句：最后一条已开始的 cue。 */
@@ -123,7 +123,7 @@ fun AudiobookSubtitleOverlay(
                     Ios5SmallButton(text = "打开字幕设置", onClick = onOpenSettings)
                 }
                 sub.cues.isEmpty() -> {
-                    CircularProgressIndicator(
+                    Ios5Spinner(
                         color = Color.White, strokeWidth = 2.dp,
                         modifier = Modifier.size(22.dp),
                     )

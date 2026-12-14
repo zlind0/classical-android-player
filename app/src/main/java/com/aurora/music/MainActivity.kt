@@ -11,14 +11,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.aurora.music.data.UiPrefs
 import com.aurora.music.data.ebook.EbookDebugLog
 import com.aurora.music.data.ebook.archive.isArchiveFile
@@ -26,6 +27,7 @@ import com.aurora.music.data.ebook.isEbookFile
 import com.aurora.music.playback.AppleMusicIntroService
 import com.aurora.music.ui.AuroraApp
 import com.aurora.music.ui.ios5.Ios5Colors
+import com.aurora.music.ui.ios5.Ios5PressIndication
 import com.aurora.music.ui.ios5.Ios5Typography
 import com.aurora.music.ui.ios5.LocalListTextScale
 import kotlinx.coroutines.launch
@@ -68,7 +70,11 @@ class MainActivity : ComponentActivity() {
                     colorScheme = MaterialControlColors,
                     typography = Ios5Typography,
                 ) {
-                    AuroraApp()
+                    CompositionLocalProvider(
+                        LocalIndication provides Ios5PressIndication,
+                    ) {
+                        AuroraApp()
+                    }
                 }
             }
         }

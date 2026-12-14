@@ -51,7 +51,7 @@ import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.FormatListNumbered
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.CircularProgressIndicator
+import com.aurora.music.ui.ios5.Ios5Spinner
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -143,7 +143,9 @@ fun Ios5MiniStrip(
         Modifier.fillMaxWidth()
             .background(
                 Brush.verticalGradient(
-                    listOf(Color(0xFFF7F8FA), Color(0xFFDDE1E7)),
+                    0f to Color(0xFFFFFFFF), 0.03f to Color(0xFFEFF2F5),
+                    0.49f to Color(0xFFDFE4E9), 0.51f to Color(0xFFD5DBE1),
+                    0.98f to Color(0xFFC2CCD4), 1f to Color(0xFF8795A1),
                 ),
             )
             .clickable(onClick = onExpand)
@@ -171,18 +173,21 @@ fun Ios5MiniStrip(
                 )
             }
         }
-        Icon(
-            if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-            if (state.isPlaying) "暂停" else "播放",
-            tint = Color(0xFF0A60D6),
-            modifier = Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onTogglePlay).padding(8.dp),
+        val key = Modifier.size(44.dp).clip(CircleShape)
+        Ios5PlayPauseIcon(
+            playing = state.isPlaying,
+            color = Ios5Colors.IosBlue,
+            modifier = key.clickable(role = Role.Button, onClick = onTogglePlay)
+                .semantics { contentDescription = if (state.isPlaying) "暂停" else "播放" }
+                .padding(12.dp),
         )
-        Icon(
-            Icons.Filled.SkipNext, "下一首", tint = Color(0xFF0A60D6),
-            modifier = Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onNext).padding(8.dp),
+        Ios5SkipIcon(
+            forward = true,
+            color = Ios5Colors.IosBlue,
+            modifier = key.clickable(role = Role.Button, onClick = onNext)
+                .semantics { contentDescription = "下一首" }.padding(10.dp),
         )
     }
-    Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFFD9DCE1)))
 }
 
 // ---------------- iPod 式整页播放器（翻转进入） ----------------
@@ -393,7 +398,8 @@ fun Ios5PlayerPage(
         val topBarH = (36f * metaScale).dp
         val titleAreaH = (46f * metaScale).dp
         val topBase = statusTop + topBarH + titleAreaH + 4.dp + 1.dp
-        val grayBase = 100.dp
+        val compact = maxHeight - topBase - navBottom < 420.dp
+        val grayBase = if (compact) 90.dp else 100.dp
         // 底栏最小高度必须和它真正的内容一致：上内边距 8 + 走带行 72 + 间隔 12 + 音量行 52
         // + 下内边距 18 = 162，再加 1dp 分割线。原来写 144 会少 19dp，而 Column 是"最后一个
         // 子项吃掉缺口"，被压扁的就是音量行里的 52dp airplay 键（图标只剩十几 dp）。
@@ -404,7 +410,12 @@ fun Ios5PlayerPage(
         val captionBlockH = if (mode.isReceive) {
             with(LocalDensity.current) { 14.sp.toDp() } + captionPadTop + captionPadBottom + 4.dp
         } else 0.dp
-        val bottomBase = 164.dp + navBottom + captionBlockH
+        // Short displays retain a 52dp AirPlay target and a full-width volume slider.
+        val transportHeight = if (compact) 52.dp else 72.dp
+        val transportGap = if (compact) 0.dp else 12.dp
+        val topPad = if (compact) 2.dp else 8.dp
+        val bottomPad = if (compact) 2.dp else 18.dp
+        val bottomBase = topPad + transportHeight + transportGap + 52.dp + bottomPad + 2.dp + navBottom + captionBlockH
         val coverSide = minOf(maxWidth, maxHeight - topBase - grayBase - bottomBase).coerceAtLeast(0.dp)
         val leftover = (maxHeight - topBase - grayBase - coverSide - bottomBase).coerceAtLeast(0.dp)
         val topExtra = leftover * 0.4f
@@ -437,7 +448,7 @@ fun Ios5PlayerPage(
                             horizontalPadding = 8.dp,
                         ) {
                             if (translating) {
-                                CircularProgressIndicator(
+                                Ios5Spinner(
                                     modifier = Modifier.size(16.dp),
                                     strokeWidth = 2.dp,
                                     color = Color.White,
@@ -505,7 +516,8 @@ fun Ios5PlayerPage(
 
         // 灰条： scrub + 序号 + 循环/喜欢/随机（上松下紧）
         Column(
-            Modifier.fillMaxWidth().background(iPodGray).padding(horizontal = 12.dp).padding(top = 10.dp, bottom = 6.dp),
+            Modifier.fillMaxWidth().background(iPodGray).padding(horizontal = 12.dp)
+                .padding(top = if (compact) 4.dp else 10.dp, bottom = if (compact) 2.dp else 6.dp),
         ) {
             Text(
                 posLabel,
@@ -632,8 +644,8 @@ fun Ios5PlayerPage(
         Column(
             Modifier.fillMaxWidth().weight(1f).background(iPodBlack)
                 .padding(
-                    top = 8.dp + bottomExtra / 2,
-                    bottom = 18.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + bottomExtra / 2,
+                    top = topPad + bottomExtra / 2,
+                    bottom = bottomPad + navBottom + bottomExtra / 2,
                 ),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -659,7 +671,7 @@ fun Ios5PlayerPage(
                     )
                 }
                 Box(
-                    Modifier.size(72.dp)
+                    Modifier.size(transportHeight)
                         .clip(CircleShape)
                         .clickable(onClick = onTogglePlay)
                         .semantics {
@@ -691,7 +703,7 @@ fun Ios5PlayerPage(
                     )
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(transportGap))
             // 音量条：最右侧是投屏 airplay 键，常驻显示（网页没连上时也要能看到/长按拿网址）。
             // 点亮（蓝）= 声音由网页出（手机本地静音）；灰 = 手机自己播或还没有网页连上。
             // 行高锁定 52dp：接收端模式（remoteMode）没有 airplay 键，Slider 自身只有 30dp，

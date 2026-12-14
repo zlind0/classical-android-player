@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -64,15 +63,16 @@ import com.aurora.music.model.Song
 import com.aurora.music.ui.components.TrackArtwork
 import com.aurora.music.ui.ios5.Ios5Sans
 import com.aurora.music.ui.ios5.Ios5SongTitleSize
+import com.aurora.music.ui.ios5.Ios5Spinner
 import com.aurora.music.ui.ios5.ScaledListText
 import com.aurora.music.ui.songtranslation.translatedText
 import com.aurora.music.viewmodel.PlayerUiState
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 internal data class CoverFlowEntry(
     val source: LibrarySource,
@@ -325,13 +325,13 @@ internal fun CoverFlow(
                 val song = entry.song
                 if (song != null) {
                     TrackArtwork(song, Modifier.size(side))
-                    CircularProgressIndicator(
+                    Ios5Spinner(
                         Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(12.dp).size(20.dp),
                         color = Color.White,
                         strokeWidth = 2.dp,
                     )
                 } else {
-                    CircularProgressIndicator(color = Color.White)
+                    Ios5Spinner(color = Color.White)
                 }
             } else if (library?.isEmpty() == true || failed) {
                 Text(if (failed) "无法载入资料库" else "当前资料库没有专辑", color = Color.White)

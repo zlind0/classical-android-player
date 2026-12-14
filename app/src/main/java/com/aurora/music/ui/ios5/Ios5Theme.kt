@@ -1,7 +1,11 @@
 package com.aurora.music.ui.ios5
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -33,7 +37,7 @@ val Ios5Sans: FontFamily = FontFamily(
  * Fixed light look, does not follow system dark mode.
  */
 object Ios5Colors {
-    // ---- linen page backdrop (PSD "ugb, Linen" flat avg; top edge lighter) ----
+    // ---- linen page backdrop (PSD "ugb, Linen" 14px repeat at @2x) ----
     val Linen = Color(0xFFC5CCD4)
     val LinenTop = Color(0xFFCBD2D8)
 
@@ -131,9 +135,9 @@ object Ios5Colors {
 
     // ---- alert dialog (PSD 554x301 @2x) ----
     val AlertBg = Color(0xFF131F40)
-    val AlertGlossTop = Color(0xFF6C7593)
-    val AlertCancelTop = Color(0xFF858585)
-    val AlertOkTop = Color(0xFFD6D6D6)
+    val AlertGlossTop = Color(0xFF697186)
+    val AlertCancelTop = Color(0xFF747D91)
+    val AlertOkTop = Color(0xFFB0B4C0)
 
     // ---- progress / loading bar (PSD "loading bar (bottom)") ----
     val ProgressTrackTop = Color(0xFF41638F)
@@ -157,11 +161,18 @@ object Ios5Colors {
     // Brushes
     // =========================================================
 
-    val linenBrush = Brush.verticalGradient(
-        0f to LinenTop,
-        0.16f to Linen,
-        1f to Linen,
-    )
+    val linenBrush: Brush
+        @Composable get() {
+            val period = with(LocalDensity.current) { 7.dp.toPx() }
+            return remember(period) {
+                Brush.horizontalGradient(
+                    0f to Color(0xFFC6CDD3), 1f / 7 to Color(0xFFC6CDD3),
+                    1f / 7 to LinenTop, 3f / 7 to LinenTop,
+                    3f / 7 to Linen, 1f to Linen,
+                    endX = period, tileMode = TileMode.Repeated,
+                )
+            }
+        }
 
     val barBrush = Brush.verticalGradient(
         0f to BarTop,
@@ -261,9 +272,15 @@ object Ios5Colors {
         1f to LargeRedBottom,
     )
 
-    val switchOnBrush = Brush.verticalGradient(0f to SwitchOnTop, 1f to SwitchOnBottom)
-    val switchOffBrush = Brush.verticalGradient(0f to SwitchOffTop, 1f to SwitchOffBottom)
-    val switchHandleBrush = Brush.verticalGradient(0f to SwitchHandleTop, 1f to SwitchHandleBottom)
+    val switchOnBrush = Brush.verticalGradient(
+        0f to SwitchOnTop, 0.49f to Color(0xFF0082ED),
+        0.50f to Color(0xFF379AF0), 1f to SwitchOnBottom,
+    )
+    val switchOffBrush = Brush.verticalGradient(
+        0f to SwitchOffTop, 0.49f to Color(0xFFECECEC),
+        0.50f to Color(0xFFF7F7F7), 1f to SwitchOffBottom,
+    )
+    val switchHandleBrush = Brush.verticalGradient(0f to SwitchHandleBottom, 1f to SwitchHandleTop)
 
     val sliderFillBrush = Brush.verticalGradient(
         0f to SliderFillTop,
@@ -288,23 +305,13 @@ object Ios5Colors {
     )
     val segDividerBrush = Brush.verticalGradient(0f to SegDividerTop, 1f to SegDividerBottom)
 
-    val alertBrush = Brush.verticalGradient(
-        0f to Color(0xFF54607C),
-        0.16f to Color(0xFF2A3556),
-        0.22f to AlertBg,
-        1f to AlertBg,
-    )
     val alertCancelBrush = Brush.verticalGradient(
-        0f to AlertCancelTop,
-        0.505f to Color(0xFF262727),
-        0.515f to Color(0xFF000000),
-        1f to Color(0xFF121212),
+        0f to AlertCancelTop, 0.485f to Color(0xFF333E5C),
+        0.5f to AlertBg, 1f to Color(0xFF1F2B47),
     )
     val alertOkBrush = Brush.verticalGradient(
-        0f to AlertOkTop,
-        0.505f to Color(0xFF717377),
-        0.515f to Color(0xFF4A4B4E),
-        1f to Color(0xFF66676A),
+        0f to AlertOkTop, 0.485f to Color(0xFF697288),
+        0.5f to Color(0xFF46516B), 1f to Color(0xFF5A647B),
     )
 
     val progressTrackBrush = Brush.verticalGradient(0f to ProgressTrackTop, 1f to ProgressTrackBottom)
@@ -358,11 +365,11 @@ object Ios5Type {
     val CellDetail = 14.sp
     val SectionTitle = 17.sp
     val Segment = 13.sp
-    val Search = 14.sp
+    val Search = 16.sp
     val AlertTitle = 17.sp
-    val AlertBody = 14.sp
-    val AlertButton = 15.sp
+    val AlertBody = 16.sp
+    val AlertButton = 17.sp
     val Button = 15.sp
     val LargeButton = 17.sp
-    val SwitchLabel = 11.sp
+    val SwitchLabel = 15.sp
 }

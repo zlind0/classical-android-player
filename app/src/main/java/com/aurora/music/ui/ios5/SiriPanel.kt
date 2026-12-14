@@ -37,10 +37,8 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -109,20 +107,20 @@ internal fun siriMicrophoneAction(session: SiriSession): () -> Unit {
     if (dialog != 0) {
         val openSettings = dialog == 2
         ScaledListText {
-            AlertDialog(
-                onDismissRequest = { dialog = 0 },
-                title = { Text("Siri 麦克风权限") },
-                text = { Text("允许使用麦克风后，Siri 才能听到你的请求。") },
-                confirmButton = {
-                    TextButton(onClick = {
+            Ios5Dialog(onDismiss = { dialog = 0 }) {
+                Ios5ConfirmDialog(
+                    title = "Siri 麦克风权限",
+                    message = "允许使用麦克风后，Siri 才能听到你的请求。",
+                    confirmText = if (openSettings) "打开设置" else "继续",
+                    onCancel = { dialog = 0 },
+                    onConfirm = {
                         dialog = 0
                         if (openSettings) context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                             Uri.fromParts("package", context.packageName, null)))
                         else request.launch(permission)
-                    }) { Text(if (openSettings) "打开设置" else "继续") }
-                },
-                dismissButton = { TextButton(onClick = { dialog = 0 }) { Text("取消") } },
-            )
+                    },
+                )
+            }
         }
     }
     val owner = LocalLifecycleOwner.current

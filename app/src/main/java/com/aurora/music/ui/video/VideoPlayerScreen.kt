@@ -42,7 +42,7 @@ import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Subtitles
-import androidx.compose.material3.CircularProgressIndicator
+import com.aurora.music.ui.ios5.Ios5Spinner
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -438,7 +438,7 @@ fun VideoPlayerScreen(onClose: () -> Unit) {
                     if (player.isPlaying) player.pause() else player.play()
                 }, contentAlignment = Alignment.Center) {
                     if (durationMs == 0L && playing) {
-                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+                        Ios5Spinner(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
                     } else {
                         Icon(
                             if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,

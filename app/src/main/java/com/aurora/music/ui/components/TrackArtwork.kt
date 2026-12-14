@@ -57,7 +57,7 @@ fun TrackArtwork(
     fun req(url: String) = ImageRequest.Builder(context).data(url)
         .apply { if (fullQuality) size(coil.size.Size.ORIGINAL) }
         .build()
-    Box(modifier.clip(RoundedCornerShape(ArtworkCorner))) {
+    Box(if (fullQuality) modifier else modifier.clip(RoundedCornerShape(ArtworkCorner))) {
         if (bottomUrl.isNotBlank()) {
             val b = bottomUrl
             SubcomposeAsyncImage(

@@ -71,14 +71,14 @@ import com.aurora.music.ui.ios5.Ios5CellDivider
 import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5ConfirmDialog
 import com.aurora.music.ui.ios5.Ios5Dialog
+import com.aurora.music.ui.ios5.Ios5Group
 import com.aurora.music.ui.ios5.Ios5NavRow
 import com.aurora.music.ui.ios5.Ios5SegmentRow
 import com.aurora.music.ui.ios5.Ios5SettingsPage
 import com.aurora.music.ui.ios5.Ios5SmallButton
 import com.aurora.music.ui.ios5.Ios5StaticText
-import com.aurora.music.ui.ios5.ios5FootNote
 import com.aurora.music.ui.ios5.Ios5SwitchRow
-import com.aurora.music.ui.ios5.Ios5Group
+import com.aurora.music.ui.ios5.ios5FootNote
 import com.aurora.music.ui.ios5.ios5Section
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -561,7 +561,7 @@ fun StorageSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
                         Text(rgSub, color = Ios5Colors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     if (rgRunning) {
-                        androidx.compose.material3.CircularProgressIndicator(
+                        com.aurora.music.ui.ios5.Ios5Spinner(
                             modifier = Modifier.width(22.dp).height(22.dp), strokeWidth = 2.dp,
                         )
                         Spacer(Modifier.width(8.dp))

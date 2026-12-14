@@ -1,6 +1,7 @@
 package com.aurora.music.ui.ios5
 
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,6 +22,7 @@ internal fun Modifier.audioActions(
     enabled: Boolean,
     onClick: () -> Unit,
     isSong: Boolean = false,
+    interaction: MutableInteractionSource? = null,
     share: (AudioShareManager) -> Unit,
 ): Modifier {
     val context = LocalContext.current
@@ -40,5 +42,9 @@ internal fun Modifier.audioActions(
         }
     }
     return onGloballyPositioned { anchor = it.boundsInWindow() }
-        .combinedClickable(enabled = enabled, onClick = onClick, onLongClick = { open = true })
+        .combinedClickable(
+            interactionSource = interaction,
+            indication = if (interaction == null) Ios5PressIndication else null,
+            enabled = enabled, onClick = onClick, onLongClick = { open = true },
+        )
 }

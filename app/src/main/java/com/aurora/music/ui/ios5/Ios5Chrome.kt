@@ -6,13 +6,17 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.progressSemantics
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.absolutePadding
@@ -42,21 +46,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.filled.Book
-import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.Headset
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Translate
-import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -98,6 +92,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -126,7 +121,6 @@ import androidx.compose.ui.res.stringResource
 import com.aurora.music.R
 import com.aurora.music.ui.components.formatTime
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 /** Full-screen linen backdrop every iOS5 page sits on. */
 @Composable
@@ -200,16 +194,17 @@ fun Ios5NavBarBackdrop(modifier: Modifier = Modifier) {
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawNavBarGradient() {
     val navH = Ios5Dimens.NavHeight.toPx()
     val navTop = (size.height - navH).coerceAtLeast(0f)
-    val splitFrac = ((navTop + navH * 0.50f) / size.height).coerceIn(0.05f, 0.95f)
-    val splitBefore = (splitFrac - 0.005f).coerceAtLeast(0f)
+    // Keep system indicators legible on their own black strip.
+    if (navTop > 0f) drawRect(Color.Black, size = Size(size.width, navTop))
     drawRect(
-        brush = Brush.verticalGradient(
-            0f to Ios5Colors.BarTop,
-            splitBefore to Ios5Colors.BarUpper,
-            splitFrac to Ios5Colors.BarLower,
-            1f to Ios5Colors.BarBottom,
+        Brush.verticalGradient(
+            0f to Ios5Colors.BarTop, 0.495f to Ios5Colors.BarUpper,
+            0.50f to Ios5Colors.BarLower, 1f to Ios5Colors.BarBottom,
+            startY = navTop, endY = size.height,
         ),
+        topLeft = Offset(0f, navTop), size = Size(size.width, navH),
     )
+    drawLine(Color(0x55FFFFFF), Offset(0f, navTop), Offset(size.width, navTop), 1.dp.toPx())
 }
 
 /**
@@ -315,7 +310,7 @@ fun Ios5NavBar(
                             if (actionLabel != null && onAction != null) Spacer(Modifier.width(6.dp))
                             Ios5BarKey(onClick = translateAction, horizontalPadding = 8.dp) {
                                 if (translating) {
-                                    CircularProgressIndicator(
+                                    Ios5Spinner(
                                         modifier = Modifier.size(16.dp),
                                         strokeWidth = 2.dp,
                                         color = Color.White,
@@ -655,18 +650,6 @@ fun Ios5BarKey(
     }
 }
 
-private val tabIcons: Map<String, ImageVector> = mapOf(
-    "首页" to Icons.Filled.Home,
-    "Cover Flow" to Icons.Filled.Collections,
-    "歌单" to Icons.AutoMirrored.Filled.QueueMusic,
-    "视频" to Icons.Filled.Videocam,
-    "艺人" to Icons.Filled.Mic,
-    "电子书" to Icons.Filled.Book,
-    "有声书" to Icons.Filled.Headset,
-    "更多" to Icons.Filled.GridView,
-    "设置" to Icons.Filled.Settings,
-)
-
 private val coverFlowTab = Ios5Tab("cover_flow", "Cover Flow")
 private val coverFlowTabs = ios5Tabs.take(1) + coverFlowTab + ios5Tabs.drop(1)
 
@@ -704,12 +687,18 @@ fun Ios5TabBar(
     onOpenCoverFlow: (() -> Unit)? = null,
 ) {
     val tabs = if (onOpenCoverFlow == null) ios5Tabs else coverFlowTabs
+    // The portrait strip shares its width with the central Siri button.
+    val glyphHeight = when {
+        microphoneOnLeft -> 28.dp
+        LocalConfiguration.current.screenWidthDp < 360 -> 22.dp
+        else -> 24.dp
+    }
     Column(Modifier.fillMaxWidth()) {
         if (showTopDivider) {
             Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.35f)))
         }
         Row(
-            Modifier.fillMaxWidth().height(Ios5Dimens.TabHeight)
+            Modifier.fillMaxWidth().height(Ios5Dimens.TabHeight).background(Ios5Colors.tabBrush)
                 .absolutePadding(left = if (microphoneOnLeft) SiriButtonLeftMargin + SiriButtonSize else 0.dp),
         ) {
             tabs.forEachIndexed { index, tab ->
@@ -724,14 +713,14 @@ fun Ios5TabBar(
                                 val ix = 3.dp.toPx()
                                 val iy = 2.dp.toPx()
                                 drawRoundRect(
-                                    color = Color.White.copy(alpha = 0.10f),
+                                    color = Color.White.copy(alpha = 0.16f),
                                     topLeft = Offset(ix, iy),
                                     size = Size(size.width - ix * 2, size.height - iy * 2),
                                     cornerRadius = androidx.compose.ui.geometry.CornerRadius(5.dp.toPx()),
                                 )
                             }
                         }
-                        .clickable {
+                        .selectable(selected = selected, role = androidx.compose.ui.semantics.Role.Tab) {
                             if (tab.route == coverFlowTab.route) onOpenCoverFlow?.invoke()
                             else onNavigate(tab.route)
                         },
@@ -741,31 +730,15 @@ fun Ios5TabBar(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        if (selected) {
-                            Ios5GradientIcon(
-                                tabIcons[tab.label] ?: Icons.Filled.Home,
-                                tab.label,
-                                Ios5Colors.TabIconOnTop,
-                                Ios5Colors.TabIconOnBottom,
-                                22.dp,
-                            )
-                        } else {
-                            Ios5GradientIcon(
-                                tabIcons[tab.label] ?: Icons.Filled.Home,
-                                tab.label,
-                                Ios5Colors.TabIconOffTop,
-                                Ios5Colors.TabIconOffBottom,
-                                22.dp,
-                            )
-                        }
-                        Spacer(Modifier.height(2.dp))
+                        Ios5TabGlyph(tab.route, selected, glyphHeight)
+                        Spacer(Modifier.height(if (microphoneOnLeft) 2.dp else 4.dp))
                         Text(
                             tab.label,
                             fontSize = Ios5Type.TabLabel,
                             lineHeight = 12.sp,
                             maxLines = 1,
                             fontFamily = Ios5Sans,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                            fontWeight = FontWeight.Bold,
                             color = if (selected) Color.White else Ios5Colors.TabLabelOff,
                             style = androidx.compose.ui.text.TextStyle(
                                 shadow = androidx.compose.ui.graphics.Shadow(
@@ -925,8 +898,9 @@ fun Ios5MiniButton(
             .background(
                 Brush.verticalGradient(
                     0f to Color.White,
-                    0.5f to Color(0xFFF1F2F4),
-                    1f to Color(0xFFD5D8DD),
+                    0.48f to Color(0xFFEAECEF),
+                    0.50f to Color(0xFFD0D4DB),
+                    1f to Color(0xFFE0E3E7),
                 ),
             )
             .border(1.dp, Color(0xFF9AA0A8), shape)
@@ -941,13 +915,13 @@ fun Ios5MiniButton(
     }
 }
 
-/** Grey iOS5 disclosure chevron (PSD 21x30 @2x -> 11x15dp). */
+/** Grey disclosure chevron with square ends and a 3pt stroke. */
 @Composable
 fun Ios5Chevron(modifier: Modifier = Modifier, color: Color = Ios5Colors.Chevron) {
-    Canvas(modifier.size(width = 11.dp, height = 15.dp)) {
+    Canvas(modifier.size(width = 10.dp, height = 13.dp)) {
         val w = size.width
         val h = size.height
-        val stroke = 2.dp.toPx()
+        val stroke = 3.dp.toPx()
         drawPath(
             Path().apply {
                 moveTo(w * 0.15f, h * 0.08f)
@@ -955,7 +929,7 @@ fun Ios5Chevron(modifier: Modifier = Modifier, color: Color = Ios5Colors.Chevron
                 lineTo(w * 0.15f, h * 0.92f)
             },
             color = color,
-            style = Stroke(width = stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round),
+            style = Stroke(width = stroke),
         )
     }
 }
@@ -973,12 +947,16 @@ fun Ios5Cell(
     titleMaxLines: Int = 1,
 ) {
     val available = LocalRemoteAvailable.current
+    val interaction = remember { MutableInteractionSource() }
+    val highlight = cellHighlight(interaction)
+    fun ink(color: Color) = androidx.compose.ui.graphics.lerp(color, Color.White, highlight)
     ScaledListText {
         Row(
             Modifier.fillMaxWidth()
                 .heightIn(min = Ios5Dimens.CellHeight)
+                .drawBehind { if (highlight > 0f) drawRect(cellSelection, alpha = highlight) }
                 .alpha(if (available) 1f else 0.45f)
-                .clickable(enabled = available, onClick = onClick)
+                .clickable(interaction, indication = null, enabled = available, onClick = onClick)
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -988,8 +966,8 @@ fun Ios5Cell(
                 // iOS5 列表主标题统一粗体（cell textLabel = Helvetica-Bold）
                 Text(
                     title,
-                    color = Ios5Colors.TextPrimary,
-                    fontSize = Ios5Type.CellTitle,
+                    color = ink(Ios5Colors.TextPrimary),
+                    fontSize = Ios5Type.CellTitle, lineHeight = 21.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = Ios5Sans,
                     maxLines = titleMaxLines,
@@ -998,8 +976,8 @@ fun Ios5Cell(
                 if (subtitle.isNotBlank()) {
                     Text(
                         subtitle,
-                        color = Ios5Colors.TextSecondary,
-                        fontSize = Ios5Type.CellDetail,
+                        color = ink(Ios5Colors.TextSecondary),
+                        fontSize = Ios5Type.CellDetail, lineHeight = 18.sp,
                         fontFamily = Ios5Sans,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1007,11 +985,12 @@ fun Ios5Cell(
                 }
             }
             if (count.isNotBlank()) {
-                Text(count, color = Ios5Colors.IosBlue, fontSize = Ios5Type.CellTitle, fontFamily = Ios5Sans)
+                Spacer(Modifier.width(8.dp))
+                Text(count, color = ink(Ios5Colors.IosBlue), fontSize = Ios5Type.CellTitle, fontFamily = Ios5Sans)
                 if (showChevron) Spacer(Modifier.width(6.dp))
             }
             trailing?.invoke()
-            if (showChevron) Ios5Chevron()
+            if (showChevron) Ios5Chevron(color = ink(Ios5Colors.Chevron))
         }
     }
 }
@@ -1133,12 +1112,15 @@ private fun Modifier.ios5RowChrome(isFirst: Boolean, isLast: Boolean): Modifier 
     return this
         .clip(shape)
         .background(Ios5Colors.CellBg)
-        .drawBehind {
+        .drawWithContent {
+            drawContent()
             val stroke = 1.dp.toPx()
             val r = Ios5Dimens.CornerGroup.toPx()
             val c = Ios5Colors.CellDivider
-            drawLine(c, Offset(stroke / 2, 0f), Offset(stroke / 2, size.height), stroke)
-            drawLine(c, Offset(size.width - stroke / 2, 0f), Offset(size.width - stroke / 2, size.height), stroke)
+            val top = if (isFirst) r else 0f
+            val bottom = if (isLast) size.height - r else size.height
+            drawLine(c, Offset(stroke / 2, top), Offset(stroke / 2, bottom), stroke)
+            drawLine(c, Offset(size.width - stroke / 2, top), Offset(size.width - stroke / 2, bottom), stroke)
             if (isFirst) {
                 drawLine(c, Offset(r, stroke / 2), Offset(size.width - r, stroke / 2), stroke)
                 drawArc(c, 180f, 90f, false, Offset(0f, 0f), Size(r * 2, r * 2), style = Stroke(stroke))
@@ -1307,7 +1289,10 @@ fun Ios5SearchBar(
     placeholder: String = "搜索",
 ) {
     Row(
-        modifier.fillMaxWidth().background(Ios5Colors.greyBarBrush).padding(horizontal = 8.dp, vertical = 7.dp),
+        modifier.fillMaxWidth().background(Ios5Colors.greyBarBrush)
+            .drawBehind {
+                drawLine(Color(0xFF96A4AF), Offset(0f, size.height), Offset(size.width, size.height), 2.dp.toPx())
+            }.padding(horizontal = 7.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
@@ -1319,11 +1304,12 @@ fun Ios5SearchBar(
                     drawRect(
                         brush = Brush.verticalGradient(
                             0f to Color.Black.copy(alpha = 0.18f),
-                            0.35f to Color.Transparent,
+                            0.17f to Color.Transparent,
                         ),
                     )
                 }
-                .padding(horizontal = 8.dp),
+                .border(0.5.dp, Color(0x50838A92), RoundedCornerShape(Ios5Dimens.CornerSearchField))
+                .padding(start = 8.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Filled.Search, null, tint = Ios5Colors.SearchIcon, modifier = Modifier.size(15.dp))
@@ -1353,6 +1339,17 @@ fun Ios5SearchBar(
                     }
                 },
             )
+            if (value.isNotEmpty()) {
+                Box(
+                    Modifier.size(31.dp).clickable { onValueChange("") },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.Close, "清除搜索", tint = Color.White,
+                        modifier = Modifier.size(20.dp).background(Color(0xFFAAAAAA), CircleShape).padding(2.dp),
+                    )
+                }
+            }
         }
     }
 }
@@ -1371,11 +1368,31 @@ fun Ios5AlertDialog(
     modifier: Modifier = Modifier,
     content: (@Composable () -> Unit)? = null,
 ) {
+    val scale = remember { androidx.compose.animation.core.Animatable(0.78f) }
+    LaunchedEffect(scale) {
+        scale.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.48f, stiffness = 480f))
+    }
     Box(
         modifier
-            .width(270.dp)
+            .width(276.dp)
+            .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
+            .shadow(8.dp, RoundedCornerShape(Ios5Dimens.CornerDialog))
+            .border(2.dp, Color(0xCCFFFFFF), RoundedCornerShape(Ios5Dimens.CornerDialog))
             .clip(RoundedCornerShape(Ios5Dimens.CornerDialog))
-            .background(Ios5Colors.alertBrush),
+            .background(Ios5Colors.AlertBg)
+            .drawBehind {
+                // The alert highlight dips from 20pt at the rim to 30pt in the middle.
+                val rim = 20.dp.toPx()
+                val gloss = Path().apply {
+                    lineTo(size.width, 0f)
+                    lineTo(size.width, rim)
+                    quadraticTo(size.width / 2f, rim * 2f, 0f, rim)
+                    close()
+                }
+                drawPath(gloss, Brush.verticalGradient(
+                    0f to Ios5Colors.AlertGlossTop, 1f to Color(0xFF303B59), endY = rim * 1.5f,
+                ))
+            },
     ) {
         Column(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 10.dp)) {
             Text(
@@ -1385,9 +1402,9 @@ fun Ios5AlertDialog(
                 fontWeight = FontWeight.Bold,
                 fontFamily = Ios5Sans,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp),
                 style = androidx.compose.ui.text.TextStyle(
-                    shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.8f), Offset(0f, 1f)),
+                    shadow = Shadow(Color.Black.copy(alpha = 0.8f), Offset(0f, -1f)),
                 ),
             )
             if (message.isNotBlank()) {
@@ -1520,7 +1537,7 @@ fun Ios5Dialog(
 private fun Ios5AlertKey(text: String, brush: Brush, modifier: Modifier, onClick: () -> Unit) {
     val shape = RoundedCornerShape(Ios5Dimens.CornerButton)
     Box(
-        modifier.height(34.dp).clip(shape).background(brush)
+        modifier.height(40.dp).clip(shape).background(brush)
             .border(1.dp, Color.Black.copy(alpha = 0.5f), shape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -1606,10 +1623,14 @@ fun Ios5SongRow(
         song.copy(title = translatedText(rowTitle))
     }
     val available = song.available && remoteAvailable
+    val interaction = remember { MutableInteractionSource() }
+    val highlight = cellHighlight(interaction)
+    fun ink(color: Color) = androidx.compose.ui.graphics.lerp(color, Color.White, highlight)
     ScaledListText {
         Row(
             modifier.fillMaxWidth()
-                .audioActions(song.title, available, onClick, isSong = true) { it.share(song) }
+                .audioActions(song.title, available, onClick, isSong = true, interaction = interaction) { it.share(song) }
+                .drawBehind { if (highlight > 0f) drawRect(cellSelection, alpha = highlight) }
                 .alpha(if (available) 1f else 0.45f)
                 .padding(horizontal = 12.dp, vertical = 5.dp)
                 .heightIn(min = Ios5Dimens.CellHeight),
@@ -1630,8 +1651,8 @@ fun Ios5SongRow(
             Column(Modifier.weight(1f)) {
                 Text(
                     display.title.ifBlank { "未知曲目" },
-                    color = if (isCurrent) Ios5Colors.IosBlue else Ios5Colors.TextPrimary,
-                    fontSize = Ios5SongTitleSize,
+                    color = ink(if (isCurrent) Ios5Colors.IosBlue else Ios5Colors.TextPrimary),
+                    fontSize = Ios5SongTitleSize, lineHeight = 20.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = Ios5Sans,
                     maxLines = 1,
@@ -1640,22 +1661,28 @@ fun Ios5SongRow(
                 if (showSubtitle) {
                     val sub = listOf(display.artist, display.album).filter { it.isNotBlank() }.joinToString(" — ")
                     if (sub.isNotBlank()) {
-                        Text(sub, color = Ios5Colors.TextSecondary, fontSize = 13.sp, fontFamily = Ios5Sans, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(sub, color = ink(Ios5Colors.TextSecondary), fontSize = 13.sp, lineHeight = 17.sp, fontFamily = Ios5Sans, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
+            Spacer(Modifier.width(8.dp))
             if (isCurrent && isPlaying) {
-                Text("▶", color = Ios5Colors.IosBlue, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("▶", color = ink(Ios5Colors.IosBlue), fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.width(6.dp))
             }
-            Text(formatTime(song.durationSec), color = Ios5Colors.TextSecondary, fontSize = Ios5SongDurationSize)
+            Text(formatTime(song.durationSec), color = ink(Ios5Colors.TextSecondary), fontSize = Ios5SongDurationSize)
         }
     }
 }
 
 @Composable
 fun Ios5Loading() {
-    Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+    Row(
+        Modifier.fillMaxWidth().padding(32.dp),
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Ios5Spinner(Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
         Text(
             text = stringResource(R.string.browse_loading),
             color = Ios5Colors.TextSecondary,
@@ -1914,6 +1941,75 @@ private fun DrawScope.drawIos5SliderThumbInner(radius: Float) {
 @Composable
 fun Ios5Empty(hint: String) {
     Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
-        Text(hint, color = Ios5Colors.TextSecondary, fontSize = 14.sp, textAlign = TextAlign.Center)
+        Text(
+            hint, color = Ios5Colors.TableHeaderInk, fontSize = 15.sp, textAlign = TextAlign.Center,
+            style = TextStyle(shadow = Shadow(Color(0xCCFFFFFF), Offset(0f, 1f))),
+        )
+    }
+}
+
+@Composable
+internal fun Ios5Notice(data: androidx.compose.material3.SnackbarData) {
+    val shape = RoundedCornerShape(10.dp)
+    Row(
+        Modifier.padding(horizontal = 24.dp)
+            .shadow(4.dp, shape).clip(shape)
+            .background(Ios5Colors.popoverBrush)
+            .border(1.dp, Color(0x66000000), shape)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            data.visuals.message, color = Color.White, fontFamily = Ios5Sans,
+            fontWeight = FontWeight.Bold, fontSize = 15.sp, textAlign = TextAlign.Center,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        data.visuals.actionLabel?.let { label ->
+            Spacer(Modifier.width(12.dp))
+            Ios5BarKey(onClick = data::performAction) { Ios5BarButtonText(label) }
+        }
+    }
+}
+
+internal val cellSelection = Brush.verticalGradient(
+    0f to Color(0xFF058CFF), 1f to Color(0xFF015DE6),
+)
+
+@Composable
+internal fun cellHighlight(interaction: MutableInteractionSource): Float {
+    val pressed by interaction.collectIsPressedAsState()
+    val focused by interaction.collectIsFocusedAsState()
+    val active = pressed || focused
+    val strength by androidx.compose.animation.core.animateFloatAsState(
+        if (active) 1f else 0f, tween(if (active) 0 else 180), label = "Cell highlight",
+    )
+    return strength
+}
+
+/** Stepped twelve-spoke activity indicator. Only the draw phase reads the animation. */
+@Composable
+fun Ios5Spinner(
+    modifier: Modifier = Modifier,
+    color: Color = Ios5Colors.TextSecondary,
+    strokeWidth: Dp = 3.dp,
+) {
+    val phase = rememberInfiniteTransition(label = "Activity").animateFloat(
+        initialValue = 0f, targetValue = 12f,
+        animationSpec = infiniteRepeatable(tween(1000, easing = LinearEasing)),
+        label = "Spoke",
+    )
+    Canvas(modifier.size(32.dp).progressSemantics()) {
+        val radius = size.minDimension / 2f
+        val stroke = minOf(strokeWidth.toPx(), radius * 0.22f)
+        repeat(12) { i ->
+            rotate(30f * (phase.value.toInt() - i)) {
+                drawLine(
+                    color.copy(alpha = color.alpha * (1f - i * 0.075f)),
+                    Offset(center.x, center.y - radius * 0.51f),
+                    Offset(center.x, center.y - radius + stroke / 2f),
+                    strokeWidth = stroke, cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                )
+            }
+        }
     }
 }

@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -35,6 +34,7 @@ import com.aurora.music.data.llm.TranslationStatus
 import com.aurora.music.data.llm.TranslationUiState
 import com.aurora.music.ui.ios5.Ios5Sans
 import com.aurora.music.ui.ios5.Ios5SmallButton
+import com.aurora.music.ui.ios5.Ios5Spinner
 import kotlin.math.roundToInt
 
 /**
@@ -425,7 +425,7 @@ private fun AutoSizeTranslation(text: String) {
 @Composable
 private fun LoadingBlock(text: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        CircularProgressIndicator(
+        Ios5Spinner(
             color = Color.White,
             strokeWidth = 2.dp,
             modifier = Modifier.size(22.dp),
