@@ -4,6 +4,7 @@ import com.aurora.music.data.AppContainer
 import com.aurora.music.data.LibrarySource
 import com.aurora.music.data.UNKNOWN_ALBUM_ID
 import com.aurora.music.data.albumTrackComparator
+import com.aurora.music.data.cast.RemoteDeviceLibrary
 import com.aurora.music.data.mergeEnabledFor
 import com.aurora.music.model.Song
 import com.aurora.titlemerge.MergeInput
@@ -21,60 +22,118 @@ internal class SiriLibrary(
     songs: List<Song>,
     fromFiles: Boolean,
     shouldMerge: (List<Song>) -> Boolean,
-    noiseWords: Int,
+    private val noiseWords: Int,
     private val searchRandom: Random = Random.Default,
+    private val remoteLibraries: () -> List<RemoteDeviceLibrary> = { emptyList() },
 ) {
     private class Entry(val title: String, val songs: List<Song>, val minors: List<String>? = null)
-    private data class Album(val tracks: List<Entry>, val grouped: List<Entry>)
-    private val byId = mutableMapOf<String, Entry>()
-    private val aliases = mutableMapOf<Entry, String>()
+    private class Album(val tracks: List<Entry>, val grouped: List<Entry>)
+    private val byId = mutableMapOf<String, List<String>>()
+    private val aliases = mutableMapOf<List<String>, String>()
     private val random = SecureRandom()
     private val searchShuffleSeeds = mutableMapOf<Pair<String, Boolean>, Long>()
     private val albumsByTrack = mutableMapOf<String, Album>()
     private val groupByTrack = mutableMapOf<String, Entry>()
     private val tracksById = mutableMapOf<String, Entry>()
-    private val documents: List<Pair<Entry, List<String>>>
+    private val documents = mutableMapOf<Entry, List<String>>()
+    private var remotes = emptyList<RemoteDeviceLibrary>()
 
     init {
         val comparator = albumTrackComparator(fromFiles).thenBy { it.id }
         for ((key, members) in songs.groupBy { it.albumId }) {
             val ordered = members.sortedWith(comparator)
-            val tracks = ordered.map { Entry(it.title, listOf(it)) }
-            tracks.forEach { tracksById[it.songs.first().id] = it }
-            if (key.isBlank() || key == UNKNOWN_ALBUM_ID) continue
-            val grouped = if (ordered.size > 1 && shouldMerge(ordered)) {
-                mergeTracks(ordered.map { MergeInput(it.id, it.title) }, noiseWords).map { row ->
-                    when (row) {
-                        is MergedRow.Single -> tracks[row.index]
-                        is MergedRow.Group -> Entry(
-                            row.major, row.items.map { ordered[it.index] }, row.items.map { it.minor },
-                        ).also { group -> group.songs.forEach { groupByTrack[it.id] = group } }
-                    }
+            val hasAlbum = key.isNotBlank() && key != UNKNOWN_ALBUM_ID
+            indexAlbum(ordered, hasAlbum, hasAlbum && ordered.size > 1 && shouldMerge(ordered))
+        }
+    }
+
+    private fun indexAlbum(ordered: List<Song>, hasAlbum: Boolean, merge: Boolean) {
+        val tracks = ordered.map { Entry(it.title, listOf(it)) }
+        tracks.forEach { tracksById[it.songs.first().id] = it }
+        val grouped = if (merge && ordered.size > 1) {
+            mergeTracks(ordered.map { MergeInput(it.id, it.title) }, noiseWords).map { row ->
+                when (row) {
+                    is MergedRow.Single -> tracks[row.index]
+                    is MergedRow.Group -> Entry(
+                        row.major, row.items.map { ordered[it.index] }, row.items.map { it.minor },
+                    ).also { group -> group.songs.forEach { groupByTrack[it.id] = group } }
                 }
-            } else tracks
+            }
+        } else tracks
+        if (hasAlbum) {
             val album = Album(tracks, grouped)
             ordered.forEach { albumsByTrack[it.id] = album }
         }
-        documents = tracksById.values.map { track ->
+        tracks.forEach { track ->
             val song = track.songs.single()
             val group = groupByTrack[song.id]
             val minor = group?.minors?.get(group.songs.indexOf(song)).orEmpty()
-            track to listOf(song.title, song.artist, song.album, song.composer, song.genre, group?.title.orEmpty(), minor)
+            documents[track] = listOf(song.title, song.artist, song.album, song.composer, song.genre, group?.title.orEmpty(), minor)
                 .map(::normalize)
         }
     }
 
-    private fun alias(entry: Entry): String = aliases.getOrPut(entry) {
-        val alphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
-        var id: String
-        do {
-            id = buildString { repeat(6) { append(alphabet[random.nextInt(alphabet.length)]) } }
-        } while (id in byId)
-        byId[id] = entry
-        id
+    // The display libraries already restrict relay-only sources to complete cache hits.
+    // Refresh just remote records so a long conversation can follow devices coming and going.
+    private fun refreshRemote() {
+        val latest = remoteLibraries()
+        if (latest === remotes) return
+        if (!sameMusic(latest)) {
+            for (lib in remotes) for (album in lib.albums) for (song in album.songs) {
+                tracksById.remove(song.id)?.let { documents.remove(it) }
+                albumsByTrack.remove(song.id)
+                groupByTrack.remove(song.id)
+            }
+            for (lib in latest) for (album in lib.albums) {
+                val playable = album.songs.filter {
+                    it.available && it.streamUrl.isNotBlank() && (lib.online || it.streamUrl.startsWith("file:"))
+                }
+                // Each device supplies its own album boundaries, playback order and merge preference.
+                if (playable.isNotEmpty()) indexAlbum(playable, true, album.mergeTitles)
+            }
+        }
+        remotes = latest
     }
 
-    private fun entry(id: String): Entry = requireNotNull(byId[id]) { "Use a six-character ID from a lookup." }
+    private fun sameMusic(latest: List<RemoteDeviceLibrary>): Boolean =
+        latest.size == remotes.size && latest.indices.all { i ->
+            val old = remotes[i]
+            val new = latest[i]
+            old.deviceId == new.deviceId && old.online == new.online && old.albums == new.albums
+        }
+
+    fun <T> withPlayableMusic(action: SiriLibrary.() -> T): T {
+        repeat(3) {
+            refreshRemote()
+            val result = action()
+            // A device can disconnect while a large search is running.
+            if (sameMusic(remoteLibraries())) return result
+        }
+        error("Music availability changed. Search again.")
+    }
+
+    // Keep lookup IDs stable across refreshes without retaining stale playback URLs.
+    private fun alias(entry: Entry): String {
+        val ids = entry.songs.map { it.id }
+        return aliases.getOrPut(ids) {
+            val alphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
+            var id: String
+            do {
+                id = buildString { repeat(6) { append(alphabet[random.nextInt(alphabet.length)]) } }
+            } while (id in byId)
+            byId[id] = ids
+            id
+        }
+    }
+
+    private fun entry(id: String): Entry {
+        val ids = requireNotNull(byId[id]) { "Use a six-character ID from a lookup." }
+        val current = if (ids.size == 1) tracksById[ids.first()] else groupByTrack[ids.first()]
+        require(current != null && current.songs.map { it.id } == ids) {
+            "This selection is no longer available. Search again."
+        }
+        return current
+    }
 
     private fun describe(entry: Entry, includeArtistAndAlbum: Boolean = true): Map<String, Any> {
         val song = entry.songs.first()
@@ -123,7 +182,7 @@ internal class SiriLibrary(
             SearchExpression(searchQuery).parse()
         }
         val expand = args.get("expand")?.asBoolean ?: false
-        val entries = documents.asSequence().filter { matches(it.second) }.map { (track, _) ->
+        val entries = documents.entries.asSequence().filter { matches(it.value) }.map { (track, _) ->
             if (expand) track else groupByTrack[track.songs.first().id] ?: track
         }.distinct().toList()
         val ordered = if (randomize) {
@@ -139,7 +198,7 @@ internal class SiriLibrary(
         val artists = items.groupBy { it.songs.first().artist }.map { (artist, artistEntries) ->
             val albums = artistEntries.groupBy { entry ->
                 val song = entry.songs.first()
-                song.albumId to song.album
+                albumsByTrack[song.id] to song.album
             }.map { (albumKey, albumEntries) ->
                 mapOf(
                     "album" to albumKey.second,
@@ -202,7 +261,9 @@ internal class SiriLibrary(
                 container.localLibrary.songs
             }.filter { it.available }
             val roots = container.musicRoots.roots.value
-            SiriLibrary(songs, files, { !files || mergeEnabledFor(roots, it) }, container.musicRoots.mergeNoiseMax.value)
+            SiriLibrary(songs, files, { !files || mergeEnabledFor(roots, it) }, container.musicRoots.mergeNoiseMax.value) {
+                container.remoteLibrary.libraries.value
+            }
         }
     }
 }

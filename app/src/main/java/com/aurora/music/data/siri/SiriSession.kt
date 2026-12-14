@@ -206,8 +206,12 @@ internal class SiriSession(
                         }
                         "play_tracks", "listen_queue" -> {
                             val currentLibrary = requireNotNull(library) { "Look up music first." }
-                            val songs = currentLibrary.selection(args)
-                            val tail = currentLibrary.continuation(songs.last())
+                            val (songs, tail) = withContext(Dispatchers.Default) {
+                                currentLibrary.withPlayableMusic {
+                                    val selected = selection(args)
+                                    selected to continuation(selected.last())
+                                }
+                            }
                             val queued = name == "listen_queue"
                             check(playback(songs, tail, queued)) { "音乐播放器暂不可用。" }
                             line(if (queued) "已加入队列：${songs.first().title}" else "正在播放：${songs.first().title}")
@@ -243,6 +247,15 @@ internal class SiriSession(
         name: String, args: JsonObject, showHint: Boolean,
     ): Map<String, Any?> {
         val current = library ?: SiriLibrary.load(container).also { library = it }
+        val result = withContext(Dispatchers.Default) {
+            current.withPlayableMusic {
+                when (name) {
+                    "search" -> search(args)
+                    "album_entries" -> albumEntries(args)
+                    else -> compositionTracks(args)
+                }
+            }
+        }
         if (showHint) {
             val label = when (name) {
                 "search" -> "搜索了“${args.get("query")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()}”"
@@ -251,13 +264,7 @@ internal class SiriSession(
             }
             line(label, activity = true)
         }
-        return withContext(Dispatchers.Default) {
-            when (name) {
-                "search" -> current.search(args)
-                "album_entries" -> current.albumEntries(args)
-                else -> current.compositionTracks(args)
-            }
-        }
+        return result
     }
 
     private suspend fun readAloud(text: String, prefs: AiTaskPrefs) {

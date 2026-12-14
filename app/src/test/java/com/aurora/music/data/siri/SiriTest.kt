@@ -3,6 +3,9 @@ package com.aurora.music.data.siri
 import com.aurora.music.data.SavedStackEntry
 import com.aurora.music.data.SavedUiState
 import com.aurora.music.data.SiriToolHintMode
+import com.aurora.music.data.cast.RemoteAlbumGroup
+import com.aurora.music.data.cast.RemoteDeviceLibrary
+import com.aurora.music.data.cast.RemoteUrls
 import com.aurora.music.data.normalizeUiState
 import com.aurora.music.model.Song
 import com.aurora.music.navigation.Ios5Routes
@@ -243,6 +246,38 @@ class SiriTest {
 
         args.addProperty("query", "Track 60")
         assertEquals(listOf("Track 60"), searchEntries(library.search(args)).map { it.get("title").asString })
+    }
+
+    @Test
+    fun remoteLookupsRefreshBeforeReturningResultsAndKeepPlayableAliases() {
+        val local = Song("local", "Track Local", "Artist", "Album", "", 60, albumId = "same")
+        val stream = local.copy(id = "remote:nas:1", title = "Track Stream", streamUrl = RemoteUrls.music("nas", "1"))
+        val download = stream.copy(id = "remote:nas:2", title = "Track Download", streamUrl = "file:///music/2")
+        val missing = download.copy(id = "remote:nas:3", available = false)
+        val tracks = listOf(stream, missing, download)
+        val album = RemoteAlbumGroup("remote-album:nas:same", "Album", "Artist", "", tracks, mergeTitles = false)
+        val device = RemoteDeviceLibrary("nas", "NAS", "host", 80, true, 1L, songs = tracks, albums = listOf(album))
+        var devices = listOf(device)
+        val library = SiriLibrary(listOf(local), true, { false }, 0) { devices }
+        val query = JsonParser.parseString("""{"query":"Track","expand":true}""").asJsonObject
+        val entries = searchEntries(library.withPlayableMusic { search(query) })
+        assertEquals(listOf(local.title, stream.title, download.title), entries.map { it["title"].asString })
+        assertTrue(library.continuation(local).isEmpty())
+        assertEquals(listOf(download), library.continuation(stream))
+        val streamId = entries[1]["id"].asString
+        val downloadId = entries[2]["id"].asString
+        val result = library.withPlayableMusic {
+            search(query).also { devices = listOf(device.copy(online = false)) }
+        }
+        assertEquals(listOf(local.title, download.title), searchEntries(result).map { it["title"].asString })
+        val window = JsonParser.parseString("""{"entry_id":"$downloadId"}""").asJsonObject
+        assertEquals(1, (library.withPlayableMusic { albumEntries(window) }["entries"] as List<*>).size)
+        val play = JsonParser.parseString("""{"track_ids":["$streamId"]}""").asJsonObject
+        assertThrows(IllegalArgumentException::class.java) { library.withPlayableMusic { selection(play) } }
+        devices = listOf(device.copy(cacheOnly = true, relay = true))
+        assertEquals(listOf(stream), library.withPlayableMusic { selection(play) })
+        devices = emptyList()
+        assertEquals(1, searchEntries(library.withPlayableMusic { search(query) }).size)
     }
 
     private fun searchEntries(result: Map<String, Any?>): List<JsonObject> =
