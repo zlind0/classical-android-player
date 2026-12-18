@@ -114,8 +114,7 @@ fun HomeTab(
                 3,
             )
             if (recentBooks.isNotEmpty()) {
-                item { Ios5SectionTitle("最近阅读") }
-                shelfRows(shelf, recentBooks, key = { it.path }) { b ->
+                shelfRows(shelf, recentBooks, "最近阅读", key = { it.path }) { b ->
                     LocalShelfBook(b, onOpenBook, onOpenExport, onMessage, recent = true)
                 }
             }

@@ -162,6 +162,7 @@ data class TopBarSpec(
     val onTranslate: (() -> Unit)? = null,
     val translateActive: Boolean = false,
     val translating: Boolean = false,
+    val tint: Ios5Tint? = null,
 )
 
 class TopBarHost {
@@ -247,6 +248,7 @@ fun Ios5NavBar(
         ?: "返回"
 
     // 横向合并模式：自己不上栏，把标题/返回/搜索上报给 App 顶整条栏统一渲染
+    val tint = LocalIos5Tint.current
     val host = LocalTopBarHost.current
     if (host != null) {
         SideEffect {
@@ -260,6 +262,7 @@ fun Ios5NavBar(
                 onTranslate = translateAction,
                 translateActive = translationEnabled,
                 translating = translating,
+                tint = tint,
             )
         }
         return
@@ -268,12 +271,17 @@ fun Ios5NavBar(
     val density = LocalDensity.current
     val titleShadowY = with(density) { -1.dp.toPx() }
     // 页面切换时金属底由 App 静态绘制（LocalStaticNavBar），这里只画标题和按钮
-    val staticBackdrop = LocalStaticNavBar.current
+    val staticBackdrop = LocalStaticNavBar.current && tint == null
     Column(Modifier.fillMaxWidth()) {
         Box(
             Modifier.fillMaxWidth()
-                .then(if (staticBackdrop) Modifier else Modifier.drawBehind { drawNavBarGradient() })
+                .then(when {
+                    tint != null -> Modifier.background(Color.Black)
+                    staticBackdrop -> Modifier
+                    else -> Modifier.drawBehind { drawNavBarGradient() }
+                })
                 .padding(top = topInset)
+                .navBarTexture(tint)
                 .height(Ios5Dimens.NavHeight),
         ) {
             Ios5NavBarLayout(
@@ -340,7 +348,7 @@ fun Ios5NavBar(
         // 1dp dark bottom keyline (PSD layer 535)；静态金属底模式下由 App 那边画
         Box(
             Modifier.fillMaxWidth().height(1.dp)
-                .then(if (staticBackdrop) Modifier else Modifier.background(Ios5Colors.BarBottomShadow)),
+                .then(if (staticBackdrop) Modifier else Modifier.background(tint?.primary ?: Ios5Colors.BarBottomShadow)),
         )
     }
 }
@@ -418,7 +426,12 @@ private data class BarButtonPalette(
     val highlightAlpha: Float,
 )
 
-private fun barButtonPalette(dark: Boolean, pressed: Boolean): BarButtonPalette = when {
+private fun barButtonPalette(dark: Boolean, pressed: Boolean, tint: Ios5Tint?): BarButtonPalette = when {
+    tint != null -> BarButtonPalette(
+        fill = if (pressed) tint.active else tint.button,
+        border = androidx.compose.ui.graphics.SolidColor(tint.primary),
+        highlightAlpha = if (pressed) 0.10f else 0.20f,
+    )
     dark && pressed -> BarButtonPalette(
         fill = Ios5Colors.barButtonDarkPressedBrush,
         border = Ios5Colors.barButtonDarkBorderBrush,
@@ -499,7 +512,7 @@ fun Ios5BackButton(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val palette = barButtonPalette(dark = dark, pressed = pressed)
+    val palette = barButtonPalette(dark, pressed, LocalIos5Tint.current)
     Box(
         modifier = modifier
             .height(Ios5Dimens.BarButtonOuterHeight)
@@ -603,7 +616,7 @@ fun Ios5BarKey(
 ) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val palette = barButtonPalette(dark = dark, pressed = pressed)
+    val palette = barButtonPalette(dark, pressed, LocalIos5Tint.current)
     val shape = RoundedCornerShape(Ios5Dimens.CornerButton)
     Box(
         modifier = modifier
@@ -764,8 +777,8 @@ fun Ios5Group(
         modifier.fillMaxWidth()
             .shadow(1.dp, RoundedCornerShape(Ios5Dimens.CornerGroup))
             .clip(RoundedCornerShape(Ios5Dimens.CornerGroup))
-            .background(Ios5Colors.CellBg)
-            .border(1.dp, Ios5Colors.CellDivider, RoundedCornerShape(Ios5Dimens.CornerGroup)),
+            .background(LocalIos5Tint.current?.surface ?: Ios5Colors.CellBg)
+            .border(1.dp, LocalIos5Tint.current?.divider ?: Ios5Colors.CellDivider, RoundedCornerShape(Ios5Dimens.CornerGroup)),
         content = content,
     )
 }
@@ -774,7 +787,7 @@ fun Ios5Group(
 fun Ios5SectionTitle(text: String) {
     Text(
         text,
-        color = Ios5Colors.TableHeaderInk,
+        color = LocalIos5Tint.current?.primary ?: Ios5Colors.TableHeaderInk,
         fontSize = Ios5Type.SectionTitle,
         fontWeight = FontWeight.Bold,
         fontFamily = Ios5Sans,
@@ -807,7 +820,7 @@ fun Ios5CollapsibleSectionTitle(
     ) {
         Text(
             text,
-            color = Ios5Colors.TableHeaderInk,
+            color = LocalIos5Tint.current?.primary ?: Ios5Colors.TableHeaderInk,
             fontSize = Ios5Type.SectionTitle,
             fontWeight = FontWeight.Bold,
             fontFamily = Ios5Sans,
@@ -824,7 +837,7 @@ fun Ios5CollapsibleSectionTitle(
         if (count.isNotBlank()) {
             Text(
                 count,
-                color = Ios5Colors.TableHeaderInk,
+                color = LocalIos5Tint.current?.primary ?: Ios5Colors.TableHeaderInk,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 fontFamily = Ios5Sans,
@@ -834,7 +847,7 @@ fun Ios5CollapsibleSectionTitle(
         Icon(
             if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
             contentDescription = if (expanded) "收起" else "展开",
-            tint = Ios5Colors.TableHeaderInk,
+            tint = LocalIos5Tint.current?.primary ?: Ios5Colors.TableHeaderInk,
             modifier = Modifier.size(20.dp),
         )
     }
@@ -862,7 +875,7 @@ fun Ios5ActionsHeader(
     ) {
         Text(
             title,
-            color = Ios5Colors.TableHeaderInk,
+            color = LocalIos5Tint.current?.primary ?: Ios5Colors.TableHeaderInk,
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
@@ -949,12 +962,13 @@ fun Ios5Cell(
     val available = LocalRemoteAvailable.current
     val interaction = remember { MutableInteractionSource() }
     val highlight = cellHighlight(interaction)
+    val selection = LocalIos5Tint.current?.active ?: cellSelection
     fun ink(color: Color) = androidx.compose.ui.graphics.lerp(color, Color.White, highlight)
     ScaledListText {
         Row(
             Modifier.fillMaxWidth()
                 .heightIn(min = Ios5Dimens.CellHeight)
-                .drawBehind { if (highlight > 0f) drawRect(cellSelection, alpha = highlight) }
+                .drawBehind { if (highlight > 0f) drawRect(selection, alpha = highlight) }
                 .alpha(if (available) 1f else 0.45f)
                 .clickable(interaction, indication = null, enabled = available, onClick = onClick)
                 .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -966,7 +980,7 @@ fun Ios5Cell(
                 // iOS5 列表主标题统一粗体（cell textLabel = Helvetica-Bold）
                 Text(
                     title,
-                    color = ink(Ios5Colors.TextPrimary),
+                    color = ink(LocalIos5Tint.current?.primary ?: Ios5Colors.TextPrimary),
                     fontSize = Ios5Type.CellTitle, lineHeight = 21.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = Ios5Sans,
@@ -976,7 +990,7 @@ fun Ios5Cell(
                 if (subtitle.isNotBlank()) {
                     Text(
                         subtitle,
-                        color = ink(Ios5Colors.TextSecondary),
+                        color = ink(LocalIos5Tint.current?.secondary ?: Ios5Colors.TextSecondary),
                         fontSize = Ios5Type.CellDetail, lineHeight = 18.sp,
                         fontFamily = Ios5Sans,
                         maxLines = 1,
@@ -986,7 +1000,7 @@ fun Ios5Cell(
             }
             if (count.isNotBlank()) {
                 Spacer(Modifier.width(8.dp))
-                Text(count, color = ink(Ios5Colors.IosBlue), fontSize = Ios5Type.CellTitle, fontFamily = Ios5Sans)
+                Text(count, color = ink(LocalIos5Tint.current?.accent ?: Ios5Colors.IosBlue), fontSize = Ios5Type.CellTitle, fontFamily = Ios5Sans)
                 if (showChevron) Spacer(Modifier.width(6.dp))
             }
             trailing?.invoke()
@@ -1038,7 +1052,7 @@ fun Ios5DiceButton(
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        val tint = Ios5Colors.IosBlue
+        val tint = LocalIos5Tint.current?.accent ?: Ios5Colors.IosBlue
         Canvas(Modifier.size(21.dp)) {
             val side = size.minDimension
             val stroke = side * 0.09f
@@ -1085,7 +1099,7 @@ fun Ios5RandomCollectionTrailing(
     ) {
         Text(
             "$count",
-            color = Ios5Colors.TextSecondary,
+            color = LocalIos5Tint.current?.secondary ?: Ios5Colors.TextSecondary,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1,
@@ -1096,13 +1110,13 @@ fun Ios5RandomCollectionTrailing(
 
 @Composable
 fun Ios5CellDivider(startInset: Dp = 0.dp) {
-    Box(Modifier.fillMaxWidth().padding(start = startInset).height(1.dp).background(Ios5Colors.CellDivider))
+    Box(Modifier.fillMaxWidth().padding(start = startInset).height(1.dp).background(LocalIos5Tint.current?.divider ?: Ios5Colors.CellDivider))
 }
 
 /**
  * Per-row card chrome for virtualized grouped lists.
  */
-private fun Modifier.ios5RowChrome(isFirst: Boolean, isLast: Boolean): Modifier {
+private fun Modifier.ios5RowChrome(isFirst: Boolean, isLast: Boolean, tint: Ios5Tint?): Modifier {
     val shape = RoundedCornerShape(
         topStart = if (isFirst) Ios5Dimens.CornerGroup else 0.dp,
         topEnd = if (isFirst) Ios5Dimens.CornerGroup else 0.dp,
@@ -1111,12 +1125,12 @@ private fun Modifier.ios5RowChrome(isFirst: Boolean, isLast: Boolean): Modifier 
     )
     return this
         .clip(shape)
-        .background(Ios5Colors.CellBg)
+        .background(tint?.surface ?: Ios5Colors.CellBg)
         .drawWithContent {
             drawContent()
             val stroke = 1.dp.toPx()
             val r = Ios5Dimens.CornerGroup.toPx()
-            val c = Ios5Colors.CellDivider
+            val c = tint?.divider ?: Ios5Colors.CellDivider
             val top = if (isFirst) r else 0f
             val bottom = if (isLast) size.height - r else size.height
             drawLine(c, Offset(stroke / 2, top), Offset(stroke / 2, bottom), stroke)
@@ -1151,7 +1165,7 @@ fun <T> LazyListScope.ios5Rows(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp)
                 .then(if (i == 0 && topInset > 0.dp) Modifier.padding(top = topInset) else Modifier)
                 .then(if (i == data.size - 1 && bottomInset > 0.dp) Modifier.padding(bottom = bottomInset) else Modifier)
-                .ios5RowChrome(isFirst = i == 0, isLast = i == data.size - 1),
+                .ios5RowChrome(isFirst = i == 0, isLast = i == data.size - 1, tint = LocalIos5Tint.current),
         ) {
             if (dividers && i > 0) Ios5CellDivider()
             row(i, data[i])
@@ -1187,9 +1201,9 @@ fun Ios5SmallButton(
     leading: (@Composable () -> Unit)? = null,
 ) {
     val brush = when (tone) {
-        Ios5ButtonTone.Blue -> Ios5Colors.buttonBlueBrush
-        Ios5ButtonTone.Grey -> Ios5Colors.buttonGreyBrush
-        Ios5ButtonTone.Red -> Ios5Colors.buttonRedBrush
+        Ios5ButtonTone.Blue -> LocalIos5Tint.current?.active ?: Ios5Colors.buttonBlueBrush
+        Ios5ButtonTone.Grey -> LocalIos5Tint.current?.button ?: Ios5Colors.buttonGreyBrush
+        Ios5ButtonTone.Red -> LocalIos5Tint.current?.destructive ?: Ios5Colors.buttonRedBrush
         Ios5ButtonTone.Black -> Ios5Colors.buttonBlackBrush
     }
     val shape = RoundedCornerShape(Ios5Dimens.CornerButton)
@@ -1288,17 +1302,18 @@ fun Ios5SearchBar(
     modifier: Modifier = Modifier,
     placeholder: String = "搜索",
 ) {
+    val tint = LocalIos5Tint.current
     Row(
-        modifier.fillMaxWidth().background(Ios5Colors.greyBarBrush)
+        modifier.fillMaxWidth().background(tint?.search ?: Ios5Colors.greyBarBrush)
             .drawBehind {
-                drawLine(Color(0xFF96A4AF), Offset(0f, size.height), Offset(size.width, size.height), 2.dp.toPx())
+                drawLine(tint?.divider ?: Color(0xFF96A4AF), Offset(0f, size.height), Offset(size.width, size.height), 2.dp.toPx())
             }.padding(horizontal = 7.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
             Modifier.weight(1f).height(31.dp)
                 .clip(RoundedCornerShape(Ios5Dimens.CornerSearchField))
-                .background(Color.White)
+                .background(tint?.surface ?: Color.White)
                 .drawBehind {
                     // inner top shadow, as in the PSD field
                     drawRect(
@@ -1312,25 +1327,25 @@ fun Ios5SearchBar(
                 .padding(start = 8.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Filled.Search, null, tint = Ios5Colors.SearchIcon, modifier = Modifier.size(15.dp))
+            Icon(Icons.Filled.Search, null, tint = tint?.secondary ?: Ios5Colors.SearchIcon, modifier = Modifier.size(15.dp))
             Spacer(Modifier.width(6.dp))
             androidx.compose.foundation.text.BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = true,
                 textStyle = androidx.compose.ui.text.TextStyle(
-                    color = Color.Black,
+                    color = tint?.primary ?: Color.Black,
                     fontSize = Ios5Type.Search,
                     fontFamily = Ios5Sans,
                 ),
-                cursorBrush = androidx.compose.ui.graphics.SolidColor(Ios5Colors.IosBlueBright),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(tint?.accent ?: Ios5Colors.IosBlueBright),
                 modifier = Modifier.weight(1f),
                 decorationBox = { inner ->
                     Box {
                         if (value.isEmpty()) {
                             Text(
                                 placeholder,
-                                color = Ios5Colors.SearchPlaceholder,
+                                color = tint?.secondary ?: Ios5Colors.SearchPlaceholder,
                                 fontSize = Ios5Type.Search,
                                 fontFamily = Ios5Sans,
                             )
@@ -1346,7 +1361,7 @@ fun Ios5SearchBar(
                 ) {
                     Icon(
                         Icons.Filled.Close, "清除搜索", tint = Color.White,
-                        modifier = Modifier.size(20.dp).background(Color(0xFFAAAAAA), CircleShape).padding(2.dp),
+                        modifier = Modifier.size(20.dp).background(tint?.secondary ?: Color(0xFFAAAAAA), CircleShape).padding(2.dp),
                     )
                 }
             }
@@ -1685,7 +1700,7 @@ fun Ios5Loading() {
         Spacer(Modifier.width(8.dp))
         Text(
             text = stringResource(R.string.browse_loading),
-            color = Ios5Colors.TextSecondary,
+            color = LocalIos5Tint.current?.secondary ?: Ios5Colors.TextSecondary,
             fontSize = 14.sp,
         )
     }
@@ -1942,7 +1957,7 @@ private fun DrawScope.drawIos5SliderThumbInner(radius: Float) {
 fun Ios5Empty(hint: String) {
     Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
         Text(
-            hint, color = Ios5Colors.TableHeaderInk, fontSize = 15.sp, textAlign = TextAlign.Center,
+            hint, color = LocalIos5Tint.current?.primary ?: Ios5Colors.TableHeaderInk, fontSize = 15.sp, textAlign = TextAlign.Center,
             style = TextStyle(shadow = Shadow(Color(0xCCFFFFFF), Offset(0f, 1f))),
         )
     }
@@ -1990,7 +2005,7 @@ internal fun cellHighlight(interaction: MutableInteractionSource): Float {
 @Composable
 fun Ios5Spinner(
     modifier: Modifier = Modifier,
-    color: Color = Ios5Colors.TextSecondary,
+    color: Color = LocalIos5Tint.current?.secondary ?: Ios5Colors.TextSecondary,
     strokeWidth: Dp = 3.dp,
 ) {
     val phase = rememberInfiniteTransition(label = "Activity").animateFloat(

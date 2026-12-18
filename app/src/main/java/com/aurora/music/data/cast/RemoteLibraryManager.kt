@@ -1319,6 +1319,13 @@ class RemoteLibraryManager(
             .sortedByDescending { it.lastReadAt }
             .take(limit.coerceAtLeast(1))
 
+    fun removeRandomEbookRecent(deviceId: String, rootKey: String, path: String) {
+        val key = "$deviceId|$rootKey"
+        val remaining = _ebookRandomRecents.value[key].orEmpty().filterNot { it.path == path }
+        _ebookRandomRecents.value = _ebookRandomRecents.value + (key to remaining)
+        persistRandoms()
+    }
+
     /** 随机书库内阅读只记在自己的最近阅读里，不污染电子书 Tab 的全局最近阅读。 */
     fun noteRandomEbookOpened(deviceId: String, rootKey: String, path: String) {
         val key = "$deviceId|$rootKey"
@@ -1329,8 +1336,7 @@ class RemoteLibraryManager(
             path = path,
             lastReadAt = now,
         )
-        val updated = (listOf(entry) + _ebookRandomRecents.value[key].orEmpty())
-            .filterNot { it.path == path }
+        val updated = (listOf(entry) + _ebookRandomRecents.value[key].orEmpty().filterNot { it.path == path })
             .take(MAX_RANDOM_RECENTS)
         _ebookRandomRecents.value = _ebookRandomRecents.value + (key to updated)
         persistRandoms()
@@ -1450,6 +1456,9 @@ class RemoteLibraryManager(
         _ebookRandomHistory.value = _ebookRandomHistory.value + (key to list)
     }
 
+    fun ebookCacheFile(entry: RemoteEbookEntry): File =
+        File(File(ebookDir, safeId(entry.deviceId)), sha1(entry.remotePath) + "." + remoteEbookExt(entry))
+
     suspend fun openEbook(entry: RemoteEbookEntry, recordRecent: Boolean = true): File? = withContext(Dispatchers.IO) {
         // 用户显式下载过：直接打开本地副本，设备离线也能读。
         val downloaded = downloads.localEbookPath(entry.deviceId, entry.remotePath)
@@ -1473,10 +1482,9 @@ class RemoteLibraryManager(
         }
         val lib = _libraries.value.firstOrNull { it.deviceId == entry.deviceId }
             ?: return@withContext null
-        val dir = File(ebookDir, safeId(entry.deviceId)).apply { mkdirs() }
-        val ext = remoteEbookExt(entry)
-        val name = sha1(entry.remotePath) + "." + ext
-        val dest = File(dir, name)
+        val dest = ebookCacheFile(entry)
+        val dir = requireNotNull(dest.parentFile).apply { mkdirs() }
+        val name = dest.name
         val openKey = ebookOpenKey(entry.deviceId, entry.remotePath)
         if (dest.isFile && dest.length() > 0) setOpenProgress(openKey, 1f)
         if (!(dest.isFile && dest.length() > 0)) {

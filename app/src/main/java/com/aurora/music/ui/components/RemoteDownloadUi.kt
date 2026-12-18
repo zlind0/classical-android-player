@@ -49,6 +49,7 @@ import com.aurora.music.AuroraApplication
 import com.aurora.music.data.cast.RemoteDownloadManager
 import com.aurora.music.data.cast.RemoteDownloadStatus
 import com.aurora.music.data.cast.RemoteDownloadUi
+import com.aurora.music.ui.ios5.LocalIos5Tint
 import com.aurora.music.ui.ios5.Ios5Colors
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -92,14 +93,14 @@ fun Ios5RemoteStatusIcon(modifier: Modifier = Modifier) {
         state.status == RemoteDownloadStatus.DOWNLOADING -> Ios5DownloadRing(
             progress = state.progress,
             diameter = 16.dp,
-            color = Ios5Colors.IosBlue,
+            color = LocalIos5Tint.current?.accent ?: Ios5Colors.IosBlue,
             modifier = modifier.alpha(a),
         )
 
         state.status == RemoteDownloadStatus.DOWNLOADED -> Icon(
             Icons.Filled.Check,
             "已下载",
-            tint = Ios5Colors.IosBlue,
+            tint = LocalIos5Tint.current?.accent ?: Ios5Colors.IosBlue,
             modifier = modifier.size(16.dp).alpha(a),
         )
 
@@ -192,7 +193,7 @@ fun Ios5SwipeRow(
             if (canDownload) {
                 Box(
                     Modifier.fillMaxHeight().width(actionWidth)
-                        .background(Ios5Colors.buttonBlueBrush)
+                        .background(LocalIos5Tint.current?.active ?: Ios5Colors.buttonBlueBrush)
                         .clickable(enabled = state.status == RemoteDownloadStatus.IDLE) { onDownload() },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -222,7 +223,7 @@ fun Ios5SwipeRow(
             if (canDelete) {
                 Box(
                     Modifier.fillMaxHeight().width(actionWidth)
-                        .background(Ios5Colors.buttonRedBrush)
+                        .background(LocalIos5Tint.current?.destructive ?: Ios5Colors.buttonRedBrush)
                         .clickable { onDelete() },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -246,7 +247,7 @@ fun Ios5SwipeRow(
         Box(
             Modifier.offset { IntOffset(offset.value.roundToInt(), 0) }
                 .fillMaxWidth()
-                .background(if (transparent) Color.Transparent else Ios5Colors.CellBg)
+                .background(if (transparent) Color.Transparent else LocalIos5Tint.current?.surface ?: Ios5Colors.CellBg)
                 .pointerInput(canDownload, canDelete, actionPx) {
                     if (!canDownload && !canDelete) return@pointerInput
                     detectHorizontalDragGestures(

@@ -16,6 +16,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -108,6 +109,19 @@ class EbookStore(context: Context, private val dao: EbookDao) {
         _pinnedRecents.value = pinned
         _recents.value = recent
         _latestRead.value = (pinned + recent).maxByOrNull { it.lastReadAt }
+    }
+
+    // Folder listings and archive summaries are snapshots. Keep their progress live.
+    val shelfProgress = dao.observeShelfProgress().map { rows ->
+        rows.associate { it.path to it.progressPct }
+    }
+
+    suspend fun removeRecent(path: String) = withContext(Dispatchers.IO) {
+        progressLock.withLock {
+            dao.clearReadingRecord(path)
+            clearedAt[path] = System.currentTimeMillis()
+            refreshRecents()
+        }
     }
 
     /** 置顶 / 取消置顶；置顶书固定在最近阅读顶部且不占普通条目名额。 */
@@ -473,6 +487,7 @@ class EbookStore(context: Context, private val dao: EbookDao) {
     )
 
     private suspend fun recordHistory(path: String, spine: Int, block: Int, at: Long) {
+        clearedAt.remove(path)
         val code = EbookAnchorCode.encode(spine, block)
         dao.upsertHistory(
             EbookProgressHistoryRow(
@@ -488,6 +503,17 @@ class EbookStore(context: Context, private val dao: EbookDao) {
      * 并发 `launch` 到 IO 池时落地顺序不确定，旧快照可能后到。
      */
     private val progressLock = Mutex()
+
+    // Resetting lastReadAt removes the DAO's timestamp guard against saves queued
+    // before deletion. Keep that guard until a newer position is persisted.
+    private val clearedAt = mutableMapOf<String, Long>()
+
+    private suspend fun writePosition(path: String, at: Long, write: suspend () -> Unit) {
+        progressLock.withLock {
+            if (at <= (clearedAt[path] ?: Long.MIN_VALUE)) return
+            write()
+        }
+    }
 
     /**
      * 完整保存：页 + 块/字锚点 + 百分比 + 唯一编码 + 历史。
@@ -506,7 +532,7 @@ class EbookStore(context: Context, private val dao: EbookDao) {
         at: Long = System.currentTimeMillis(),
     ) {
         scope.launch(Dispatchers.IO) {
-            progressLock.withLock {
+            writePosition(path, at) {
                 runCatching {
                     val n = dao.saveProgress(path, spine, page, block, char, pct, EbookAnchorCode.encode(spine, block), at)
                     EbookDebugLog.log(
@@ -531,7 +557,7 @@ class EbookStore(context: Context, private val dao: EbookDao) {
         char: Int,
         pct: Float,
         at: Long = System.currentTimeMillis(),
-    ) = progressLock.withLock {
+    ) = writePosition(path, at) {
         withContext(Dispatchers.IO) {
             val n = dao.saveProgress(path, spine, page, block, char, pct, EbookAnchorCode.encode(spine, block), at)
             if (n > 0) {
@@ -548,7 +574,7 @@ class EbookStore(context: Context, private val dao: EbookDao) {
     fun saveTtsPos(path: String, spine: Int, block: Int, char: Int, at: Long = System.currentTimeMillis()) {
         if (path.isBlank()) return
         scope.launch(Dispatchers.IO) {
-            progressLock.withLock {
+            writePosition(path, at) {
                 runCatching {
                     val n = dao.saveTtsPos(path, spine, block, char, EbookAnchorCode.encode(spine, block), at)
                     EbookDebugLog.log(
@@ -566,7 +592,7 @@ class EbookStore(context: Context, private val dao: EbookDao) {
 
     /** [saveTtsPos] 的挂起版本。 */
     suspend fun saveTtsPosSync(path: String, spine: Int, block: Int, char: Int, at: Long = System.currentTimeMillis()) =
-        progressLock.withLock {
+        writePosition(path, at) {
             withContext(Dispatchers.IO) {
                 if (path.isBlank()) return@withContext
                 val n = dao.saveTtsPos(path, spine, block, char, EbookAnchorCode.encode(spine, block), at)

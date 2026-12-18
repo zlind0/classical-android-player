@@ -13,7 +13,9 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.aurora.music.AuroraApplication
 import com.aurora.music.data.cast.RemoteEbookEntry
 import com.aurora.music.data.ebook.archive.isArchiveBookPath
@@ -31,7 +33,7 @@ import kotlinx.coroutines.withContext
  * - 所有书：分享、转换为有声书；
  * - 压缩书：收藏 / 取消收藏；
  * - 云端书：入库；
- * - 最近阅读：置顶 / 取消置顶。
+ * - 最近阅读：置顶 / 取消置顶、删除阅读记录。
  */
 @Composable
 internal fun EbookMenu(
@@ -42,6 +44,7 @@ internal fun EbookMenu(
     /** 仅最近阅读里传 true：菜单里出现置顶/取消置顶。 */
     showPin: Boolean = false,
     pinned: Boolean = false,
+    randomRecentRoot: String? = null,
     /** 云端书：用于入库 / 分享 / 转换为有声书。 */
     remoteEntry: RemoteEbookEntry? = null,
 ) {
@@ -60,6 +63,7 @@ internal fun EbookMenu(
     val isArchive = isArchiveBookPath(path)
     val isFavorite = path in favorites
 
+    val lifecycleOwner = LocalLifecycleOwner.current
     val items = buildList<Pair<String, () -> Unit>> {
         add("分享" to {
             onMessage("正在准备分享…")
@@ -126,6 +130,21 @@ internal fun EbookMenu(
                 scope.launch {
                     container.ebookStore.setPinned(path, !pinned)
                     onMessage(if (pinned) "已取消置顶" else "已置顶")
+                }
+            })
+        }
+        if (showPin || randomRecentRoot != null) {
+            add("删除最近阅读及进度" to {
+                // Removing the book disposes its own composition before the callback returns.
+                lifecycleOwner.lifecycleScope.launch {
+                    container.ebookTts.forgetReadingPosition(path)
+                    container.ebookStore.removeRecent(path)
+                    if (randomRecentRoot != null && remoteEntry != null) {
+                        container.remoteLibrary.removeRandomEbookRecent(
+                            remoteEntry.deviceId, randomRecentRoot, remoteEntry.remotePath,
+                        )
+                    }
+                    onMessage("已移出最近阅读并清除进度")
                 }
             })
         }

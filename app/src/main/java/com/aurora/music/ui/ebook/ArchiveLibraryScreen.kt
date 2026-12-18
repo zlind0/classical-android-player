@@ -7,7 +7,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -48,15 +47,14 @@ import com.aurora.music.AuroraApplication
 import com.aurora.music.data.ebook.archive.ArchiveBookSummary
 import com.aurora.music.data.ebook.archive.ArchiveSubDir
 import com.aurora.music.ui.ios5.Ios5ButtonTone
-import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5GlossButton
 import com.aurora.music.ui.ios5.Ios5Loading
 import com.aurora.music.ui.ios5.Ios5NavBar
 import com.aurora.music.ui.ios5.Ios5RandomCollectionTrailing
 import com.aurora.music.ui.ios5.Ios5SearchBar
-import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.Ios5SmallButton
 import com.aurora.music.ui.ios5.ScaledListText
+import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.ios5Rows
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -161,7 +159,7 @@ fun ArchiveLibraryScreen(
         dirPath.substringAfterLast('/').ifBlank { group?.libraryName ?: "离线压缩书库" }
     }
 
-    Column(Modifier.fillMaxSize()) {
+    EbookLibraryPage {
         Ios5NavBar(
             title = pageTitle,
             onBack = onBack,
@@ -215,8 +213,7 @@ fun ArchiveLibraryScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = 16.dp),
                     ) { shelf ->
-                        item { Ios5SectionTitle("搜索结果（${searchResults.size}）") }
-                        shelfRows(shelf, searchResults, key = { "${it.shardId}:${it.bookId}" }) { b ->
+                        shelfRows(shelf, searchResults, "搜索结果（${searchResults.size}）", key = { "${it.shardId}:${it.bookId}" }) { b ->
                             ArchiveBookRow(b = b, onOpen = { onOpenBook(b.bookPath) }, onOpenExport = onOpenExport, onMessage = onMessage)
                         }
                     }
@@ -238,16 +235,12 @@ fun ArchiveLibraryScreen(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(bottom = 16.dp),
                         ) { shelf ->
-                            item {
-                                Ios5SectionTitle(
-                                    if (randomBooks.size < total) {
-                                        "随机电子书（${randomBooks.size} / $total）"
-                                    } else {
-                                        "随机电子书（${randomBooks.size}）"
-                                    },
-                                )
+                            val section = if (randomBooks.size < total) {
+                                "随机电子书（${randomBooks.size} / $total）"
+                            } else {
+                                "随机电子书（${randomBooks.size}）"
                             }
-                            shelfRows(shelf, randomBooks, key = { "${it.shardId}:${it.bookId}" }) { b ->
+                            shelfRows(shelf, randomBooks, section, key = { "${it.shardId}:${it.bookId}" }) { b ->
                                 ArchiveBookRow(
                                     b = b,
                                     onOpen = { onOpenBook(b.bookPath) },
@@ -271,8 +264,7 @@ fun ArchiveLibraryScreen(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(bottom = 16.dp),
                         ) { shelf ->
-                            item { Ios5SectionTitle("收藏的书（${favoriteBooks.size}）") }
-                            shelfRows(shelf, favoriteBooks, key = { "${it.shardId}:${it.bookId}" }) { b ->
+                            shelfRows(shelf, favoriteBooks, "收藏的书（${favoriteBooks.size}）", key = { "${it.shardId}:${it.bookId}" }) { b ->
                                 ArchiveBookRow(
                                     b = b,
                                     onOpen = { onOpenBook(b.bookPath) },
@@ -317,8 +309,7 @@ fun ArchiveLibraryScreen(
                         }
                     }
                     if (books.isNotEmpty()) {
-                        item { Ios5SectionTitle("电子书（${books.size}${if (hasMore) "+" else ""}）") }
-                        shelfRows(shelf, books, key = { "${it.shardId}:${it.bookId}" }) { b ->
+                        shelfRows(shelf, books, "电子书（${books.size}${if (hasMore) "+" else ""}）", key = { "${it.shardId}:${it.bookId}" }) { b ->
                             ArchiveBookRow(b = b, onOpen = { onOpenBook(b.bookPath) }, onOpenExport = onOpenExport, onMessage = onMessage)
                         }
                         if (hasMore) {
@@ -378,7 +369,7 @@ private fun ArchiveRandomControls(
     ) {
         Text(
             "每次 $count 本",
-            color = Ios5Colors.TextSecondary,
+            color = shelfTint.secondary,
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
         )
@@ -419,7 +410,7 @@ private fun SwipeDeleteDirRow(
             Spacer(Modifier.weight(1f))
             Box(
                 Modifier.fillMaxHeight().width(actionWidth)
-                    .background(Ios5Colors.buttonRedBrush)
+                    .background(shelfTint.destructive)
                     .clickable {
                         onDelete()
                         dragX = 0f
@@ -438,7 +429,7 @@ private fun SwipeDeleteDirRow(
         Box(
             Modifier.fillMaxWidth()
                 .offset { IntOffset(offset.value.roundToInt(), 0) }
-                .background(Ios5Colors.CellBg)
+                .background(shelfTint.surface)
                 .pointerInput(Unit) {
                     detectHorizontalDragGestures(
                         onHorizontalDrag = { change, dragAmount ->
@@ -474,11 +465,11 @@ private fun ArchiveDirRow(
             Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Filled.Folder, null, tint = Ios5Colors.IosBlue, modifier = Modifier.size(40.dp))
+            Icon(Icons.Filled.Folder, null, tint = shelfTint.accent, modifier = Modifier.size(40.dp))
             Spacer(Modifier.width(10.dp))
             Text(
                 dir.name.ifBlank { dir.dirPath },
-                color = Ios5Colors.TextPrimary,
+                color = shelfTint.primary,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
@@ -505,6 +496,7 @@ private fun ArchiveBookRow(
             "${b.readableChapters} 章".takeIf { b.readableChapters > 0 },
         ).joinToString(" · "),
         coverPath = b.coverUri,
+        progress = LocalShelfProgress.current[b.bookPath] ?: 0f,
         onClick = onOpen,
         bookMenu = { menuOpen ->
             EbookMenu(

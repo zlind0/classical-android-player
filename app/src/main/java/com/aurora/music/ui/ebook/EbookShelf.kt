@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -41,21 +42,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import com.aurora.music.AuroraApplication
 import com.aurora.music.R
 import com.aurora.music.data.ebook.EbookBook
 import com.aurora.music.ui.components.Ios5RemoteStatusIcon
 import com.aurora.music.ui.components.LocalRemoteAvailable
-import com.aurora.music.ui.ios5.Ios5Colors
 
 private const val coverScale = .7f
 private val titleRail = 28.dp
-private val pitch = 180.dp
+private val pitch = 188.dp
 private val minSlot = 106.dp
 private const val shelfType = "ebook-shelf"
+private const val shelfHeaderType = "ebook-shelf-header"
 
 // One 480 × 212 bay rendered at 3x from desktop-app/src-tauri/web/player.css.
 // Stretch the back separately so the side returns still meet the deck at --side.
@@ -63,21 +66,27 @@ internal class ShelfLayout(width: Dp) {
     val side = (width * .026f).coerceIn(18.dp, 42.dp)
     val columns = ((width - side * 2) / minSlot).toInt().coerceAtLeast(1)
 
+    // The top board and the book labels share the bevelled front of the deck.
+    private val ImageBitmap.railTop get() = height * 197 / 212
+
+    private fun DrawScope.drawRail(bay: ImageBitmap, y: Int, height: Int) {
+        drawImage(
+            bay, IntOffset(0, bay.railTop), IntSize(bay.width, bay.height - bay.railTop),
+            IntOffset(0, y), IntSize(size.width.toInt(), height),
+        )
+    }
+
     private fun DrawScope.drawBay(bay: ImageBitmap, y: Int) {
-        // Use the bevelled front edge of the same wood texture for the title rail.
         val w = size.width.toInt()
         val railHeight = titleRail.roundToPx()
-        val railTop = bay.height * 197 / 212
-        drawImage(
-            bay, IntOffset(0, railTop), IntSize(bay.width, bay.height - railTop),
-            IntOffset(0, y), IntSize(w, railHeight),
-        )
+        val bayHeight = pitch.roundToPx() - railHeight
+        drawRail(bay, y + bayHeight, railHeight)
         val edge = side.roundToPx().coerceAtMost(w / 2)
         val srcEdge = bay.width * 18 / 480
         fun slice(src: Int, srcWidth: Int, dst: Int, dstWidth: Int) {
             if (dstWidth > 0) drawImage(
-                bay, IntOffset(src, 0), IntSize(srcWidth, bay.height),
-                IntOffset(dst, y + railHeight), IntSize(dstWidth, pitch.roundToPx() - railHeight),
+                bay, IntOffset(src, 0), IntSize(srcWidth, bay.railTop),
+                IntOffset(dst, y), IntSize(dstWidth, bayHeight),
             )
         }
         slice(0, srcEdge, 0, edge)
@@ -92,7 +101,10 @@ internal class ShelfLayout(width: Dp) {
         if (state != null) {
             val info = state.layoutInfo
             for (item in info.visibleItemsInfo) {
-                if (item.contentType == shelfType) drawBay(bay, item.offset)
+                when (item.contentType) {
+                    shelfHeaderType -> drawRail(bay, item.offset, item.size)
+                    shelfType -> drawBay(bay, item.offset)
+                }
             }
             val last = info.visibleItemsInfo.lastOrNull() ?: return@drawBehind
             if (last.index != info.totalItemsCount - 1 || last.contentType != shelfType) return@drawBehind
@@ -106,6 +118,16 @@ internal class ShelfLayout(width: Dp) {
 }
 
 @Composable
+private fun railTextStyle(fontSize: TextUnit) = TextStyle(
+    color = Color(0xff603112),
+    fontWeight = FontWeight.Bold,
+    fontSize = fontSize,
+    shadow = Shadow(Color(0xe6fff0c9), Offset(0f, with(LocalDensity.current) { 1.dp.toPx() }), 1f),
+)
+
+internal val LocalShelfProgress = compositionLocalOf<Map<String, Float>> { emptyMap() }
+
+@Composable
 internal fun ShelfColumn(
     modifier: Modifier = Modifier,
     state: LazyListState = rememberLazyListState(),
@@ -115,11 +137,15 @@ internal fun ShelfColumn(
     BoxWithConstraints(modifier) {
         val shelf = ShelfLayout(maxWidth)
         val bay = ImageBitmap.imageResource(R.drawable.ebook_shelf)
-        LazyColumn(
-            modifier = with(shelf) { Modifier.fillMaxSize().cabinet(bay, state) },
-            state = state,
-            contentPadding = contentPadding,
-        ) { content(shelf) }
+        val store = (LocalContext.current.applicationContext as AuroraApplication).container.ebookStore
+        val progress by store.shelfProgress.collectAsStateWithLifecycle(initialValue = emptyMap())
+        CompositionLocalProvider(LocalShelfProgress provides progress) {
+            LazyColumn(
+                modifier = with(shelf) { Modifier.fillMaxSize().cabinet(bay, state) },
+                state = state,
+                contentPadding = contentPadding,
+            ) { content(shelf) }
+        }
     }
 }
 
@@ -141,9 +167,22 @@ internal fun EmptyShelf(message: String) {
 internal fun <T> LazyListScope.shelfRows(
     shelf: ShelfLayout,
     books: List<T>,
+    title: String,
     key: (T) -> String,
     book: @Composable (T) -> Unit,
 ) {
+    if (books.isEmpty()) return
+    item(contentType = shelfHeaderType) {
+        Box(
+            Modifier.fillMaxWidth().heightIn(min = 32.dp).padding(horizontal = shelf.side, vertical = 4.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                title, Modifier.semantics { heading() }, style = railTextStyle(16.sp),
+                textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
     val columns = shelf.columns
     items(
         count = (books.size + columns - 1) / columns,
@@ -247,7 +286,7 @@ private fun BookCover(title: String, author: String, path: String, checked: Bool
             dstSize = IntSize(size.width.toInt() + dx * 2, size.height.toInt() + dy * 2),
         )
     }.clip(shape).clearAndSetSemantics {}
-        .border(if (checked) 3.dp else .5.dp, if (checked) Color(0xff2686ed) else Color(0x55291403), shape)
+        .border(if (checked) 3.dp else .5.dp, if (checked) Color(0xfff1e9d9) else Color(0x55291403), shape)
         .drawWithCache {
             val spine = Brush.horizontalGradient(
                 0f to Color(0x44000000), .02f to Color(0x33ffffff),
@@ -282,7 +321,7 @@ internal fun LocalShelfBook(
         title = shelfTitle(book.title, book.path),
         author = book.author,
         coverPath = book.coverPath,
-        progress = book.progressPct,
+        progress = LocalShelfProgress.current[book.path] ?: 0f,
         pinned = recent && book.isPinned,
         checked = checked,
         onClick = { onOpenBook(book.path) },
@@ -326,7 +365,7 @@ internal fun ShelfBook(
             },
     ) {
         Box(
-            Modifier.fillMaxWidth().height(titleRail).padding(horizontal = 5.dp),
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(titleRail).padding(horizontal = 5.dp),
             contentAlignment = Alignment.Center,
         ) {
             // The pale lower edge makes the dark lettering look cut into the wood.
@@ -335,15 +374,10 @@ internal fun ShelfBook(
                 modifier = Modifier.clearAndSetSemantics {},
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                style = TextStyle(
-                    color = Color(0xff603112),
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
-                    shadow = Shadow(Color(0xe6fff0c9), Offset(0f, with(LocalDensity.current) { 1.dp.toPx() }), 1f),
-                ),
+                style = railTextStyle(13.sp),
             )
         }
-        Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp).offset(y = -lift)) {
+        Box(Modifier.align(Alignment.BottomCenter).padding(bottom = titleRail + 18.dp).offset(y = -lift)) {
             // Keep artwork, generated typography, spine and shadows at the same scale.
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density * coverScale, density.fontScale)) {
@@ -351,16 +385,27 @@ internal fun ShelfBook(
             }
         }
         Row(
-            Modifier.align(Alignment.TopCenter).padding(top = titleRail).height(21.dp),
+            Modifier.align(Alignment.TopCenter).padding(top = 2.dp).height(20.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            if (checked != null) Checkbox(checked, onCheckedChange = null)
-            if (remote) Ios5RemoteStatusIcon()
-            if (pinned) Icon(Icons.Filled.PushPin, "已置顶", Modifier.size(16.dp), tint = Ios5Colors.IosBlue)
-            if (progress > 0f) Text(
-                "已读 ${(progress * 100).toInt()}%", color = Color.White, fontSize = 10.sp, maxLines = 1,
+            if (checked != null) Checkbox(
+                checked, onCheckedChange = null,
+                colors = CheckboxDefaults.colors(checkedColor = Color(0xff57443a), uncheckedColor = Color(0xfff1e9d9)),
             )
+            if (remote) Ios5RemoteStatusIcon()
+            if (pinned) Icon(Icons.Filled.PushPin, "已置顶", Modifier.size(16.dp), tint = Color(0xfff1e9d9))
+        }
+        if (progress > 0f) {
+            val fraction = progress.coerceAtMost(1f)
+            Box(
+                Modifier.align(Alignment.BottomCenter).padding(bottom = titleRail + 6.dp)
+                    .size(76.dp, 5.dp).clip(RoundedCornerShape(50))
+                    .background(Color(0xff57443a))
+                    .semantics { progressBarRangeInfo = ProgressBarRangeInfo(fraction, 0f..1f) },
+            ) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(Color(0xfff1e9d9)))
+            }
         }
         bookMenu?.invoke(menu)
     }

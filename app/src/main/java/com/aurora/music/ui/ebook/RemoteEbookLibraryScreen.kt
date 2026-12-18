@@ -1,7 +1,6 @@
 package com.aurora.music.ui.ebook
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -49,14 +48,13 @@ import com.aurora.music.ui.components.LocalRemoteRelay
 import com.aurora.music.ui.components.RemoteDownloadSwipeRow
 import com.aurora.music.ui.ios5.Ios5Cell
 import com.aurora.music.ui.ios5.Ios5CollapsibleSectionTitle
-import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5Empty
 import com.aurora.music.ui.ios5.Ios5GlossButton
 import com.aurora.music.ui.ios5.Ios5NavBar
 import com.aurora.music.ui.ios5.Ios5RandomCollectionTrailing
 import com.aurora.music.ui.ios5.Ios5SearchBar
-import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.Ios5SmallButton
+import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.ios5Rows
 import java.io.File
 import java.text.SimpleDateFormat
@@ -166,7 +164,7 @@ fun RemoteEbookLibraryScreen(
     BackHandler(enabled = historyBatch != null) { openedHistoryAt = 0L }
 
     val libTitle = title.ifBlank { root?.displayName ?: "电子书" }
-    Column(Modifier.fillMaxSize()) {
+    EbookLibraryPage {
         Ios5NavBar(
             title = when {
                 historyBatch != null -> "历史随机 · ${randomTimeLabel(historyBatch.createdAt)}"
@@ -181,7 +179,7 @@ fun RemoteEbookLibraryScreen(
             (!root.fastScan && !lib.online && !allowOffline && !lib.hasDownloads)
         ) {
             EmptyShelf("这台设备的资料库暂时不可用")
-            return@Column
+            return@EbookLibraryPage
         }
         val online = lib.online
         val currentDir = when {
@@ -324,12 +322,10 @@ fun RemoteEbookLibraryScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 16.dp),
             ) { shelf ->
-                item {
-                    Ios5SectionTitle(
-                        "${randomTimeLabel(historyBatch.createdAt)} · ${if (online) historyBooks.size else historyBatch.paths.size} 本",
-                    )
-                }
+                val count = if (online) historyBooks.size else historyBatch.paths.size
+                val section = "${randomTimeLabel(historyBatch.createdAt)} · $count 本"
                 if (historyBooks.isEmpty()) {
+                    item { Ios5SectionTitle(section) }
                     item {
                         Ios5Empty(
                             if (!online) "设备离线，无法查看这一批书"
@@ -338,7 +334,7 @@ fun RemoteEbookLibraryScreen(
                     }
                 } else {
                     val batchKey = historyBatch.createdAt
-                    shelfRows(shelf, historyBooks, key = { it.key }) { b ->
+                    shelfRows(shelf, historyBooks, section, key = { it.key }) { b ->
                         BookRow(
                             book = b,
                             lib = lib,
@@ -355,7 +351,7 @@ fun RemoteEbookLibraryScreen(
                     }
                 }
             }
-            return@Column
+            return@EbookLibraryPage
         }
 
         if (randomMode && online) {
@@ -487,7 +483,7 @@ fun RemoteEbookLibraryScreen(
                                         Icon(
                                             Icons.Filled.Folder,
                                             null,
-                                            tint = Ios5Colors.IosBlue,
+                                            tint = shelfTint.accent,
                                             modifier = Modifier.size(40.dp),
                                         )
                                     }
@@ -528,8 +524,7 @@ fun RemoteEbookLibraryScreen(
                             }
                         }
                     }
-                    item { Ios5SectionTitle(section) }
-                    shelfRows(shelf, displayBooks, key = { it.key }) { b ->
+                    shelfRows(shelf, displayBooks, section, key = { it.key }) { b ->
                         BookRow(
                             book = b,
                             lib = lib,
@@ -555,9 +550,9 @@ fun RemoteEbookLibraryScreen(
                 }
 
                 if (showRandom && randomRecentBooks.isNotEmpty()) {
-                    item { Ios5SectionTitle("最近阅读（${randomRecentBooks.size}）") }
-                    shelfRows(shelf, randomRecentBooks, key = { "recent:${it.key}" }) { b ->
+                    shelfRows(shelf, randomRecentBooks, "最近阅读（${randomRecentBooks.size}）", key = { "recent:${it.key}" }) { b ->
                         BookRow(
+                            recent = true,
                             book = b,
                             lib = lib,
                             root = root,
@@ -610,7 +605,7 @@ fun RemoteEbookLibraryScreen(
                                     when {
                                         allDone -> Text(
                                             "已全部缓存",
-                                            color = Ios5Colors.IosBlue,
+                                            color = shelfTint.accent,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold,
                                         )
@@ -626,7 +621,7 @@ fun RemoteEbookLibraryScreen(
                                         )
                                         anyDownloading -> Text(
                                             "下载中",
-                                            color = Ios5Colors.IosBlue,
+                                            color = shelfTint.accent,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold,
                                         )
@@ -675,7 +670,7 @@ private fun RandomControls(
     ) {
         Text(
             "每次 $count 本",
-            color = Ios5Colors.TextSecondary,
+            color = shelfTint.secondary,
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
         )
@@ -736,6 +731,7 @@ private fun BookRow(
     root: RemoteEbookRootWire,
     wire: RemoteEbookWire?,
     randomMode: Boolean,
+    recent: Boolean = false,
     savedKey: String,
     onOpen: () -> Unit,
     onSave: () -> Unit,
@@ -748,6 +744,9 @@ private fun BookRow(
     val openProgress by container.remoteLibrary.openProgress.collectAsStateWithLifecycle()
     val bookOpenKey = container.remoteLibrary.ebookOpenKey(book.deviceId, book.remotePath)
     val bookOpen = openProgress[bookOpenKey]
+    val readingPath = remember(book) {
+        book.localPath.ifBlank { container.remoteLibrary.ebookCacheFile(book).absolutePath }
+    }
     val cover: @Composable () -> Unit = {
         CompositionLocalProvider(LocalRemoteOpenProgress provides bookOpen) {
             ShelfBook(
@@ -755,11 +754,13 @@ private fun BookRow(
                 author = book.author,
                 coverPath = book.coverUrl,
                 remote = true,
+                progress = LocalShelfProgress.current[readingPath] ?: 0f,
                 onClick = onOpen,
                 bookMenu = { menuOpen ->
                     EbookMenu(
                         menuOpen,
-                        path = book.localPath.ifBlank { book.remotePath },
+                        path = readingPath,
+                        randomRecentRoot = if (recent) root.key else null,
                         onOpenExport = onOpenExport,
                         onMessage = onMessage,
                         remoteEntry = book,
@@ -922,7 +923,7 @@ private fun RemoteArchiveShardRow(
             when {
                 cached -> Text(
                     "已缓存",
-                    color = Ios5Colors.IosBlue,
+                    color = shelfTint.accent,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                 )

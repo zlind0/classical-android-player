@@ -1,7 +1,6 @@
 package com.aurora.music.ui.ebook
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,14 +31,13 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aurora.music.AuroraApplication
 import com.aurora.music.data.ebook.EbookBook
-import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5GlossButton
 import com.aurora.music.ui.ios5.Ios5Loading
 import com.aurora.music.ui.ios5.Ios5NavBar
 import com.aurora.music.ui.ios5.Ios5RandomCollectionTrailing
 import com.aurora.music.ui.ios5.Ios5SearchBar
-import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.ScaledListText
+import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.ios5Rows
 import java.io.File
 import kotlinx.coroutines.launch
@@ -92,7 +90,7 @@ fun EbookLibraryScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
+    EbookLibraryPage {
         Ios5NavBar(
             title = title,
             onBack = { if (searching) searching = false else onBack() },
@@ -120,8 +118,7 @@ fun EbookLibraryScreen(
                     modifier = Modifier.fillMaxSize().weight(1f),
                     contentPadding = PaddingValues(bottom = 16.dp),
                 ) { shelf ->
-                    item { Ios5SectionTitle("共 ${shelfFiltered.size} 本") }
-                    shelfRows(shelf, shelfFiltered, key = { it.path }) { b ->
+                    shelfRows(shelf, shelfFiltered, "共 ${shelfFiltered.size} 本", key = { it.path }) { b ->
                         val checked = b.path in selected
                         LocalShelfBook(
                             b,
@@ -193,8 +190,7 @@ fun EbookLibraryScreen(
                             }
                         }
                         if (showBooks.isNotEmpty()) {
-                            item { Ios5SectionTitle("电子书（${showBooks.size}）") }
-                            shelfRows(shelf, showBooks, key = { it.path }) { b ->
+                            shelfRows(shelf, showBooks, "电子书（${showBooks.size}）", key = { it.path }) { b ->
                                 LocalShelfBook(b, onOpenBook, onOpenExport, onMessage)
                             }
                         }
@@ -212,10 +208,10 @@ private fun FolderRow(name: String, count: Int, onClick: () -> Unit, onRandom: (
             Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(Icons.Filled.Folder, null, tint = Ios5Colors.IosBlue, modifier = Modifier.size(40.dp))
+            Icon(Icons.Filled.Folder, null, tint = shelfTint.accent, modifier = Modifier.size(40.dp))
             Spacer(Modifier.width(10.dp))
             Text(
-                name, color = Ios5Colors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                name, color = shelfTint.primary, fontSize = 16.sp, fontWeight = FontWeight.Bold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             )
             Ios5RandomCollectionTrailing(count = count, onClick = onRandom)
@@ -249,7 +245,7 @@ fun EbookSearchScreen(
         }.take(100)
     }
     val listState = com.aurora.music.ui.rememberPersistentLazyListState("ebook_search")
-    Column(Modifier.fillMaxSize()) {
+    EbookLibraryPage {
         Ios5NavBar(title = "搜索电子书", onBack = onBack)
         Ios5SearchBar(
             value = query,
@@ -266,8 +262,7 @@ fun EbookSearchScreen(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 16.dp),
             ) { shelf ->
-                item { Ios5SectionTitle("找到 ${results.size} 本") }
-                shelfRows(shelf, results, key = { it.path }) { b ->
+                shelfRows(shelf, results, "找到 ${results.size} 本", key = { it.path }) { b ->
                     LocalShelfBook(b, onOpenBook, onOpenExport, onMessage)
                 }
             }

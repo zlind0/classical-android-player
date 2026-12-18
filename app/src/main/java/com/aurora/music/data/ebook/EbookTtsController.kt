@@ -235,6 +235,12 @@ class EbookTtsController(context: Context) {
         positionIdx = -1
     }
 
+    /** 阅读页重建时会优先使用内存中较新的位置，删除记录时也要清掉它。 */
+    fun forgetReadingPosition(path: String) {
+        if (bookPath == path) resetBook()
+        if (lastProgress?.path == path) lastProgress = null
+    }
+
     /**
      * 清空当前书目（随机阅读退出时用）：停播并丢掉建表/书名，
      * 让通知栏回退到本地最近阅读，而不是继续挂着远程随机书。

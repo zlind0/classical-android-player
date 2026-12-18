@@ -1,6 +1,5 @@
 package com.aurora.music.ui.tabs
 
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,12 +21,13 @@ import com.aurora.music.AuroraApplication
 import com.aurora.music.data.cast.RemoteDownloadKind
 import com.aurora.music.data.ebook.EBOOK_SHELF_ROOT_ID
 import com.aurora.music.ui.components.RemoteDownloadSwipeRow
+import com.aurora.music.ui.ebook.EbookLibraryPage
+import com.aurora.music.ui.ebook.shelfTint
 import com.aurora.music.ui.ebook.LocalShelfBook
 import com.aurora.music.ui.ebook.ShelfColumn
 import com.aurora.music.ui.ebook.shelfRows
 import com.aurora.music.ui.ios5.Ios5Cell
 import com.aurora.music.ui.ios5.Ios5CellDivider
-import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5Empty
 import com.aurora.music.ui.ios5.Ios5Group
 import com.aurora.music.ui.ios5.Ios5NavBar
@@ -66,7 +66,7 @@ fun EbooksTab(
     val archiveGroups = container.ebookArchives.groups.collectAsStateWithLifecycle()
     val enabledRoots = roots.value.filter { it.enabled }.sortedBy { it.displayName.lowercase() }
 
-    Column(Modifier.fillMaxSize()) {
+    EbookLibraryPage {
         Ios5NavBar(title = "电子书", onSearch = onOpenSearch, showTranslate = false)
         ShelfColumn(
             state = com.aurora.music.ui.rememberPersistentLazyListState("tab:ebooks"),
@@ -80,8 +80,7 @@ fun EbooksTab(
                 recentLimit.value,
             )
             if (displayRecents.isNotEmpty()) {
-                item { Ios5SectionTitle("最近阅读") }
-                shelfRows(shelf, displayRecents, key = { it.path }) { b ->
+                shelfRows(shelf, displayRecents, "最近阅读", key = { it.path }) { b ->
                     LocalShelfBook(b, onOpenBook, onOpenExport, onMessage, recent = true)
                 }
             }
@@ -94,7 +93,7 @@ fun EbooksTab(
                         showChevron = false,
                         onClick = onOpenShelf,
                         leading = {
-                            Icon(Icons.Filled.Book, null, tint = Ios5Colors.IosBlue, modifier = Modifier.size(40.dp))
+                            Icon(Icons.Filled.Book, null, tint = shelfTint.accent, modifier = Modifier.size(40.dp))
                         },
                         trailing = {
                             Ios5RandomCollectionTrailing(
@@ -111,7 +110,7 @@ fun EbooksTab(
                             showChevron = false,
                             onClick = { onOpenRoot(r.id, r.rootPath, r.displayName) },
                             leading = {
-                                Icon(Icons.Filled.Folder, null, tint = Ios5Colors.IosBlue, modifier = Modifier.size(40.dp))
+                                Icon(Icons.Filled.Folder, null, tint = shelfTint.accent, modifier = Modifier.size(40.dp))
                             },
                             trailing = {
                                 Ios5RandomCollectionTrailing(
@@ -129,7 +128,7 @@ fun EbooksTab(
                             showChevron = false,
                             onClick = { onOpenArchiveGroup(g.groupId, g.libraryName) },
                             leading = {
-                                Icon(Icons.Filled.Book, null, tint = Ios5Colors.IosBlue, modifier = Modifier.size(40.dp))
+                                Icon(Icons.Filled.Book, null, tint = shelfTint.accent, modifier = Modifier.size(40.dp))
                             },
                             trailing = {
                                 Ios5RandomCollectionTrailing(
@@ -182,7 +181,7 @@ fun EbooksTab(
                                     Icon(
                                         if (r.shelf) Icons.Filled.Book else Icons.Filled.Folder,
                                         null,
-                                        tint = Ios5Colors.IosBlue,
+                                        tint = shelfTint.accent,
                                         modifier = Modifier.size(40.dp),
                                     )
                                 }

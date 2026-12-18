@@ -1939,13 +1939,14 @@ fun Ios5App() {
                                 0f to Color(0xFF3D434C),
                                 1f to Color(0xFF14161B),
                             ),
-                        ).padding(top = statusTop, end = navEnd),
+                        ).padding(top = statusTop).navBarTexture(topSpec?.tint).padding(end = navEnd),
                     ) {
                         Row(Modifier.fillMaxWidth().height((46f * metaScale).dp)) {
                             Box(Modifier.weight(1f).fillMaxHeight()) {
                                 val curTitle = topSpec?.title
                                     ?: ios5Tabs.firstOrNull { it.route == tabHighlight }?.label.orEmpty()
                                 val titleShadowY = with(LocalDensity.current) { -1.dp.toPx() }
+                                CompositionLocalProvider(LocalIos5Tint provides topSpec?.tint) {
                                 Ios5NavBarLayout(
                                     modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
                                     left = topSpec?.onBack?.let { back ->
@@ -2018,6 +2019,7 @@ fun Ios5App() {
                                         }
                                     }) else null,
                                 )
+                                }
                             }
                             NowPlayingTranslationScope {
                             Row(

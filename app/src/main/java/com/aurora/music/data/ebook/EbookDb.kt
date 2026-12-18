@@ -121,6 +121,8 @@ data class ArchiveShardRow(
     val enabled: Boolean = true,
 )
 
+data class ShelfProgress(val path: String, val progressPct: Float)
+
 @Dao
 interface EbookDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -181,6 +183,21 @@ interface EbookDao {
             "ORDER BY lastReadAt DESC LIMIT :limit",
     )
     suspend fun recentBooks(limit: Int): List<EbookRow>
+
+    @Query("SELECT path, progressPct FROM ebooks WHERE lastReadAt > 0 AND progressPct > 0")
+    fun observeShelfProgress(): kotlinx.coroutines.flow.Flow<List<ShelfProgress>>
+
+    @Query(
+        "UPDATE ebooks SET lastReadAt = 0, pinnedAt = 0, spineIndex = 0, pageIndex = 0, " +
+            "blockIndex = 0, charOffset = 0, progressPct = 0, anchorCode = '' WHERE path = :path",
+    )
+    suspend fun resetReadingPosition(path: String)
+
+    @Transaction
+    suspend fun clearReadingRecord(path: String) {
+        resetReadingPosition(path)
+        deleteHistoryOf(listOf(path))
+    }
 
     @Query("UPDATE ebooks SET pinnedAt = :at WHERE path = :path")
     suspend fun setPinned(path: String, at: Long)

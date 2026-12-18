@@ -1,5 +1,6 @@
 package com.aurora.music.ui.components
 
+import com.aurora.music.ui.ios5.LocalIos5Tint
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -33,6 +34,7 @@ private val CloudDark = Color(0xFF5E646A)
 fun Ios5WifiIcon(
     modifier: Modifier = Modifier,
 ) {
+    val tint = LocalIos5Tint.current
     Box(modifier.size(16.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(16.dp)) {
             val w = size.width
@@ -47,7 +49,7 @@ fun Ios5WifiIcon(
             fun filledBand(index: Int) {
                 val mid = (index - 0.5f) * band
                 drawArc(
-                    color = WifiInk,
+                    color = tint?.primary ?: WifiInk,
                     startAngle = 225f,
                     sweepAngle = 90f,
                     useCenter = false,
@@ -74,6 +76,7 @@ fun Ios5CloudIcon(
     completed: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val tint = LocalIos5Tint.current
     Box(modifier.size(16.dp), contentAlignment = Alignment.Center) {
         val target = when {
             completed -> 1f
@@ -93,11 +96,11 @@ fun Ios5CloudIcon(
             val path = cloudPath(size.width, size.height)
             val stroke = size.minDimension * 0.10f
             val style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            drawPath(path, CloudLight, style = style)
+            drawPath(path, tint?.divider ?: CloudLight, style = style)
             val p = animated.coerceIn(0f, 1f)
             if (p <= 0f) return@Canvas
             if (p >= 1f) {
-                drawPath(path, CloudDark, style = style)
+                drawPath(path, tint?.accent ?: CloudDark, style = style)
             } else {
                 val radius = size.minDimension
                 val cx = size.width / 2f
@@ -113,7 +116,7 @@ fun Ios5CloudIcon(
                     close()
                 }
                 clipPath(wedge) {
-                    drawPath(path, CloudDark, style = style)
+                    drawPath(path, tint?.accent ?: CloudDark, style = style)
                 }
             }
         }
