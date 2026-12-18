@@ -9,6 +9,17 @@
   <script src="/player.js" type="module"></script>
 </head>
 <body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <g id="grid-icon" fill="currentColor" stroke="none">
+        <rect x="2" y="2" width="9" height="9" rx="2.5"/>
+        <rect x="13" y="2" width="9" height="9" rx="2.5"/>
+        <rect x="2" y="13" width="9" height="9" rx="2.5"/>
+        <rect x="13" y="13" width="9" height="9" rx="2.5"/>
+      </g>
+      <path id="download-icon" d="M12 3v12m-5-5 5 5 5-5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4"/>
+    </defs>
+  </svg>
   <header class="player-chrome" data-tauri-drag-region="deep">
     <div id="window-controls" class="window-controls" role="group" aria-label="窗口控制" hidden>
       <button type="button" data-window-action="close" aria-label="关闭窗口" title="关闭窗口"><span aria-hidden="true">×</span></button>
@@ -126,7 +137,9 @@
     </aside>
     <main>
       <div class="library-bar">
-        <button id="browse-back" hidden>‹ 返回专辑</button>
+        <button id="browse-back" class="bar-tool" aria-label="返回专辑" title="返回专辑" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#grid-icon"/></svg>
+        </button>
         <label id="genre-label" hidden>流派<select id="genre"></select></label>
         <select id="audiobook-filter" aria-label="筛选有声书" hidden></select>
         <strong id="recent-reading" hidden>最近阅读</strong>
@@ -136,12 +149,16 @@
         </div>
         <div id="table-actions" hidden>
           <select id="add-to-playlist" aria-label="将勾选曲目加入歌单" disabled></select>
-          <button id="download-selected" disabled>下载</button>
+          <button id="download-selected" class="bar-tool" aria-label="下载所选曲目" title="下载所选曲目" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#download-icon"/></svg>
+          </button>
           <button id="remove-tracks" hidden disabled>移出歌单</button>
           <button id="restore-album-order" hidden>专辑顺序</button>
           <button id="column-settings" popovertarget="column-menu">列设置</button>
         </div>
-        <button id="refresh">刷新</button>
+        <button id="refresh" class="bar-tool" aria-label="刷新" title="刷新">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 4v6h-6M20.6 10a8.7 8.7 0 1 0-.6 5.5"/></svg>
+        </button>
         <div id="column-menu" popover aria-label="曲目表列设置"></div>
       </div>
       <div id="music-collection" class="collection" hidden>
@@ -163,35 +180,37 @@
       <div id="browse-collection" class="browse-collection" hidden></div>
       <section id="reader" hidden aria-label="图书阅读">
         <div class="library-bar">
-          <button id="shelf-back">‹ 书架</button>
+          <button id="shelf-back" class="bar-tool" aria-label="返回书架" title="返回书架">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#grid-icon"/></svg>
+          </button>
           <button id="contents" aria-haspopup="dialog">目录</button>
           <strong id="reading-title"></strong>
           <div class="pagination">
-            <button id="prev-page" class="reader-tool" aria-label="上一页" title="上一页">
+            <button id="prev-page" class="bar-tool" aria-label="上一页" title="上一页">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
             </button>
             <output id="page-count"></output>
-            <button id="next-page" class="reader-tool" aria-label="下一页" title="下一页">
+            <button id="next-page" class="bar-tool" aria-label="下一页" title="下一页">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>
             </button>
           </div>
           <div class="reader-tools" role="group" aria-label="正文字号">
-            <button id="font-down" class="reader-tool" aria-label="减小字号" title="减小字号">A−</button>
-            <button id="font-up" class="reader-tool" aria-label="增大字号" title="增大字号">A+</button>
+            <button id="font-down" class="bar-tool" aria-label="减小字号" title="减小字号">A−</button>
+            <button id="font-up" class="bar-tool" aria-label="增大字号" title="增大字号">A+</button>
           </div>
           <div class="toggle-group" role="group" aria-label="纸张颜色">
             <button data-paper="white">白</button><button data-paper="brown">棕</button><button data-paper="dark">深灰</button>
           </div>
           <div class="reader-tools">
-            <button id="read-aloud" class="reader-tool" aria-label="朗读本章" title="朗读本章" aria-pressed="false">
+            <button id="read-aloud" class="bar-tool" aria-label="朗读本章" title="朗读本章" aria-pressed="false">
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <circle cx="8" cy="8" r="3.5"/>
                 <path d="M1.5 20v-1a6.5 5 0 0 1 13 0v1M15.5 7a5 5 0 0 1 0 7M19 4a9.5 9.5 0 0 1 0 13"/>
               </svg>
             </button>
-            <a id="save-book" class="reader-tool" download aria-label="下载图书" title="下载图书">
+            <a id="save-book" hidden class="bar-tool" download aria-label="下载图书" title="下载图书">
               <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M12 3v12m-5-5 5 5 5-5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4"/>
+                <use href="#download-icon"/>
               </svg>
             </a>
           </div>

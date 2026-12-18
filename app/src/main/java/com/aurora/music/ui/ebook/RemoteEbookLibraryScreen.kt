@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
@@ -20,12 +19,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,8 +58,6 @@ import com.aurora.music.ui.ios5.Ios5SearchBar
 import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.Ios5SmallButton
 import com.aurora.music.ui.ios5.ios5Rows
-import com.aurora.music.ui.tabs.EbookRow
-import com.aurora.music.ui.tabs.authorAndProgress
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -185,7 +180,7 @@ fun RemoteEbookLibraryScreen(
         if (lib == null || root == null ||
             (!root.fastScan && !lib.online && !allowOffline && !lib.hasDownloads)
         ) {
-            Ios5Empty("这台设备的资料库暂时不可用")
+            EmptyShelf("这台设备的资料库暂时不可用")
             return@Column
         }
         val online = lib.online
@@ -324,11 +319,11 @@ fun RemoteEbookLibraryScreen(
             val historyListState = com.aurora.music.ui.rememberPersistentLazyListState(
                 "remote_ebook_history:$deviceId:$rootKey:${historyBatch.createdAt}",
             )
-            LazyColumn(
+            ShelfColumn(
                 state = historyListState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 16.dp),
-            ) {
+            ) { shelf ->
                 item {
                     Ios5SectionTitle(
                         "${randomTimeLabel(historyBatch.createdAt)} · ${if (online) historyBooks.size else historyBatch.paths.size} 本",
@@ -343,7 +338,7 @@ fun RemoteEbookLibraryScreen(
                     }
                 } else {
                     val batchKey = historyBatch.createdAt
-                    ios5Rows(historyBooks, key = { it.key }) { _, b ->
+                    shelfRows(shelf, historyBooks, key = { it.key }) { b ->
                         BookRow(
                             book = b,
                             lib = lib,
@@ -451,15 +446,15 @@ fun RemoteEbookLibraryScreen(
         }
 
         if (!randomMode && dirs.isEmpty() && books.isEmpty() && !hasArchivesBanner) {
-            Ios5Empty("这个文件夹是空的")
+            EmptyShelf("这个文件夹是空的")
         } else if (randomMode && online && poolBooks.isEmpty() && !hasArchivesBanner && !remoteRandomLoading) {
-            Ios5Empty("这个书库是空的")
+            EmptyShelf("这个书库是空的")
         } else {
-            LazyColumn(
+            ShelfColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 16.dp),
-            ) {
+            ) { shelf ->
                 if (randomMode && !online) {
                     item { Ios5Empty("设备离线：随机书库需要在线连接") }
                 }
@@ -534,7 +529,7 @@ fun RemoteEbookLibraryScreen(
                         }
                     }
                     item { Ios5SectionTitle(section) }
-                    ios5Rows(displayBooks, key = { it.key }) { _, b ->
+                    shelfRows(shelf, displayBooks, key = { it.key }) { b ->
                         BookRow(
                             book = b,
                             lib = lib,
@@ -561,7 +556,7 @@ fun RemoteEbookLibraryScreen(
 
                 if (showRandom && randomRecentBooks.isNotEmpty()) {
                     item { Ios5SectionTitle("最近阅读（${randomRecentBooks.size}）") }
-                    ios5Rows(randomRecentBooks, key = { "recent:${it.key}" }) { _, b ->
+                    shelfRows(shelf, randomRecentBooks, key = { "recent:${it.key}" }) { b ->
                         BookRow(
                             book = b,
                             lib = lib,
@@ -753,6 +748,26 @@ private fun BookRow(
     val openProgress by container.remoteLibrary.openProgress.collectAsStateWithLifecycle()
     val bookOpenKey = container.remoteLibrary.ebookOpenKey(book.deviceId, book.remotePath)
     val bookOpen = openProgress[bookOpenKey]
+    val cover: @Composable () -> Unit = {
+        CompositionLocalProvider(LocalRemoteOpenProgress provides bookOpen) {
+            ShelfBook(
+                title = shelfTitle(book.title, book.remotePath),
+                author = book.author,
+                coverPath = book.coverUrl,
+                remote = true,
+                onClick = onOpen,
+                bookMenu = { menuOpen ->
+                    EbookMenu(
+                        menuOpen,
+                        path = book.localPath.ifBlank { book.remotePath },
+                        onOpenExport = onOpenExport,
+                        onMessage = onMessage,
+                        remoteEntry = book,
+                    )
+                },
+            )
+        }
+    }
     if (randomMode) {
         val savedPath = randomSessionSaved[savedKey]
         val saving = randomSessionSaving[savedKey] == true
@@ -769,36 +784,20 @@ private fun BookRow(
             LocalRemoteRelay provides lib.relay,
         ) {
             Ios5SwipeRow(
+                transparent = true,
                 state = state,
                 onDownload = onSave,
                 onDelete = onDelete,
                 allowDownload = lib.online,
                 downloadLabel = "存书架",
             ) {
-                CompositionLocalProvider(LocalRemoteOpenProgress provides bookOpen) {
-                    EbookRow(
-                        title = book.displayTitle,
-                        subtitle = authorAndProgress(book.author, 0f),
-                        coverPath = book.coverUrl,
-                        accentKey = book.key,
-                        remote = true,
-                        onClick = onOpen,
-                        trailing = { menuOpen ->
-                            EbookMoreButton(
-                                menuOpen,
-                                path = book.localPath.ifBlank { book.remotePath },
-                                onOpenExport = onOpenExport,
-                                onMessage = onMessage,
-                                remoteEntry = book,
-                            )
-                        },
-                    )
-                }
+                cover()
             }
         }
         return
     }
     RemoteDownloadSwipeRow(
+        transparent = true,
         kind = RemoteDownloadKind.EBOOK,
         deviceId = book.deviceId,
         remoteKey = book.remotePath,
@@ -813,25 +812,7 @@ private fun BookRow(
             }
         },
     ) {
-        CompositionLocalProvider(LocalRemoteOpenProgress provides bookOpen) {
-            EbookRow(
-                title = book.displayTitle,
-                subtitle = authorAndProgress(book.author, 0f),
-                coverPath = book.coverUrl,
-                accentKey = book.key,
-                remote = true,
-                onClick = onOpen,
-                trailing = { menuOpen ->
-                    EbookMoreButton(
-                        menuOpen,
-                        path = book.localPath.ifBlank { book.remotePath },
-                        onOpenExport = onOpenExport,
-                        onMessage = onMessage,
-                        remoteEntry = book,
-                    )
-                },
-            )
-        }
+        cover()
     }
 }
 

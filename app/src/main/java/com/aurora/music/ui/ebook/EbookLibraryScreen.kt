@@ -11,26 +11,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -39,11 +32,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aurora.music.AuroraApplication
 import com.aurora.music.data.ebook.EbookBook
-import com.aurora.music.ui.ios5.Ios5CellDivider
 import com.aurora.music.ui.ios5.Ios5Colors
-import com.aurora.music.ui.ios5.Ios5Empty
 import com.aurora.music.ui.ios5.Ios5GlossButton
-import com.aurora.music.ui.ios5.Ios5Group
 import com.aurora.music.ui.ios5.Ios5Loading
 import com.aurora.music.ui.ios5.Ios5NavBar
 import com.aurora.music.ui.ios5.Ios5RandomCollectionTrailing
@@ -51,8 +41,6 @@ import com.aurora.music.ui.ios5.Ios5SearchBar
 import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.ScaledListText
 import com.aurora.music.ui.ios5.ios5Rows
-import com.aurora.music.ui.tabs.EbookRow
-import com.aurora.music.ui.tabs.authorAndProgress
 import java.io.File
 import kotlinx.coroutines.launch
 
@@ -125,37 +113,25 @@ fun EbookLibraryScreen(
         }
         if (isShelf) {
             if (shelfFiltered.isEmpty()) {
-                Ios5Empty(if (query.isBlank()) "默认书架是空的\n用其他应用打开 epub/mobi/azw3 就会存到这里" else "没有匹配的书")
+                EmptyShelf(if (query.isBlank()) "默认书架是空的\n用其他应用打开 epub/mobi/azw3 就会存到这里" else "没有匹配的书")
             } else {
-                LazyColumn(
+                ShelfColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize().weight(1f),
                     contentPadding = PaddingValues(bottom = 16.dp),
-                ) {
+                ) { shelf ->
                     item { Ios5SectionTitle("共 ${shelfFiltered.size} 本") }
-                    ios5Rows(shelfFiltered, key = { it.path }) { _, b ->
-                        val sel = b.path in selected
-                        if (editing) {
-                            EbookCheckRow(
-                                checked = sel,
-                                title = b.displayTitle,
-                                subtitle = authorAndProgress(b.author, b.progressPct),
-                                coverPath = b.coverPath,
-                                accentKey = b.path,
-                                onClick = {
-                                    selected = if (sel) selected - b.path else selected + b.path
-                                },
-                            )
-                        } else {
-                            EbookRow(
-                                title = b.displayTitle,
-                                subtitle = authorAndProgress(b.author, b.progressPct),
-                                coverPath = b.coverPath,
-                                accentKey = b.path,
-                                onClick = { onOpenBook(b.path) },
-                                trailing = { menuOpen -> EbookMoreButton(menuOpen, b.path, onOpenExport, onMessage) },
-                            )
-                        }
+                    shelfRows(shelf, shelfFiltered, key = { it.path }) { b ->
+                        val checked = b.path in selected
+                        LocalShelfBook(
+                            b,
+                            onOpenBook = if (!editing) onOpenBook else { path ->
+                                selected = if (checked) selected - path else selected + path
+                            },
+                            onOpenExport = onOpenExport,
+                            onMessage = onMessage,
+                            checked = if (editing) checked else null,
+                        )
                     }
                     if (editing) {
                         item {
@@ -198,13 +174,13 @@ fun EbookLibraryScreen(
                     }
                 }
                 if (showDirs.isEmpty() && showBooks.isEmpty()) {
-                    Ios5Empty("这个文件夹是空的")
+                    EmptyShelf("这个文件夹是空的")
                 } else {
-                    LazyColumn(
+                    ShelfColumn(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = 16.dp),
-                    ) {
+                    ) { shelf ->
                         if (showDirs.isNotEmpty()) {
                             item { Ios5SectionTitle("文件夹") }
                             ios5Rows(showDirs, key = { it.absolutePath }) { _, d ->
@@ -218,15 +194,8 @@ fun EbookLibraryScreen(
                         }
                         if (showBooks.isNotEmpty()) {
                             item { Ios5SectionTitle("电子书（${showBooks.size}）") }
-                            ios5Rows(showBooks, key = { it.path }) { _, b ->
-                                EbookRow(
-                                    title = b.displayTitle,
-                                    subtitle = authorAndProgress(b.author, b.progressPct),
-                                    coverPath = b.coverPath,
-                                    accentKey = b.path,
-                                    onClick = { onOpenBook(b.path) },
-                                    trailing = { menuOpen -> EbookMoreButton(menuOpen, b.path, onOpenExport, onMessage) },
-                                )
+                            shelfRows(shelf, showBooks, key = { it.path }) { b ->
+                                LocalShelfBook(b, onOpenBook, onOpenExport, onMessage)
                             }
                         }
                     }
@@ -251,30 +220,6 @@ private fun FolderRow(name: String, count: Int, onClick: () -> Unit, onRandom: (
             )
             Ios5RandomCollectionTrailing(count = count, onClick = onRandom)
         }
-    }
-}
-
-@Composable
-private fun EbookCheckRow(
-    checked: Boolean,
-    title: String,
-    subtitle: String,
-    coverPath: String,
-    accentKey: String,
-    onClick: () -> Unit,
-) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ScaledListText {
-            Text(
-                if (checked) "☑" else "☐",
-                color = if (checked) Ios5Colors.IosBlue else Ios5Colors.TextSecondary,
-                fontSize = 22.sp, modifier = Modifier.padding(end = 8.dp),
-            )
-        }
-        EbookRow(title = title, subtitle = subtitle, coverPath = coverPath, accentKey = accentKey, onClick = onClick)
     }
 }
 
@@ -312,30 +257,18 @@ fun EbookSearchScreen(
             placeholder = "书名 / 作者",
         )
         if (query.isBlank()) {
-            Ios5Empty("输入书名或作者搜索")
+            EmptyShelf("输入书名或作者搜索")
         } else if (results.isEmpty()) {
-            Ios5Empty("没有找到匹配的书")
+            EmptyShelf("没有找到匹配的书")
         } else {
-            LazyColumn(
+            ShelfColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 16.dp),
-            ) {
+            ) { shelf ->
                 item { Ios5SectionTitle("找到 ${results.size} 本") }
-                item {
-                    Ios5Group(Modifier.padding(horizontal = 12.dp)) {
-                        results.forEachIndexed { i, b ->
-                            if (i > 0) Ios5CellDivider()
-                            EbookRow(
-                                title = b.displayTitle,
-                                subtitle = authorAndProgress(b.author, b.progressPct),
-                                coverPath = b.coverPath,
-                                accentKey = b.path,
-                                onClick = { onOpenBook(b.path) },
-                                trailing = { menuOpen -> EbookMoreButton(menuOpen, b.path, onOpenExport, onMessage) },
-                            )
-                        }
-                    }
+                shelfRows(shelf, results, key = { it.path }) { b ->
+                    LocalShelfBook(b, onOpenBook, onOpenExport, onMessage)
                 }
             }
         }

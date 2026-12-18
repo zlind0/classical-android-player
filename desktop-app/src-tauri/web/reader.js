@@ -416,6 +416,8 @@ export function closeReader() {
   request.abort();
   clearPage();
   publication = null;
+  byId("save-book").hidden = true;
+  byId("save-book").removeAttribute("href");
   reader.hidden = true;
   bar.hidden = false;
   byId("book-collection").hidden = false;
@@ -434,15 +436,15 @@ export async function openReader(title, path, url, options) {
   closeReader();
   onProgress = options.onProgress;
   onClose = options.onClose;
-  byId("shelf-back").textContent = "‹ " + options.back;
+  const back = byId("shelf-back");
+  back.title = "返回" + options.back;
+  back.setAttribute("aria-label", back.title);
   origin = document.activeElement;
   request = new AbortController();
   const { signal } = request;
   bar.hidden = byId("book-collection").hidden = true;
   reader.hidden = false;
   byId("reading-title").textContent = title;
-  byId("save-book").href = url;
-  byId("save-book").download = path.split(/[\\/]/).at(-1);
   contents.disabled = speak.disabled = previous.disabled = nextPage.disabled = true;
   article.textContent = "正在打开图书…";
   try {
@@ -464,6 +466,9 @@ export async function openReader(title, path, url, options) {
     const saved = options.point;
     if (saved && saved.chapter < spine.length) show(saved.chapter, saved.anchor, saved.end, saved);
     else show(0);
+    byId("save-book").href = url;
+    byId("save-book").download = path.split(/[\\/]/).at(-1);
+    byId("save-book").hidden = false;
   } catch (error) {
     if (!signal.aborted) {
       publication = null;

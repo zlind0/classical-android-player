@@ -1,6 +1,5 @@
 package com.aurora.music.ui.tabs
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -25,7 +24,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -39,6 +37,9 @@ import com.aurora.music.model.Song
 import com.aurora.music.navigation.Ios5Routes
 import com.aurora.music.ui.components.Artwork
 import com.aurora.music.ui.components.RemoteDownloadSwipeRow
+import com.aurora.music.ui.ebook.LocalShelfBook
+import com.aurora.music.ui.ebook.ShelfColumn
+import com.aurora.music.ui.ebook.shelfRows
 import com.aurora.music.ui.ios5.Ios5Cell
 import com.aurora.music.ui.ios5.Ios5CellDivider
 import com.aurora.music.ui.ios5.Ios5Empty
@@ -101,11 +102,11 @@ fun HomeTab(
                 }
             },
         )
-        LazyColumn(
+        ShelfColumn(
             state = com.aurora.music.ui.rememberPersistentLazyListState("tab:home"),
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 16.dp),
-        ) {
+        ) { shelf ->
             // 最近读过的 3 本电子书（置顶书固定在最上，不占 3 本名额；不显示任何云端书）
             val recentBooks = com.aurora.music.data.ebook.EbookRecentsPolicy.displayOrder(
                 ebookPinned,
@@ -114,25 +115,8 @@ fun HomeTab(
             )
             if (recentBooks.isNotEmpty()) {
                 item { Ios5SectionTitle("最近阅读") }
-                ios5Rows(recentBooks, key = { it.path }) { _, b ->
-                    EbookRow(
-                        title = b.displayTitle,
-                        subtitle = authorAndProgress(b.author, b.progressPct),
-                        coverPath = b.coverPath,
-                        accentKey = b.path,
-                        onClick = { onOpenBook(b.path) },
-                        pinned = b.isPinned,
-                        trailing = { menuOpen ->
-                            com.aurora.music.ui.ebook.EbookMoreButton(
-                                menuOpen,
-                                path = b.path,
-                                onOpenExport = onOpenExport,
-                                onMessage = onMessage,
-                                showPin = true,
-                                pinned = b.isPinned,
-                            )
-                        },
-                    )
+                shelfRows(shelf, recentBooks, key = { it.path }) { b ->
+                    LocalShelfBook(b, onOpenBook, onOpenExport, onMessage, recent = true)
                 }
             }
             // 最近听的 3 本有声书（点行整本续播）

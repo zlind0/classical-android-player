@@ -11,7 +11,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.LocalOverscrollConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.CompositionLocalProvider
@@ -39,6 +41,7 @@ class MainActivity : ComponentActivity() {
         super.attachBaseContext(com.aurora.music.util.AppLocale.wrap(newBase))
     }
 
+    @OptIn(ExperimentalFoundationApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         EbookDebugLog.log(
             "ACT onCreate hasState=${savedInstanceState != null} " +
@@ -72,6 +75,7 @@ class MainActivity : ComponentActivity() {
                 ) {
                     CompositionLocalProvider(
                         LocalIndication provides Ios5PressIndication,
+                        LocalOverscrollConfiguration provides null,
                     ) {
                         AuroraApp()
                     }

@@ -29,11 +29,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -154,6 +156,7 @@ fun Ios5SwipeRow(
     modifier: Modifier = Modifier,
     allowDownload: Boolean = true,
     downloadLabel: String = "下载",
+    transparent: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val density = LocalDensity.current
@@ -179,7 +182,13 @@ fun Ios5SwipeRow(
 
     Box(modifier.fillMaxWidth().clipToBounds()) {
         // 底层操作按钮：左侧下载，右侧删除。
-        Row(Modifier.matchParentSize()) {
+        Row(Modifier.matchParentSize().then(
+            if (!transparent) Modifier else Modifier.drawWithContent {
+                val dx = offset.value
+                if (dx > 0f) clipRect(right = dx) { this@drawWithContent.drawContent() }
+                if (dx < 0f) clipRect(left = size.width + dx) { this@drawWithContent.drawContent() }
+            }
+        )) {
             if (canDownload) {
                 Box(
                     Modifier.fillMaxHeight().width(actionWidth)
@@ -237,7 +246,7 @@ fun Ios5SwipeRow(
         Box(
             Modifier.offset { IntOffset(offset.value.roundToInt(), 0) }
                 .fillMaxWidth()
-                .background(Ios5Colors.CellBg)
+                .background(if (transparent) Color.Transparent else Ios5Colors.CellBg)
                 .pointerInput(canDownload, canDelete, actionPx) {
                     if (!canDownload && !canDelete) return@pointerInput
                     detectHorizontalDragGestures(
@@ -284,6 +293,7 @@ fun RemoteDownloadSwipeRow(
     remoteOnline: Boolean = true,
     /** 只读条目（例如只有 file id 的缓存书）仍可点击，但不出现在下载动作里。 */
     allowDownload: Boolean? = null,
+    transparent: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
@@ -303,6 +313,7 @@ fun RemoteDownloadSwipeRow(
             onDelete = { downloads.delete(kind, deviceId, remoteKey) },
             modifier = modifier,
             allowDownload = allowDownload ?: remoteOnline,
+            transparent = transparent,
             content = content,
         )
     }

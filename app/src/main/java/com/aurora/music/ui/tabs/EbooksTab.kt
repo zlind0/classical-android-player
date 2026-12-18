@@ -1,54 +1,39 @@
 package com.aurora.music.ui.tabs
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aurora.music.AuroraApplication
-import com.aurora.music.R
 import com.aurora.music.data.cast.RemoteDownloadKind
 import com.aurora.music.data.ebook.EBOOK_SHELF_ROOT_ID
-import com.aurora.music.ui.components.Artwork
 import com.aurora.music.ui.components.RemoteDownloadSwipeRow
+import com.aurora.music.ui.ebook.LocalShelfBook
+import com.aurora.music.ui.ebook.ShelfColumn
+import com.aurora.music.ui.ebook.shelfRows
 import com.aurora.music.ui.ios5.Ios5Cell
 import com.aurora.music.ui.ios5.Ios5CellDivider
 import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5Empty
 import com.aurora.music.ui.ios5.Ios5Group
-import com.aurora.music.ui.ios5.Ios5Loading
 import com.aurora.music.ui.ios5.Ios5NavBar
 import com.aurora.music.ui.ios5.Ios5RandomCollectionTrailing
 import com.aurora.music.ui.ios5.Ios5SectionTitle
-import com.aurora.music.ui.ios5.ScaledListText
 import com.aurora.music.ui.ios5.ios5Rows
-import com.aurora.music.util.accentFor
 
 // 电子书 Tab：顶部最近阅读（最近的在最上，条数由 设置 → 电子书设置 控制，5..20），
 // 下面是书库入口：默认书架置顶，其次各文件夹按名称字母序。
@@ -83,11 +68,11 @@ fun EbooksTab(
 
     Column(Modifier.fillMaxSize()) {
         Ios5NavBar(title = "电子书", onSearch = onOpenSearch, showTranslate = false)
-        LazyColumn(
+        ShelfColumn(
             state = com.aurora.music.ui.rememberPersistentLazyListState("tab:ebooks"),
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 16.dp),
-        ) {
+        ) { shelf ->
             // 置顶书全部固定在顶部、不占 recentLimit 名额；最近阅读只含本地书与压缩书。
             val displayRecents = com.aurora.music.data.ebook.EbookRecentsPolicy.displayOrder(
                 pinnedRecents.value,
@@ -96,25 +81,8 @@ fun EbooksTab(
             )
             if (displayRecents.isNotEmpty()) {
                 item { Ios5SectionTitle("最近阅读") }
-                ios5Rows(displayRecents, key = { it.path }) { _, b ->
-                    EbookRow(
-                        title = b.displayTitle,
-                        subtitle = authorAndProgress(b.author, b.progressPct),
-                        coverPath = b.coverPath,
-                        accentKey = b.path,
-                        onClick = { onOpenBook(b.path) },
-                        pinned = b.isPinned,
-                        trailing = { menuOpen ->
-                            com.aurora.music.ui.ebook.EbookMoreButton(
-                                menuOpen,
-                                path = b.path,
-                                onOpenExport = onOpenExport,
-                                onMessage = onMessage,
-                                showPin = true,
-                                pinned = b.isPinned,
-                            )
-                        },
-                    )
+                shelfRows(shelf, displayRecents, key = { it.path }) { b ->
+                    LocalShelfBook(b, onOpenBook, onOpenExport, onMessage, recent = true)
                 }
             }
             item { Ios5SectionTitle("书库") }
@@ -265,79 +233,6 @@ private fun remoteBooksInRoot(
             else -> false
         }
     }
-}
-
-internal fun authorAndProgress(author: String, pct: Float): String {
-    val parts = mutableListOf<String>()
-    if (author.isNotBlank()) parts.add(author)
-    if (pct > 0f) parts.add("已读 ${(pct * 100).toInt()}%")
-    return parts.joinToString(" · ")
-}
-
-@Composable
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-internal fun EbookRow(
-    title: String,
-    subtitle: String,
-    coverPath: String,
-    accentKey: String,
-    onClick: () -> Unit,
-    trailing: (@Composable (MutableState<Boolean>) -> Unit)? = null,
-    remote: Boolean = false,
-    pinned: Boolean = false,
-) {
-    val available = com.aurora.music.ui.components.LocalRemoteAvailable.current
-    val menuOpen = remember(accentKey) { mutableStateOf(false) }
-    ScaledListText {
-        Row(
-            Modifier.fillMaxWidth()
-                .combinedClickable(
-                    enabled = available,
-                    onClick = onClick,
-                    onLongClick = if (trailing == null) null else ({ menuOpen.value = true }),
-                )
-                .alpha(if (available) 1f else 0.45f)
-                .padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (remote) {
-                com.aurora.music.ui.components.Ios5RemoteStatusIcon()
-                Spacer(Modifier.width(8.dp))
-            }
-            if (pinned) {
-                Icon(
-                    Icons.Filled.PushPin,
-                    "已置顶",
-                    tint = Ios5Colors.IosBlue,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-            }
-            Artwork(
-                url = coverPath,
-                accent = accentFor(accentKey),
-                modifier = Modifier.size(44.dp, 60.dp),
-                placeholderRes = R.drawable.book,
-            )
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    title.ifBlank { "未知书名" },
-                    color = Ios5Colors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-                if (subtitle.isNotBlank()) {
-                    Text(subtitle, color = Ios5Colors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            trailing?.invoke(menuOpen)
-        }
-    }
-}
-
-@Composable
-internal fun EbookLoadingRow() {
-    Ios5Loading()
 }
 
 private fun formatEbookArchiveSize(bytes: Long): String {

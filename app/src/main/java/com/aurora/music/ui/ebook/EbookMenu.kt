@@ -1,31 +1,23 @@
 package com.aurora.music.ui.ebook
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.aurora.music.AuroraApplication
 import com.aurora.music.data.cast.RemoteEbookEntry
 import com.aurora.music.data.ebook.archive.isArchiveBookPath
 import com.aurora.music.ui.ios5.Ios5ArrowPopup
-import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5PopoverDivider
 import com.aurora.music.ui.ios5.Ios5PopoverItem
 import kotlinx.coroutines.Dispatchers
@@ -33,7 +25,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 所有电子书 Cell 右侧统一的灰色三点按钮。
+ * 长按书本时弹出的操作菜单。
  *
  * 菜单按书目类型与所在位置动态组合：
  * - 所有书：分享、转换为有声书；
@@ -42,7 +34,7 @@ import kotlinx.coroutines.withContext
  * - 最近阅读：置顶 / 取消置顶。
  */
 @Composable
-fun EbookMoreButton(
+internal fun EbookMenu(
     menuOpen: androidx.compose.runtime.MutableState<Boolean>,
     path: String,
     onOpenExport: (path: String) -> Unit,
@@ -56,33 +48,17 @@ fun EbookMoreButton(
     val context = LocalContext.current
     val container = (context.applicationContext as AuroraApplication).container
     val scope = rememberCoroutineScope()
+    // Keep the coroutine scope alive after dismissing the popup, but only
+    // measure the anchor and subscribe to favorites while the menu is open.
+    var open by menuOpen
+    if (!open) return
+    var anchor by remember { mutableStateOf<Rect?>(null) }
+    Spacer(Modifier.fillMaxSize().onGloballyPositioned { anchor = it.boundsInWindow() })
+    val rect = anchor ?: return
+
     val favorites by container.ebookArchives.favorites.collectAsStateWithLifecycle()
     val isArchive = isArchiveBookPath(path)
     val isFavorite = path in favorites
-    var anchor by remember { mutableStateOf<Rect?>(null) }
-    var open by menuOpen
-
-    Box(
-        Modifier
-            .size(40.dp)
-            .onGloballyPositioned { anchor = it.boundsInWindow() }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = { open = true },
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            Icons.Filled.MoreHoriz,
-            "更多",
-            tint = Ios5Colors.TextSecondary,
-            modifier = Modifier.size(22.dp),
-        )
-    }
-
-    val rect = anchor
-    if (!open || rect == null) return
 
     val items = buildList<Pair<String, () -> Unit>> {
         add("分享" to {

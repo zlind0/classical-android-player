@@ -37,7 +37,6 @@ let playOrder = [];
 let completed = false;
 let playlistDraft;
 const selection = new Map();
-const selectedBooks = new Map();
 const deviceLibraries = new Map();
 let discoveredPeers = [];
 
@@ -386,17 +385,11 @@ function playVisible(index) {
   playAt(first);
 }
 
-function updateDownloadButton() {
-  $("download-selected").disabled = isBookView()
-    ? !selectedBooks.size : ![...selection.values()].some(track => !track.unavailable);
-}
-
 $("download-selected").onclick = async () => {
-  const books = isBookView();
   const files = new Map();
-  for (const entry of (books ? selectedBooks : selection).values()) {
+  for (const entry of selection.values()) {
     if (entry.unavailable) continue;
-    const url = books ? resourceUrl("ebook", bookHost(entry), { path: entry.path }) : trackUrl(entry);
+    const url = trackUrl(entry);
     const key = entry.path ? JSON.stringify([entry.device, entry.path]) : url;
     files.set(key, { url, name: entry.path?.split(/[\\/]/).pop() || entry.title || "audio" });
   }
@@ -411,9 +404,10 @@ $("download-selected").onclick = async () => {
 };
 
 function updateSelection() {
-  updateDownloadButton();
   const entries = [...selection.values()];
-  $("add-to-playlist").disabled = !entries.some((track) => !track.unavailable) ||
+  const canDownload = entries.some(track => !track.unavailable);
+  $("download-selected").disabled = !canDownload;
+  $("add-to-playlist").disabled = !canDownload ||
     !state.playlists.some((list) => !list.smart);
   const normal = state.playlists.find((list) => list.id === activePlaylist && !list.smart);
   $("remove-tracks").hidden = !normal;
@@ -1350,14 +1344,11 @@ function renderView(saved) {
   $("genre-label").hidden = libraryView !== "genres" || view !== "music";
   renderPlaylists();
   $("audiobook-filter").hidden = view !== "audiobooks";
-  selectedBooks.clear();
-  $("table-actions").classList.toggle("books", books);
   if (books) {
-    updateDownloadButton();
     $("browse-collection").hidden = true;
     $("album-cover-size").hidden = true;
     $("browse-back").hidden = true;
-    $("table-actions").hidden = false;
+    $("table-actions").hidden = true;
   }
   $("music-collection").hidden = books;
   $("book-filters").hidden = view !== "books";
@@ -1447,8 +1438,6 @@ function displayBooks(books) {
   queueCheckpoint();
   const pane = $("book-collection");
   const list = document.createElement("ul");
-  const previous = new Set(selectedBooks.keys());
-  selectedBooks.clear();
   for (const book of books) {
     const row = document.createElement("li");
     const binding = document.createElement("button");
@@ -1476,21 +1465,9 @@ function displayBooks(books) {
     }
     binding.onclick = () => readBook({ title, path: book.path, author: book.author, hasCover: book.hasCover,
       device: source.device, host: source.host });
-    const key = bookKey(source);
-    const check = document.createElement("input");
-    check.type = "checkbox";
-    check.setAttribute("aria-label", `勾选《${title}》`);
-    check.checked = previous.has(key);
-    if (check.checked) selectedBooks.set(key, source);
-    check.onchange = () => {
-      if (check.checked) selectedBooks.set(key, source);
-      else selectedBooks.delete(key);
-      updateDownloadButton();
-    };
-    row.append(check, binding);
+    row.append(binding);
     list.append(row);
   }
-  updateDownloadButton();
   const empty = document.createElement("p");
   empty.textContent = "没有找到图书";
   if (view === "shelf" && !recentBooks.size) empty.textContent = "从书库打开一本书，最近阅读的图书会出现在这里";
@@ -1536,8 +1513,6 @@ async function loadBooks(random = false, top = 0) {
     return;
   }
   bookItems = null;
-  selectedBooks.clear();
-  updateDownloadButton();
   pane.textContent = "正在读取书库…";
   const sample = random || !query;
   try {

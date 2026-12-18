@@ -233,6 +233,7 @@ private fun EbookScreen(s: CastReceiveState.Ebook) {
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
                     )
+                    overScrollMode = android.view.View.OVER_SCROLL_NEVER
                     setBackgroundColor(AndroidColor.BLACK)
                     keepScreenOn = true
                     settings.javaScriptEnabled = true

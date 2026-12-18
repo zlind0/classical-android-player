@@ -82,21 +82,21 @@
 [hidden] { display: none !important; }
 button, select, input, textarea { font: inherit; color: inherit; }
 /* Shared Aqua push buttons and input wells. */
-:where(button, a.reader-tool, select, input:not([type=range], [type=checkbox], [type=file]), textarea) {
+:where(button, a.bar-tool, select, input:not([type=range], [type=checkbox], [type=file]), textarea) {
   border: 1px solid var(--bezel-edge);
   border-radius: 4px;
   padding: .24rem .5rem;
 }
-:where(button, a.reader-tool, select) {
+:where(button, a.bar-tool, select) {
   border-radius: var(--pill);
   padding-inline: .78rem;
 }
-:where(button:not(.source, #now-cover, #now-info, #elapsed), a.reader-tool, select) {
+:where(button:not(.source, #now-cover, #now-info, #elapsed), a.bar-tool, select) {
   background: var(--bezel);
   box-shadow: var(--raised);
   text-shadow: var(--text-engrave);
 }
-:where(button, a.reader-tool, select):active:not(:disabled) {
+:where(button, a.bar-tool, select):active:not(:disabled) {
   background: var(--bezel-pressed);
   box-shadow: var(--pressed);
 }
@@ -117,7 +117,7 @@ select {
   box-shadow: var(--well);
 }
 button { cursor: pointer; }
-:where(button:not(.source, #now-cover, #now-info, #elapsed), a.reader-tool):hover:not(:disabled, :active) {
+:where(button:not(.source, #now-cover, #now-info, #elapsed), a.bar-tool):hover:not(:disabled, :active) {
   filter: brightness(.96);
 }
 button:disabled { opacity: .55; cursor: default; }

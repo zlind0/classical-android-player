@@ -1060,7 +1060,7 @@ class RemoteLibraryManager(
 
     fun ebookCoverUrl(lib: RemoteDeviceLibrary, path: String, hasCover: Boolean): String {
         downloads.ebookCover(lib.deviceId, path)?.let { return it }
-        return if (!hasCover) "" else RemoteArtCache.cachedOrRemote(
+        return if (!hasCover && !com.aurora.music.data.ebook.isEbookFile(path)) "" else RemoteArtCache.cachedOrRemote(
             appContext, lib.deviceId, "ebook|$path",
             "${lib.baseUrl}/media/cover?kind=ebook&key=${enc(path)}",
         )

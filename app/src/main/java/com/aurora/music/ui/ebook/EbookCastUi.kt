@@ -224,6 +224,7 @@ private class EbookCastPresentation(
     private var destroyed = false
 
     init {
+        web.overScrollMode = android.view.View.OVER_SCROLL_NEVER
         web.setBackgroundColor(android.graphics.Color.BLACK)
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true

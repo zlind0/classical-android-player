@@ -14,12 +14,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.Icon
@@ -51,7 +49,6 @@ import com.aurora.music.data.ebook.archive.ArchiveBookSummary
 import com.aurora.music.data.ebook.archive.ArchiveSubDir
 import com.aurora.music.ui.ios5.Ios5ButtonTone
 import com.aurora.music.ui.ios5.Ios5Colors
-import com.aurora.music.ui.ios5.Ios5Empty
 import com.aurora.music.ui.ios5.Ios5GlossButton
 import com.aurora.music.ui.ios5.Ios5Loading
 import com.aurora.music.ui.ios5.Ios5NavBar
@@ -61,7 +58,6 @@ import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.Ios5SmallButton
 import com.aurora.music.ui.ios5.ScaledListText
 import com.aurora.music.ui.ios5.ios5Rows
-import com.aurora.music.ui.tabs.EbookRow
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -213,14 +209,14 @@ fun ArchiveLibraryScreen(
                 if (searching && searchResults.isEmpty()) {
                     Ios5Loading()
                 } else if (searchResults.isEmpty()) {
-                    Ios5Empty("没有找到匹配的书")
+                    EmptyShelf("没有找到匹配的书")
                 } else {
-                    LazyColumn(
+                    ShelfColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(bottom = 16.dp),
-                    ) {
+                    ) { shelf ->
                         item { Ios5SectionTitle("搜索结果（${searchResults.size}）") }
-                        ios5Rows(searchResults, key = { "${it.shardId}:${it.bookId}" }) { _, b ->
+                        shelfRows(shelf, searchResults, key = { "${it.shardId}:${it.bookId}" }) { b ->
                             ArchiveBookRow(b = b, onOpen = { onOpenBook(b.bookPath) }, onOpenExport = onOpenExport, onMessage = onMessage)
                         }
                     }
@@ -231,17 +227,17 @@ fun ArchiveLibraryScreen(
                 when {
                     randomLoading && randomBooks.isEmpty() -> Ios5Loading()
                     randomBooks.isEmpty() -> {
-                        Ios5Empty(
+                        EmptyShelf(
                             if (group == null) "该离线压缩书库未挂载或文件缺失"
                             else "这个书库还没有可随机阅读的书",
                         )
                     }
                     else -> {
                         val total = group?.totalReadableBooks ?: randomBooks.size
-                        LazyColumn(
+                        ShelfColumn(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(bottom = 16.dp),
-                        ) {
+                        ) { shelf ->
                             item {
                                 Ios5SectionTitle(
                                     if (randomBooks.size < total) {
@@ -251,7 +247,7 @@ fun ArchiveLibraryScreen(
                                     },
                                 )
                             }
-                            ios5Rows(randomBooks, key = { "${it.shardId}:${it.bookId}" }) { _, b ->
+                            shelfRows(shelf, randomBooks, key = { "${it.shardId}:${it.bookId}" }) { b ->
                                 ArchiveBookRow(
                                     b = b,
                                     onOpen = { onOpenBook(b.bookPath) },
@@ -267,16 +263,16 @@ fun ArchiveLibraryScreen(
             browseMode == ArchiveBrowseMode.FAVORITES -> {
                 when {
                     favoritesLoading && favoriteBooks.isEmpty() -> Ios5Loading()
-                    favoriteBooks.isEmpty() -> Ios5Empty(
+                    favoriteBooks.isEmpty() -> EmptyShelf(
                         "还没有收藏的书\n在随机阅读或书目菜单中点「收藏」即可加入",
                     )
                     else -> {
-                        LazyColumn(
+                        ShelfColumn(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(bottom = 16.dp),
-                        ) {
+                        ) { shelf ->
                             item { Ios5SectionTitle("收藏的书（${favoriteBooks.size}）") }
-                            ios5Rows(favoriteBooks, key = { "${it.shardId}:${it.bookId}" }) { _, b ->
+                            shelfRows(shelf, favoriteBooks, key = { "${it.shardId}:${it.bookId}" }) { b ->
                                 ArchiveBookRow(
                                     b = b,
                                     onOpen = { onOpenBook(b.bookPath) },
@@ -292,15 +288,15 @@ fun ArchiveLibraryScreen(
             loading -> Ios5Loading()
 
             dirs.isEmpty() && books.isEmpty() -> {
-                Ios5Empty(if (group == null) "该离线压缩书库未挂载或文件缺失" else "这个目录下没有电子书")
+                EmptyShelf(if (group == null) "该离线压缩书库未挂载或文件缺失" else "这个目录下没有电子书")
             }
 
             else -> {
-                LazyColumn(
+                ShelfColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(bottom = 16.dp),
-                ) {
+                ) { shelf ->
                     if (dirs.isNotEmpty()) {
                         item { Ios5SectionTitle("文件夹（${dirs.size}）") }
                         ios5Rows(dirs, key = { it.dirPath }) { _, d ->
@@ -322,7 +318,7 @@ fun ArchiveLibraryScreen(
                     }
                     if (books.isNotEmpty()) {
                         item { Ios5SectionTitle("电子书（${books.size}${if (hasMore) "+" else ""}）") }
-                        ios5Rows(books, key = { "${it.shardId}:${it.bookId}" }) { _, b ->
+                        shelfRows(shelf, books, key = { "${it.shardId}:${it.bookId}" }) { b ->
                             ArchiveBookRow(b = b, onOpen = { onOpenBook(b.bookPath) }, onOpenExport = onOpenExport, onMessage = onMessage)
                         }
                         if (hasMore) {
@@ -501,26 +497,17 @@ private fun ArchiveBookRow(
     onOpenExport: (String) -> Unit = {},
     onMessage: (String) -> Unit = {},
 ) {
-    val formatTag = b.format.uppercase()
-    val subtitle = buildString {
-        if (b.author.isNotBlank()) append(b.author)
-        if (formatTag.isNotBlank()) {
-            if (isNotEmpty()) append(" · ")
-            append(formatTag)
-        }
-        if (b.readableChapters > 0) {
-            if (isNotEmpty()) append(" · ")
-            append("${b.readableChapters} 章")
-        }
-    }
-    EbookRow(
-        title = b.title,
-        subtitle = subtitle,
+    ShelfBook(
+        title = shelfTitle(b.title, b.bookPath),
+        author = b.author,
+        details = listOfNotNull(
+            b.format.uppercase().takeIf { it.isNotBlank() },
+            "${b.readableChapters} 章".takeIf { b.readableChapters > 0 },
+        ).joinToString(" · "),
         coverPath = b.coverUri,
-        accentKey = b.bookPath,
         onClick = onOpen,
-        trailing = { menuOpen ->
-            EbookMoreButton(
+        bookMenu = { menuOpen ->
+            EbookMenu(
                 menuOpen,
                 path = b.bookPath,
                 onOpenExport = onOpenExport,

@@ -9,6 +9,9 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalOverscrollConfiguration
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.ComposeView
@@ -349,22 +352,25 @@ class FloatingWindowManager(
                 val st by _ui.collectAsState()
                 val sz by _sizeDp.collectAsState()
                 val pinch by _pinch.collectAsState()
-                NowPlayingTranslationScope {
-                    FloatingWindowContent(
-                        state = st,
-                        sizeDp = sz.dp,
-                        pinchEnabled = pinch,
-                        onClose = { close() },
-                        onReturnToApp = { returnToApp() },
-                        onDrag = { dx, dy -> moveBy(dx, dy) },
-                        onDragEnd = { persistPosition() },
-                        onZoom = { factor -> zoomBy(factor) },
-                        onZoomEnd = { persistSize() },
-                        onTogglePlay = { togglePlay() },
-                        onNext = { next() },
-                        onPrevious = { prev() },
-                        onIntroClick = { toggleIntro() },
-                    )
+                @OptIn(ExperimentalFoundationApi::class)
+                CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
+                    NowPlayingTranslationScope {
+                        FloatingWindowContent(
+                            state = st,
+                            sizeDp = sz.dp,
+                            pinchEnabled = pinch,
+                            onClose = { close() },
+                            onReturnToApp = { returnToApp() },
+                            onDrag = { dx, dy -> moveBy(dx, dy) },
+                            onDragEnd = { persistPosition() },
+                            onZoom = { factor -> zoomBy(factor) },
+                            onZoomEnd = { persistSize() },
+                            onTogglePlay = { togglePlay() },
+                            onNext = { next() },
+                            onPrevious = { prev() },
+                            onIntroClick = { toggleIntro() },
+                        )
+                    }
                 }
             }
         }
