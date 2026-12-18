@@ -52,6 +52,7 @@ import com.aurora.music.R
 import com.aurora.music.data.ebook.EbookBook
 import com.aurora.music.ui.components.Ios5RemoteStatusIcon
 import com.aurora.music.ui.components.LocalRemoteAvailable
+import com.aurora.music.ui.ios5.Ios5Sans
 
 private const val coverScale = .7f
 private val titleRail = 28.dp
@@ -119,6 +120,7 @@ internal class ShelfLayout(width: Dp) {
 
 @Composable
 private fun railTextStyle(fontSize: TextUnit) = TextStyle(
+    fontFamily = Ios5Sans,
     color = Color(0xff603112),
     fontWeight = FontWeight.Bold,
     fontSize = fontSize,
@@ -253,10 +255,16 @@ private fun DefaultCover(title: String, author: String, modifier: Modifier) {
             }
         }.padding(start = 13.dp, top = 16.dp, end = 9.dp, bottom = 10.dp),
     ) {
-        Text(title, color = binding.ink, maxLines = 4, overflow = TextOverflow.Ellipsis,
-            style = TextStyle(fontSize = 15.sp, lineHeight = 18.75.sp, fontWeight = FontWeight.Bold))
-        Text(author, Modifier.padding(top = 6.dp), color = binding.ink, maxLines = 1,
-            overflow = TextOverflow.Ellipsis, style = TextStyle(fontSize = 11.sp))
+        Text(
+            title, color = binding.ink, maxLines = 4, overflow = TextOverflow.Ellipsis,
+            style = TextStyle(
+                fontFamily = Ios5Sans, fontSize = 15.sp, lineHeight = 18.75.sp, fontWeight = FontWeight.Bold,
+            ),
+        )
+        Text(
+            author, Modifier.padding(top = 6.dp), color = binding.ink, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, style = TextStyle(fontFamily = Ios5Sans, fontSize = 11.sp),
+        )
     }
 }
 

@@ -32,7 +32,7 @@ import kotlinx.coroutines.withContext
  * 菜单按书目类型与所在位置动态组合：
  * - 所有书：分享、转换为有声书；
  * - 压缩书：收藏 / 取消收藏；
- * - 云端书：入库；
+ * - 云端书：下载 / 删除下载、入库；随机书：存入默认书架 / 删除书架副本；
  * - 最近阅读：置顶 / 取消置顶、删除阅读记录。
  */
 @Composable
@@ -47,6 +47,8 @@ internal fun EbookMenu(
     randomRecentRoot: String? = null,
     /** 云端书：用于入库 / 分享 / 转换为有声书。 */
     remoteEntry: RemoteEbookEntry? = null,
+    randomMode: Boolean = false,
+    copyAction: Pair<String, () -> Unit>? = null,
 ) {
     val context = LocalContext.current
     val container = (context.applicationContext as AuroraApplication).container
@@ -103,7 +105,9 @@ internal fun EbookMenu(
                 }
             })
         }
-        if (remoteEntry != null) {
+        if (copyAction != null) add(copyAction)
+        // 随机书的“存入默认书架”还会记录本批次的副本，避免再提供重复的入库入口。
+        if (remoteEntry != null && !randomMode) {
             add("入库" to {
                 scope.launch {
                     val source = withContext(Dispatchers.IO) {

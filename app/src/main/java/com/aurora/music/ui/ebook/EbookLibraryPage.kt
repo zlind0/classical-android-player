@@ -4,12 +4,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
 import com.aurora.music.R
+import com.aurora.music.ui.ios5.Ios5Sans
 import com.aurora.music.ui.ios5.Ios5Tint
 import com.aurora.music.ui.ios5.LocalIos5Tint
 
@@ -31,6 +34,8 @@ internal val shelfTint = Ios5Tint(
 @Composable
 internal fun EbookLibraryPage(content: @Composable ColumnScope.() -> Unit) {
     CompositionLocalProvider(LocalIos5Tint provides shelfTint) {
-        Column(Modifier.fillMaxSize().background(Color(0xffeae4d9)), content = content)
+        ProvideTextStyle(TextStyle(fontFamily = Ios5Sans)) {
+            Column(Modifier.fillMaxSize().background(Color(0xffeae4d9)), content = content)
+        }
     }
 }

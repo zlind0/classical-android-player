@@ -41,7 +41,7 @@ import com.aurora.music.data.cast.RemoteEbookEntry
 import com.aurora.music.data.cast.RemoteEbookRootWire
 import com.aurora.music.data.cast.RemoteEbookWire
 import com.aurora.music.ui.components.Ios5RemoteStatusIcon
-import com.aurora.music.ui.components.Ios5SwipeRow
+import com.aurora.music.ui.components.LocalRemoteDownloadState
 import com.aurora.music.ui.components.LocalRemoteAvailable
 import com.aurora.music.ui.components.LocalRemoteOpenProgress
 import com.aurora.music.ui.components.LocalRemoteRelay
@@ -744,76 +744,63 @@ private fun BookRow(
     val openProgress by container.remoteLibrary.openProgress.collectAsStateWithLifecycle()
     val bookOpenKey = container.remoteLibrary.ebookOpenKey(book.deviceId, book.remotePath)
     val bookOpen = openProgress[bookOpenKey]
-    val readingPath = remember(book) {
-        book.localPath.ifBlank { container.remoteLibrary.ebookCacheFile(book).absolutePath }
-    }
-    val cover: @Composable () -> Unit = {
-        CompositionLocalProvider(LocalRemoteOpenProgress provides bookOpen) {
-            ShelfBook(
-                title = shelfTitle(book.title, book.remotePath),
-                author = book.author,
-                coverPath = book.coverUrl,
-                remote = true,
-                progress = LocalShelfProgress.current[readingPath] ?: 0f,
-                onClick = onOpen,
-                bookMenu = { menuOpen ->
-                    EbookMenu(
-                        menuOpen,
-                        path = readingPath,
-                        randomRecentRoot = if (recent) root.key else null,
-                        onOpenExport = onOpenExport,
-                        onMessage = onMessage,
-                        remoteEntry = book,
-                    )
-                },
-            )
+    val state = if (randomMode) {
+        when {
+            randomSessionSaving[savedKey] == true -> RemoteDownloadUi(RemoteDownloadStatus.DOWNLOADING)
+            savedKey in randomSessionSaved -> RemoteDownloadUi(RemoteDownloadStatus.DOWNLOADED, 1f)
+            else -> RemoteDownloadUi()
         }
+    } else {
+        val states by downloads.ui.collectAsStateWithLifecycle()
+        val key = downloads.stateKey(RemoteDownloadKind.EBOOK, book.deviceId, book.remotePath)
+        states[key] ?: RemoteDownloadUi()
     }
-    if (randomMode) {
-        val savedPath = randomSessionSaved[savedKey]
-        val saving = randomSessionSaving[savedKey] == true
-        val state = RemoteDownloadUi(
-            status = when {
-                saving -> RemoteDownloadStatus.DOWNLOADING
-                savedPath != null -> RemoteDownloadStatus.DOWNLOADED
-                else -> RemoteDownloadStatus.IDLE
-            },
-            progress = if (savedPath != null) 1f else 0f,
-        )
-        CompositionLocalProvider(
-            LocalRemoteAvailable provides (lib.online || savedPath != null),
-            LocalRemoteRelay provides lib.relay,
-        ) {
-            Ios5SwipeRow(
-                transparent = true,
-                state = state,
-                onDownload = onSave,
-                onDelete = onDelete,
-                allowDownload = lib.online,
-                downloadLabel = "存书架",
-            ) {
-                cover()
-            }
-        }
-        return
+    val saved = state.status == RemoteDownloadStatus.DOWNLOADED
+    val available = lib.online || saved || (!randomMode && downloads.isEbookDownloaded(book.deviceId, book.remotePath))
+    val relayDevices by container.remoteLibrary.relayDevices.collectAsStateWithLifecycle()
+    val readingPath = remember(book, saved) {
+        downloads.localEbookPath(book.deviceId, book.remotePath)
+            ?: container.remoteLibrary.ebookCacheFile(book).absolutePath
     }
-    RemoteDownloadSwipeRow(
-        transparent = true,
-        kind = RemoteDownloadKind.EBOOK,
-        deviceId = book.deviceId,
-        remoteKey = book.remotePath,
-        remoteOnline = lib.online || downloads.isEbookDownloaded(lib.deviceId, book.remotePath),
-        // 只有 file id 的缓存书可以打开，但暂不提供下载动作（路径不带格式后缀）。
-        allowDownload = !(wire?.idOnly ?: false),
-        onDownload = {
-            if (wire != null && !wire.idOnly) {
-                downloads.downloadEbook(
-                    book.deviceId, book.deviceName, lib.baseUrl, wire, book.coverUrl, root,
-                )
-            }
-        },
+    CompositionLocalProvider(
+        LocalRemoteOpenProgress provides bookOpen,
+        LocalRemoteDownloadState provides state,
+        LocalRemoteAvailable provides available,
+        LocalRemoteRelay provides (if (randomMode) lib.relay else book.deviceId in relayDevices),
     ) {
-        cover()
+        ShelfBook(
+            title = shelfTitle(book.title, book.remotePath),
+            author = book.author,
+            coverPath = book.coverUrl,
+            remote = true,
+            progress = LocalShelfProgress.current[readingPath] ?: 0f,
+            onClick = onOpen,
+            bookMenu = { menuOpen ->
+                EbookMenu(
+                    menuOpen,
+                    path = readingPath,
+                    randomRecentRoot = if (recent) root.key else null,
+                    onOpenExport = onOpenExport,
+                    onMessage = onMessage,
+                    remoteEntry = book,
+                    randomMode = randomMode,
+                    copyAction = when {
+                        saved && randomMode -> "删除书架副本" to onDelete
+                        saved -> "删除下载" to {
+                            downloads.delete(RemoteDownloadKind.EBOOK, book.deviceId, book.remotePath)
+                        }
+                        !lib.online || state.status == RemoteDownloadStatus.DOWNLOADING -> null
+                        randomMode -> "存入默认书架" to onSave
+                        wire == null || wire.idOnly -> null
+                        else -> "下载" to {
+                            downloads.downloadEbook(
+                                book.deviceId, book.deviceName, lib.baseUrl, wire, book.coverUrl, root,
+                            )
+                        }
+                    },
+                )
+            },
+        )
     }
 }
 
