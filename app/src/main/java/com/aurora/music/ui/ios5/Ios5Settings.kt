@@ -242,15 +242,24 @@ fun Ios5SliderRow(
     }
 }
 
-/** Chevron row navigating deeper. */
+/** Settings row. A null click handler displays a read-only status. */
 @Composable
 fun Ios5NavRow(
     title: String,
     subtitle: String = "",
     value: String = "",
-    onClick: () -> Unit,
+    subtitleMaxLines: Int = 1,
+    trailing: (@Composable () -> Unit)? = null,
+    onClick: (() -> Unit)?,
 ) {
-    Ios5Cell(title = title, subtitle = subtitle, count = value, onClick = onClick)
+    Ios5Cell(
+        title = title,
+        subtitle = subtitle,
+        count = value,
+        subtitleMaxLines = subtitleMaxLines,
+        trailing = trailing,
+        onClick = onClick,
+    )
 }
 
 /** Centered tappable action text (blue, or red for danger). */

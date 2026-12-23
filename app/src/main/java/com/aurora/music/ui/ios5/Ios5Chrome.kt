@@ -947,17 +947,18 @@ fun Ios5Chevron(modifier: Modifier = Modifier, color: Color = Ios5Colors.Chevron
     }
 }
 
-/** One tappable row inside an [Ios5Group]. */
+/** A row inside an [Ios5Group]. Pass null for a read-only row without a disclosure arrow. */
 @Composable
 fun Ios5Cell(
     title: String,
     subtitle: String = "",
     count: String = "",
     showChevron: Boolean = true,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
     titleMaxLines: Int = 1,
+    subtitleMaxLines: Int = 1,
 ) {
     val available = LocalRemoteAvailable.current
     val interaction = remember { MutableInteractionSource() }
@@ -967,17 +968,20 @@ fun Ios5Cell(
     val highlight = if (destination != null && destination == currentPageId?.invoke()) 1f else pressedHighlight
     val selection = LocalIos5Tint.current?.active ?: cellSelection
     fun ink(color: Color) = androidx.compose.ui.graphics.lerp(color, Color.White, highlight)
+    val clickModifier = if (onClick == null) Modifier else {
+        Modifier.clickable(interaction, indication = null, enabled = available) {
+            val before = currentPageId?.invoke()
+            onClick()
+            destination = currentPageId?.invoke()?.takeIf { it != before }
+        }
+    }
     ScaledListText {
         Row(
             Modifier.fillMaxWidth()
                 .heightIn(min = Ios5Dimens.CellHeight)
                 .drawBehind { if (highlight > 0f) drawRect(selection, alpha = highlight) }
                 .alpha(if (available) 1f else 0.45f)
-                .clickable(interaction, indication = null, enabled = available) {
-                    val before = currentPageId?.invoke()
-                    onClick()
-                    destination = currentPageId?.invoke()?.takeIf { it != before }
-                }
+                .then(clickModifier)
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1000,7 +1004,7 @@ fun Ios5Cell(
                         color = ink(LocalIos5Tint.current?.secondary ?: Ios5Colors.TextSecondary),
                         fontSize = Ios5Type.CellDetail, lineHeight = 18.sp,
                         fontFamily = Ios5Sans,
-                        maxLines = 1,
+                        maxLines = subtitleMaxLines,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -1008,10 +1012,10 @@ fun Ios5Cell(
             if (count.isNotBlank()) {
                 Spacer(Modifier.width(8.dp))
                 Text(count, color = ink(LocalIos5Tint.current?.accent ?: Ios5Colors.IosBlue), fontSize = Ios5Type.CellTitle, fontFamily = Ios5Sans)
-                if (showChevron) Spacer(Modifier.width(6.dp))
+                if (showChevron && onClick != null) Spacer(Modifier.width(6.dp))
             }
             trailing?.invoke()
-            if (showChevron) Ios5Chevron(color = ink(Ios5Colors.Chevron))
+            if (showChevron && onClick != null) Ios5Chevron(color = ink(Ios5Colors.Chevron))
         }
     }
 }

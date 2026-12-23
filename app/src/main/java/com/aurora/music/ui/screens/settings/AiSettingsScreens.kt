@@ -16,8 +16,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -25,7 +25,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -72,28 +71,6 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-/** 多行副标题的设置行；Ios5Cell 的副标题只有一行，模型列表放不下。 */
-@Composable
-private fun AiNavRow(
-    title: String,
-    subtitle: String = "",
-    onClick: () -> Unit,
-    trailing: (@Composable () -> Unit)? = null,
-) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, color = Ios5Colors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            if (subtitle.isNotBlank()) {
-                Text(subtitle, color = Ios5Colors.TextSecondary, fontSize = 12.sp, lineHeight = 16.sp)
-            }
-        }
-        trailing?.invoke()
-    }
-}
 
 private fun installedModelSummary(items: List<LocalModelItem>): String {
     val names = items
@@ -147,15 +124,16 @@ fun AiSettingsScreen(
 
     Ios5SettingsPage(title = "AI智能", onBack = onBack) {
         ios5Section("模型管理") {
-            AiNavRow("本地模型", installedModelSummary(localModels), onOpenLocal)
+            Ios5NavRow("本地模型", installedModelSummary(localModels), subtitleMaxLines = Int.MAX_VALUE, onClick = onOpenLocal)
             Ios5CellDivider()
-            AiNavRow("在线大模型", onlineSummary(configs), onOpenOnline)
+            Ios5NavRow("在线大模型", onlineSummary(configs), subtitleMaxLines = Int.MAX_VALUE, onClick = onOpenOnline)
         }
         ios5Section("模型配置") {
             AiTaskCatalog.entries.forEachIndexed { index, entry ->
                 if (index > 0) Ios5CellDivider()
-                AiNavRow(
+                Ios5NavRow(
                     title = entry.title,
+                    subtitleMaxLines = Int.MAX_VALUE,
                     subtitle = taskSummary(tasks[entry.id] ?: AiTaskPrefs(), entry.placeholder, entry.id),
                     onClick = { onOpenTask(entry.id) },
                 )
@@ -194,8 +172,9 @@ fun OnlineLlmSettingsScreen(
         ios5Section("配置") {
             configs.forEachIndexed { index, cfg ->
                 if (index > 0) Ios5CellDivider()
-                AiNavRow(
+                Ios5NavRow(
                     title = cfg.name,
+                    subtitleMaxLines = Int.MAX_VALUE,
                     subtitle = if (cfg.configured) {
                         "${cfg.endpoint} · ${cfg.model}"
                     } else {
@@ -493,7 +472,7 @@ fun AiTaskSettingsScreen(
                     onCheckedChange = { save(prefs.copy(siriDuckMusicWhileSpeaking = it)) },
                 )
                 Ios5CellDivider()
-                AiNavRow("调试记录与曲库导出", "", onOpenSiriHistory)
+                Ios5NavRow("调试记录与曲库导出", onClick = onOpenSiriHistory)
             }
             ios5Section("短期记忆") { SiriMemorySettings(container.settingsStore) }
             ios5FootNote("使用在线模型时，Siri 会将记忆摘要发送给该模型。")
@@ -749,7 +728,7 @@ fun AiTaskSettingsScreen(
                     )
                 }
                 ios5Section("记录") {
-                    AiNavRow(
+                    Ios5NavRow(
                         title = "翻译记录",
                         onClick = onOpenTranslationLog,
                     )
@@ -940,7 +919,7 @@ fun AiTaskSettingsScreen(
                         )
                     }
                     Ios5CellDivider()
-                    AiNavRow(
+                    Ios5NavRow(
                         title = "查看所有翻译对照",
                         onClick = onOpenSongTranslationEntries,
                     )
@@ -978,7 +957,7 @@ fun AiTaskSettingsScreen(
                 }
 
                 ios5Section("记录") {
-                    AiNavRow(
+                    Ios5NavRow(
                         title = "翻译历史",
                         onClick = onOpenSongTranslationLog,
                     )
@@ -994,11 +973,11 @@ fun AiTaskSettingsScreen(
 
             AiTaskId.SONG_INTRO -> {
                 ios5Section("歌曲介绍") {
-                    AiNavRow("系统提示词", "自定义输出规范与作品、乐章提示词", onOpenPrompt)
+                    Ios5NavRow("系统提示词", onClick = onOpenPrompt)
                     Ios5CellDivider()
-                    AiNavRow("语音引擎与音色", "朗读解说词用的 TTS", onOpenVoice)
+                    Ios5NavRow("语音引擎与音色", onClick = onOpenVoice)
                     Ios5CellDivider()
-                    AiNavRow("解说记录", "最近生成的解说与错误", onOpenLog)
+                    Ios5NavRow("解说记录", onClick = onOpenLog)
                     Ios5CellDivider()
                     Ios5SliderRow(
                         title = "语速",

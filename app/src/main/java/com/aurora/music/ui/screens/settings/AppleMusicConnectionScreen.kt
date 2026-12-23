@@ -3,10 +3,6 @@ package com.aurora.music.ui.screens.settings
 import android.content.Intent
 import android.media.session.PlaybackState
 import android.provider.Settings
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -14,11 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -28,7 +20,6 @@ import com.aurora.music.playback.AppleMusicIntroService
 import com.aurora.music.playback.AppleMusicIntroStatus
 import com.aurora.music.playback.AppleMusicNotificationListener
 import com.aurora.music.ui.ios5.Ios5CellDivider
-import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5NavRow
 import com.aurora.music.ui.ios5.Ios5SettingsPage
 import com.aurora.music.ui.ios5.Ios5SwitchRow
@@ -79,19 +70,18 @@ fun AppleMusicConnectionScreen(
 
     Ios5SettingsPage("Apple Music 连接", onBack) {
         ios5Section("状态") {
-            if (notificationAccess) {
-                StatusRow("通知访问", "已授权")
-            } else {
-                Ios5NavRow(
-                    title = "通知访问",
-                    subtitle = "未授权，无法读取 Apple Music",
-                    onClick = openNotificationAccess,
-                )
-            }
+            Ios5NavRow(
+                title = "通知访问",
+                subtitle = if (notificationAccess) "已授权" else "未授权，无法读取 Apple Music",
+                subtitleMaxLines = Int.MAX_VALUE,
+                onClick = if (notificationAccess) null else openNotificationAccess,
+            )
             Ios5CellDivider()
-            StatusRow(
+            Ios5NavRow(
                 title = "监听服务",
-                value = when {
+                onClick = null,
+                subtitleMaxLines = Int.MAX_VALUE,
+                subtitle = when {
                     !notificationAccess -> "等待授权"
                     listenerConnected -> "已连接"
                     else -> "未连接（系统回收了通知监听，正在尝试重新连接）"
@@ -102,15 +92,23 @@ fun AppleMusicConnectionScreen(
                 Ios5NavRow(
                     title = "重新连接监听服务",
                     subtitle = "自动重连不生效时，去通知使用权里关闭再打开「Apple Music 歌曲介绍」",
+                    subtitleMaxLines = Int.MAX_VALUE,
                     onClick = openNotificationAccess,
                 )
             }
             Ios5CellDivider()
-            StatusRow(title = "当前播放", value = playbackText(playback))
+            Ios5NavRow(
+                title = "当前播放",
+                subtitle = playbackText(playback),
+                subtitleMaxLines = Int.MAX_VALUE,
+                onClick = null,
+            )
             Ios5CellDivider()
-            StatusRow(
+            Ios5NavRow(
                 title = "介绍状态",
-                value = statusText(
+                onClick = null,
+                subtitleMaxLines = Int.MAX_VALUE,
+                subtitle = statusText(
                     status = status,
                     enabled = enabled,
                     hasAccess = notificationAccess,
@@ -139,24 +137,6 @@ fun AppleMusicConnectionScreen(
             Ios5NavRow(title = "解说缓存", onClick = onOpenHistory)
         }
         ios5FootNote("使用在线模型时，曲目信息和近期解说主题会发送给为歌曲介绍配置的模型。")
-    }
-}
-
-@Composable
-private fun StatusRow(title: String, value: String) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-        Text(
-            title,
-            color = Ios5Colors.TextPrimary,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Bold,
-        )
-        Text(
-            value,
-            color = Ios5Colors.TextSecondary,
-            fontSize = 13.sp,
-            modifier = Modifier.padding(top = 2.dp),
-        )
     }
 }
 
