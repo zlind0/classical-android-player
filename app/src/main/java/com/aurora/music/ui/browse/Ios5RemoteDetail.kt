@@ -1,7 +1,6 @@
 package com.aurora.music.ui.browse
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,24 +14,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,7 +51,7 @@ import com.aurora.music.ui.ios5.Ios5MusicCell
 import com.aurora.music.ui.ios5.Ios5NavBar
 import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.Ios5SongRow
-import com.aurora.music.ui.ios5.ScaledListText
+import com.aurora.music.ui.ios5.Ios5CompositionRow
 import com.aurora.music.ui.ios5.ios5Rows
 import com.aurora.music.ui.songtranslation.prefetchAlbumSongs
 import com.aurora.music.ui.songtranslation.translatedText
@@ -368,36 +360,12 @@ private fun LazyListScope.remoteMergedAlbumRows(
                                 )
                             },
                         ) {
-                            ScaledListText {
-                                Row(
-                                    Modifier.fillMaxWidth()
-                                        .alpha(if (rowPlayable) 1f else 0.45f)
-                                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Ios5RemoteStatusIcon()
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        translatedText(row.major),
-                                        color = if (hasCurrent) Ios5Colors.IosBlue else Ios5Colors.TextPrimary,
-                                        fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                            .clickable(enabled = rowPlayable) { onPlayAt(row.items.first().index) },
-                                    )
-                                    Icon(
-                                        if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                                        if (open) "收起" else "展开",
-                                        tint = Ios5Colors.TextSecondary,
-                                        modifier = Modifier.size(40.dp)
-                                            .clip(RoundedCornerShape(20.dp))
-                                            .clickable { onToggle(key) }
-                                            .padding(8.dp),
-                                    )
-                                }
-                            }
+                            Ios5CompositionRow(
+                                title = row.major, hasCurrent = hasCurrent, open = open,
+                                onPlay = { onPlayAt(row.items.first().index) },
+                                onToggle = { onToggle(key) },
+                                remote = true, playable = rowPlayable,
+                            )
                         }
                         if (open) {
                             Ios5CellDivider()

@@ -49,6 +49,9 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -148,6 +151,25 @@ import kotlinx.coroutines.launch
 private const val PAGE_SLIDE_MS = 340
 private val pageSlideSpec = tween<Float>(PAGE_SLIDE_MS, easing = CubicBezierEasing(0.42f, 0f, 0.58f, 1f))
 
+private class PagePreparation(val pageId: String) {
+    var composed by mutableStateOf(false)
+    var loading by mutableStateOf(false)
+}
+
+private val LocalPreparation = androidx.compose.runtime.compositionLocalOf<PagePreparation?> { null }
+internal val LocalCurrentPageId = androidx.compose.runtime.staticCompositionLocalOf<(() -> String)?> { null }
+
+// Only the initial library query blocks entry. Pagination and artwork keep loading independently.
+@Composable
+internal fun MusicPageLoading() {
+    val preparation = LocalPreparation.current
+    DisposableEffect(preparation) {
+        preparation?.loading = true
+        onDispose { preparation?.loading = false }
+    }
+    Ios5Loading()
+}
+
 /**
  * iOS5 页栈转场容器。
  *
@@ -174,6 +196,7 @@ private fun PageTransitionHost(
     var motion by remember { mutableStateOf(NavDirection.SWITCH) }
     var animating by remember { mutableStateOf(false) }
     val progress = remember { Animatable(1f) }
+    val preparation = remember(pageId) { PagePreparation(pageId) }
 
     // 组合被提前拆掉（如翻转/重建）时，动画协程会被取消，这里补一次清理，避免条目泄漏。
     DisposableEffect(Unit) {
@@ -183,6 +206,14 @@ private fun PageTransitionHost(
     LaunchedEffect(pageId) {
         val front = if (frontIsA) slotAId else slotBId
         if (pageId == front) return@LaunchedEffect
+        // Back during preparation leaves the original slot visible and intact.
+        if (animating && progress.value == 0f && pageId == (if (frontIsA) slotBId else slotAId)) {
+            frontIsA = !frontIsA
+            animating = false
+            if (frontIsA) slotBId = null else slotAId = null
+            onSettled()
+            return@LaunchedEffect
+        }
         // 打断上一轮动画时先收掉还在退场的页，避免归零时闪一下。
         // 注意：这里不能 cleanupPending——刚退栈、正要播退场动画的那一页还在 pendingCleanup 里。
         animating = false
@@ -193,6 +224,9 @@ private fun PageTransitionHost(
         frontIsA = !frontIsA
         if (motion != NavDirection.SWITCH) {
             animating = true
+            if (motion == NavDirection.FORWARD) {
+                snapshotFlow { preparation.composed && !preparation.loading }.first { it }
+            }
             progress.animateTo(1f, pageSlideSpec)
         }
         animating = false
@@ -204,8 +238,8 @@ private fun PageTransitionHost(
     BoxWithConstraints(modifier) {
         val widthPx = constraints.maxWidth.toFloat()
         // 槽 A / 槽 B 的调用位置固定，清空其中一个不会挪动另一个的组合位置。
-        PageSlot(slotAId, frontIsA, animating, motion, progress, widthPx, content)
-        PageSlot(slotBId, !frontIsA, animating, motion, progress, widthPx, content)
+        PageSlot(slotAId, frontIsA, animating, motion, progress, widthPx, preparation, content)
+        PageSlot(slotBId, !frontIsA, animating, motion, progress, widthPx, preparation, content)
     }
 }
 
@@ -217,6 +251,7 @@ private fun PageSlot(
     motion: NavDirection,
     progress: Animatable<Float, AnimationVector1D>,
     widthPx: Float,
+    preparation: PagePreparation,
     content: @Composable (String) -> Unit,
 ) {
     if (id == null) return
@@ -240,7 +275,23 @@ private fun PageSlot(
                     translationX = ((if (isFront) 1f else 0f) - p) * direction * widthPx
                     alpha = 1f
                 },
-        ) { content(id) }
+        ) {
+            val pending = preparation.takeIf {
+                id == it.pageId && isFront && animating && motion == NavDirection.FORWARD
+            }
+            CompositionLocalProvider(LocalPreparation provides pending) {
+                content(id)
+                if (pending != null) SideEffect { pending.composed = true }
+            }
+            // The old list remains on screen while the new page is being prepared.
+            if (!isFront && animating) {
+                Box(Modifier.matchParentSize().pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) awaitPointerEvent().changes.forEach { it.consume() }
+                    }
+                })
+            }
+        }
     }
 }
 
@@ -1005,7 +1056,10 @@ fun Ios5App() {
                     if (tabNav.canPop) {
                         BackHandler { tabNav.pop() }
                     }
-                    CompositionLocalProvider(LocalStaticNavBar provides !mergedBar) {
+                    CompositionLocalProvider(
+                        LocalStaticNavBar provides !mergedBar,
+                        LocalCurrentPageId provides remember(tabNav) { { tabNav.currentEntry.id } },
+                    ) {
                     PageTransitionHost(
                         // 用条目 id 而不是条目对象：标题回写会换新对象，不能因此触发转场
                         pageId = tabNav.currentEntry.id,
@@ -1358,7 +1412,7 @@ fun Ios5App() {
                                         ) {
                                             Column(Modifier.fillMaxSize()) {
                                                 Ios5NavBar(title = savedTitle, onBack = { tabNav.pop() })
-                                                Ios5Loading()
+                                                MusicPageLoading()
                                             }
                                         } else {
                                             com.aurora.music.ui.browse.Ios5RemoteDetail(

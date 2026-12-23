@@ -961,7 +961,10 @@ fun Ios5Cell(
 ) {
     val available = LocalRemoteAvailable.current
     val interaction = remember { MutableInteractionSource() }
-    val highlight = cellHighlight(interaction)
+    val currentPageId = LocalCurrentPageId.current
+    var destination by remember { mutableStateOf<String?>(null) }
+    val pressedHighlight = cellHighlight(interaction)
+    val highlight = if (destination != null && destination == currentPageId?.invoke()) 1f else pressedHighlight
     val selection = LocalIos5Tint.current?.active ?: cellSelection
     fun ink(color: Color) = androidx.compose.ui.graphics.lerp(color, Color.White, highlight)
     ScaledListText {
@@ -970,7 +973,11 @@ fun Ios5Cell(
                 .heightIn(min = Ios5Dimens.CellHeight)
                 .drawBehind { if (highlight > 0f) drawRect(selection, alpha = highlight) }
                 .alpha(if (available) 1f else 0.45f)
-                .clickable(interaction, indication = null, enabled = available, onClick = onClick)
+                .clickable(interaction, indication = null, enabled = available) {
+                    val before = currentPageId?.invoke()
+                    onClick()
+                    destination = currentPageId?.invoke()?.takeIf { it != before }
+                }
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1638,13 +1645,13 @@ fun Ios5SongRow(
         song.copy(title = translatedText(rowTitle))
     }
     val available = song.available && remoteAvailable
-    val interaction = remember { MutableInteractionSource() }
-    val highlight = cellHighlight(interaction)
+    val tap = remember { PlaybackTap() }
+    val highlight = tap.highlight()
     fun ink(color: Color) = androidx.compose.ui.graphics.lerp(color, Color.White, highlight)
     ScaledListText {
         Row(
             modifier.fillMaxWidth()
-                .audioActions(song.title, available, onClick, isSong = true, interaction = interaction) { it.share(song) }
+                .audioActions(song.title, available, { tap.play(onClick) }, isSong = true, interaction = tap.interaction) { it.share(song) }
                 .drawBehind { if (highlight > 0f) drawRect(cellSelection, alpha = highlight) }
                 .alpha(if (available) 1f else 0.45f)
                 .padding(horizontal = 12.dp, vertical = 5.dp)
@@ -1686,6 +1693,71 @@ fun Ios5SongRow(
                 Spacer(Modifier.width(6.dp))
             }
             Text(formatTime(song.durationSec), color = ink(Ios5Colors.TextSecondary), fontSize = Ios5SongDurationSize)
+        }
+    }
+}
+
+// A quick tap in a LazyColumn can deliver press and release in the same frame.
+// Start the hold on a confirmed click so scrolling and long presses never trigger it.
+private class PlaybackTap {
+    val interaction = MutableInteractionSource()
+    var token by mutableStateOf<Any?>(null)
+
+    fun play(action: () -> Unit) {
+        token = Any()
+        action()
+    }
+
+    @Composable
+    fun highlight(): Float {
+        val tap = token
+        if (tap != null) LaunchedEffect(tap) {
+            kotlinx.coroutines.delay(140)
+            if (token === tap) token = null
+        }
+        return cellHighlight(interaction, held = tap != null)
+    }
+}
+
+@Composable
+internal fun Ios5CompositionRow(
+    title: String,
+    hasCurrent: Boolean,
+    open: Boolean,
+    onPlay: () -> Unit,
+    onToggle: () -> Unit,
+    remote: Boolean = false,
+    playable: Boolean = true,
+) {
+    val tap = remember { PlaybackTap() }
+    val highlight = tap.highlight()
+    fun ink(color: Color) = androidx.compose.ui.graphics.lerp(color, Color.White, highlight)
+    ScaledListText {
+        Row(
+            Modifier.fillMaxWidth()
+                .alpha(if (playable) 1f else 0.45f)
+                .drawBehind { if (highlight > 0f) drawRect(cellSelection, alpha = highlight) }
+                .clickable(tap.interaction, indication = null, enabled = playable) { tap.play(onPlay) }
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (remote) {
+                com.aurora.music.ui.components.Ios5RemoteStatusIcon()
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(
+                translatedText(title),
+                color = ink(if (hasCurrent) Ios5Colors.IosBlue else Ios5Colors.TextPrimary),
+                fontFamily = Ios5Sans, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+            )
+            Icon(
+                if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                if (open) "收起" else "展开",
+                tint = ink(Ios5Colors.TextSecondary),
+                modifier = Modifier.size(40.dp).clip(RoundedCornerShape(20.dp))
+                    .clickable(onClick = onToggle).padding(8.dp),
+            )
         }
     }
 }
@@ -1991,14 +2063,16 @@ internal val cellSelection = Brush.verticalGradient(
 )
 
 @Composable
-internal fun cellHighlight(interaction: MutableInteractionSource): Float {
+internal fun cellHighlight(interaction: MutableInteractionSource, held: Boolean = false): Float {
     val pressed by interaction.collectIsPressedAsState()
     val focused by interaction.collectIsFocusedAsState()
-    val active = pressed || focused
+    val active = held || pressed || focused
     val strength by androidx.compose.animation.core.animateFloatAsState(
         if (active) 1f else 0f, tween(if (active) 0 else 180), label = "Cell highlight",
     )
-    return strength
+    // Even a zero-duration tween can publish its value a frame after the play indicator.
+    // Paint the confirmed tap immediately and keep the animation for the fade-out.
+    return if (held) 1f else strength
 }
 
 /** Stepped twelve-spoke activity indicator. Only the draw phase reads the animation. */

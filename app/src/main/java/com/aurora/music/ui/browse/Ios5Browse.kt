@@ -1,40 +1,26 @@
 package com.aurora.music.ui.browse
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,12 +43,12 @@ import com.aurora.music.ui.ios5.Ios5CellDivider
 import com.aurora.music.ui.ios5.Ios5Empty
 import com.aurora.music.ui.ios5.Ios5Group
 import com.aurora.music.ui.ios5.Ios5HeaderAction
-import com.aurora.music.ui.ios5.Ios5Loading
+import com.aurora.music.ui.ios5.MusicPageLoading
 import com.aurora.music.ui.ios5.Ios5MusicCell
 import com.aurora.music.ui.ios5.Ios5NavBar
 import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.Ios5SongRow
-import com.aurora.music.ui.ios5.ScaledListText
+import com.aurora.music.ui.ios5.Ios5CompositionRow
 import com.aurora.music.ui.ios5.ios5Rows
 import com.aurora.music.ui.songtranslation.prefetchAlbumSongs
 import com.aurora.music.ui.songtranslation.prefetchSongs
@@ -94,7 +80,7 @@ fun Ios5SongsBrowse(
         prefetchSongs(songs)
         remoteWithSongs.forEach { prefetchSongs(it.songs) }
         when {
-            loading -> Ios5Loading()
+            loading -> MusicPageLoading()
             songs.isEmpty() && remoteWithSongs.isEmpty() -> Ios5Empty("没有歌曲")
             else -> LazyColumn(
                 state = com.aurora.music.ui.rememberPersistentLazyListState("browse:songs"),
@@ -177,7 +163,7 @@ fun Ios5AlbumsBrowse(
             },
         )
         when {
-            loading -> Ios5Loading()
+            loading -> MusicPageLoading()
             albums.isEmpty() && remoteWithAlbums.isEmpty() -> Ios5Empty("没有专辑")
             else -> LazyColumn(
                 state = com.aurora.music.ui.rememberPersistentLazyListState("browse:albums"),
@@ -243,7 +229,7 @@ fun Ios5GroupsBrowse(
         Ios5NavBar(title = title, onBack = onBack, onSearch = onSearch)
         prefetchTranslations(remember(groups) { groups.map { it.name } })
         when {
-            loading -> Ios5Loading()
+            loading -> MusicPageLoading()
             groups.isEmpty() -> Ios5Empty("没有$title")
             else -> LazyColumn(
                 state = com.aurora.music.ui.rememberPersistentLazyListState("browse:groups:$title"),
@@ -354,7 +340,7 @@ fun Ios5FolderLevel(
     Column(Modifier.fillMaxSize()) {
         Ios5NavBar(title = translatedText(title.ifBlank { "文件夹" }), onBack = onBack, onSearch = onSearch)
         when {
-            st.loading -> Ios5Loading()
+            st.loading -> MusicPageLoading()
             st.content == null -> Ios5Empty("打不开这个文件夹")
             else -> {
                 val c = st.content!!
@@ -422,7 +408,7 @@ fun Ios5Detail(
             onSearch = onSearch,
         )
         when {
-            st.loading -> Ios5Loading()
+            st.loading -> MusicPageLoading()
             st.data == null -> Ios5Empty("找不到内容")
             else -> {
                 val d = st.data!!
@@ -541,33 +527,13 @@ fun Ios5Detail(
                                     val hasCurrent = segRow.items.any { it.song.id == player.current.id }
                                     item(key = gkey) {
                                         Ios5Group(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
-                                            ScaledListText {
-                                                Row(
-                                                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                ) {
-                                                    Text(
-                                                        translatedText(segRow.major),
-                                                        color = if (hasCurrent) com.aurora.music.ui.ios5.Ios5Colors.IosBlue
-                                                        else com.aurora.music.ui.ios5.Ios5Colors.TextPrimary,
-                                                        fontSize = 16.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.weight(1f)
-                                                            .clickable { onPlaySongs(d.tracks, segRow.items.first().index) },
-                                                    )
-                                                    Icon(
-                                                        if (open) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                                                        if (open) "收起" else "展开",
-                                                        tint = com.aurora.music.ui.ios5.Ios5Colors.TextSecondary,
-                                                        modifier = Modifier.size(40.dp).clip(RoundedCornerShape(20.dp))
-                                                            .clickable {
-                                                                mergeExpanded = if (open) mergeExpanded - gkey else mergeExpanded + gkey
-                                                            }.padding(8.dp),
-                                                    )
-                                                }
-                                            }
+                                            Ios5CompositionRow(
+                                                title = segRow.major, hasCurrent = hasCurrent, open = open,
+                                                onPlay = { onPlaySongs(d.tracks, segRow.items.first().index) },
+                                                onToggle = {
+                                                    mergeExpanded = if (open) mergeExpanded - gkey else mergeExpanded + gkey
+                                                },
+                                            )
                                             if (open) {
                                                 Ios5CellDivider()
                                                 segRow.items.forEachIndexed { vi, subItem ->
