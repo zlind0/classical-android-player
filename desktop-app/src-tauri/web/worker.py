@@ -6,16 +6,32 @@ import urllib.request
 
 
 def generate(request):
-    model = os.environ["POD_LLM_MODEL"]
-    key = os.environ.get("POD_LLM_KEY")
+    config = request["config"]
+    model = config["model"]
+    key = config["key"]
     if request["kind"] == "translation":
-        instruction = f"Translate the user's text into {request['lang']}. Return only the translation."
+        instruction = (f"把音乐元数据、作品名或乐章名翻译成{request['lang']}。保留编号、调性和速度标记，"
+                       "已是目标语言则原样返回。只返回译文。\n" + config["translation"])
         content = request["text"]
+    elif request["kind"] == "test":
+        instruction = "Reply with OK."
+        content = "Hello"
     else:
-        length = "分段详细" if request["detailed"] else "简要"
-        instruction = (f"用简体中文为听众{length}讲解这首音乐。介绍作品背景和可以听到的音乐特征。"
-                       "资料不足时明确说明，避免编造。只返回讲解正文。")
-        content = json.dumps({"title": request["text"], "artist": request["artist"]}, ensure_ascii=False)
+        work = request["content"]
+        rules = ["用简体中文为听众讲解音乐，适合直接朗读，避免编造。仅输出 JSON 对象。"]
+        if work["need_composition"]:
+            rules.extend([
+                "composition 为数组，依次写时代背景、作曲家、作品系列三段。"
+                "每项含 type（依次为 era、composer、work_series）、keyword（分别用国家,年份、作曲家,年龄、系列名，未知用 null）、text（正文）。",
+                config["composition"] or "简明介绍创作背景、作曲家和作品特点。",
+            ])
+        if work.get("movements"):
+            rules.extend([
+                "movements 为对象，以输入的四位 id 为键，乐章讲解正文字符串为值。",
+                config["movement"] or "简述当前乐章的旋律、节奏和聆听要点，不重复作品总述。",
+            ])
+        instruction = "\n".join(rules)
+        content = json.dumps(work, ensure_ascii=False)
     data = json.dumps({
         "model": model,
         "messages": [{"role": "system", "content": instruction},
@@ -24,9 +40,11 @@ def generate(request):
     headers = {"Content-Type": "application/json"}
     if key:
         headers["Authorization"] = f"Bearer {key}"
-    api = urllib.request.Request(os.environ["POD_LLM_URL"], data=data, headers=headers)
+    api = urllib.request.Request(config["url"], data=data, headers=headers)
     with urllib.request.urlopen(api, timeout=55) as response:
         answer = json.load(response)["choices"][0]["message"]["content"].strip()
+    if request["kind"] == "intro":
+        answer = answer[answer.index("{"):answer.rindex("}") + 1]
     return answer.encode()
 
 

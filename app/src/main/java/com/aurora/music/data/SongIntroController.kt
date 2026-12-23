@@ -132,6 +132,7 @@ class SongIntroController(
     private val llmModels: LlmModelStore,
     private val localLlm: LocalLlmClient,
     private val onlineLlm: LlmClient,
+    private val majorGroupResolver: suspend (Song) -> MajorGroup?,
 ) {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -157,9 +158,6 @@ class SongIntroController(
     internal lateinit var castHistory: AppleMusicIntroHistory
     internal var currentCast: (() -> ReceiveNowPlaying?)? = null
     internal var setCastDuck: ((ReceiveNowPlaying, Boolean) -> Unit)? = null
-
-    /** 查询曲目所属大作品分组（未合并返回 null）。 */
-    var majorGroupResolver: (suspend (Song) -> MajorGroup?)? = null
 
     /** 查询已缓存的曲名译文；冷启动先报曲名时使用，未命中回退原文。 */
     var titleTranslator: ((String) -> String?)? = null
@@ -486,16 +484,14 @@ class SongIntroController(
     suspend fun hasCachedIntroFor(song: Song): Boolean {
         if (song.id.isBlank()) return false
         val prefs = runCatching { store.songIntroPrefs.first() }.getOrNull() ?: return false
-        val rawGroup = if (prefs.briefMinorIntro) {
-            runCatching { majorGroupResolver?.invoke(song) }.getOrNull()
-        } else {
-            null
+        val group = try {
+            resolveIntroGroup(song, prefs.briefMinorIntro, majorGroupResolver)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return false
         }
-        val group = if (rawGroup != null && rawGroup.currentIndex < MAX_INTRO_MOVEMENTS) {
-            rawGroup.copy(items = rawGroup.items.take(MAX_INTRO_MOVEMENTS))
-        } else {
-            null
-        }
+
         if (group == null) {
             return readCompositionCache(song.title, song.introIdentity(), prefs.cacheEnabled).isNotEmpty()
         }
@@ -614,7 +610,7 @@ class SongIntroController(
 
     /** 冷启动先报曲名：作品名 + 乐章名，优先用已缓存的译文，未命中回退原文。 */
     private suspend fun buildTitlePrelude(song: Song): List<String> {
-        val group = runCatching { majorGroupResolver?.invoke(song) }.getOrNull()
+        val group = runCatching { majorGroupResolver(song) }.getOrNull()
         val raw = if (group != null) {
             listOf(group.majorTitle, group.currentMinor.minorTitle)
         } else {
@@ -763,7 +759,7 @@ class SongIntroController(
         }
         if (sessionCompositionKey == null) return
         groupUpdateJob = scope.launch {
-            val group = majorGroupResolver?.invoke(newSong)
+            val group = majorGroupResolver(newSong)
             if (group == null || group.majorKey != sessionCompositionKey) {
                 clearSessionRamCache()
                 if (_state.value.mode == SongIntroMode.ALWAYS_ON) refreshNextSongCache()
@@ -1102,17 +1098,7 @@ class SongIntroController(
         }
 
         try {
-            val rawGroup = if (prefs.briefMinorIntro) {
-                runCatching { majorGroupResolver?.invoke(prep.song) }.getOrNull()
-            } else {
-                null
-            }
-            val group = if (rawGroup != null && rawGroup.currentIndex < MAX_INTRO_MOVEMENTS) {
-                rawGroup.copy(items = rawGroup.items.take(MAX_INTRO_MOVEMENTS))
-            } else {
-                null
-            }
-
+            val group = resolveIntroGroup(prep.song, prefs.briefMinorIntro, majorGroupResolver)
             if (group == null) {
                 val cacheKey = prep.song.title.trim()
                 val identity = prep.song.introIdentity()
@@ -1170,8 +1156,9 @@ class SongIntroController(
 
             val workIdentity = group.introIdentity()
             var compositionSections = lookupCompositionCache(group, workIdentity, prefs.cacheEnabled)
-            val moveTexts = HashMap<Int, String>(group.items.size)
-            for (idx in group.items.indices) {
+            val indices = group.requestIndices()
+            val moveTexts = HashMap<Int, String>(indices.count())
+            for (idx in indices) {
                 val m = lookupMovementCache(group, idx, workIdentity, prefs.cacheEnabled)
                 if (!m.isNullOrBlank()) moveTexts[idx] = m
             }
@@ -1179,7 +1166,7 @@ class SongIntroController(
             val needComp = compositionSections.isEmpty()
             val needCurrentMove = moveTexts[group.currentIndex].isNullOrBlank()
             val missingIndices = if (needComp || needCurrentMove) {
-                group.items.indices.filter { moveTexts[it].isNullOrBlank() }
+                indices.filter { moveTexts[it].isNullOrBlank() }
             } else {
                 emptyList()
             }
@@ -1187,14 +1174,9 @@ class SongIntroController(
             if (needComp || missingIndices.isNotEmpty()) {
                 prep.markRequesting()
                 val trackTags = withContext(Dispatchers.IO) {
-                    group.items.map { readTrackId3(it.song) }
+                    group.items.take(MAX_INTRO_MOVEMENTS).map { readTrackId3(it.song) }
                 }
-                val compId3 = resolveCompositionId3(group.majorTitle, trackTags)
-                val encoded = encodeIntroJsonRequest(
-                    composition = compId3,
-                    needComposition = needComp,
-                    missingMovements = missingIndices.map { idx -> idx to group.items[idx].minorTitle },
-                )
+                val encoded = group.encodeIntroRequest(trackTags, needComp, missingIndices)
                 val sysPrompt = buildIntroJsonSystemPrompt(
                     outputSpecPrompt = prefs.outputSpecPrompt,
                     compositionPrompt = prefs.compositionPrompt,

@@ -140,6 +140,10 @@ fn read(path: &FilePath) -> Result<Option<Client>> {
 }
 
 fn write(path: &FilePath, client: Option<&Client>) -> Result<()> {
+    write_private(path, &Backup { version: 1, receiver: client.map(|c| &c.pair) })
+}
+
+pub(crate) fn write_private(path: &FilePath, value: &impl serde::Serialize) -> Result<()> {
     let temp = path.with_file_name(format!(".{}.tmp", uuid::Uuid::new_v4()));
     let mut opts = fs::OpenOptions::new();
     opts.write(true).create_new(true);
@@ -147,10 +151,7 @@ fn write(path: &FilePath, client: Option<&Client>) -> Result<()> {
     std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
     let mut file = opts.open(&temp)?;
     let result = (|| {
-        file.write_all(&serde_json::to_vec(&Backup {
-            version: 1,
-            receiver: client.map(|c| &c.pair),
-        })?)?;
+        file.write_all(&serde_json::to_vec(value)?)?;
         file.sync_all()?;
         drop(file);
         fs::rename(&temp, path)?;

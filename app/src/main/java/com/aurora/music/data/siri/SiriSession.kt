@@ -14,6 +14,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -49,44 +53,240 @@ internal class SiriSession(
     private var sessionId = ""
     private var library: SiriLibrary? = null
     private var conversation = SiriConversation()
-    @Volatile private var finishRecording = false
+    private sealed interface Event {
+        data class Audio(val frame: SiriFrame) : Event
+        data class Text(val version: SiriRevision, val value: String) : Event
+        data class Done(val version: SiriRevision, val again: Boolean) : Event
+        data class ShortStop(val version: SiriRevision) : Event
+        object Tap : Event
+    }
+
+    private var events = Channel<Event>(64)
+    private var recognizer = SiriRecognizer(container)
+    private val speaker = SiriSpeaker()
 
     fun activate() {
-        if (_state.value.phase == SiriPhase.LISTENING) {
-            finishRecording = true
+        if (job?.isActive == true) {
+            events.trySend(Event.Tap)
             return
         }
-        if (job?.isActive == true) return
         if (!_state.value.visible) {
             sessionId = UUID.randomUUID().toString()
             library = null
             _state.value = SiriState(visible = true)
         }
         val activeSession = sessionId
+        val inbox = Channel<Event>(64)
+        events = inbox
+        val asr = recognizer
+        val previous = job
+        phase(SiriPhase.LISTENING)
         job = scope.launch {
+            val token = UUID.randomUUID().toString()
+            var paused = false
             try {
-                while (true) {
-                    val text = hear()
-                    if (text.isBlank()) {
-                        line("没有听清。点麦克风再说一次。")
-                        break
+                previous?.join()
+                val vad = container.asrModels.ensureVadModel()
+                paused = container.settingsStore.aiTaskPrefs(AiTaskId.SIRI).first().siriPauseMusicWhileListening
+                if (paused) setMusicPaused(token, true)
+                coroutineScope {
+                    val ready = async { asr.prepare(vad) }
+                    val mic = launch {
+                        captureSiri(context, vad, speaker) { inbox.send(Event.Audio(it)) }
                     }
-                    line(text, user = true)
-                    log("用户", text)
-                    if (!respond(text)) break
+                    try {
+                        runTurns(inbox, asr, ready)
+                    } finally {
+                        mic.cancel()
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                line(error.message ?: "Siri 请求失败，请重试。")
+                if (sessionId == activeSession) line(error.message ?: "Siri 请求失败，请重试。")
             } finally {
-                if (_state.value.visible && sessionId == activeSession) phase(SiriPhase.READY)
+                inbox.cancel()
+                if (paused) setMusicPaused(token, false)
+                if (_state.value.visible && sessionId == activeSession) {
+                    _level.value = 0f
+                    phase(SiriPhase.READY)
+                }
             }
+        }
+    }
+
+    // Only this main-thread loop advances the input revision. Workers return tagged results.
+    private suspend fun runTurns(inbox: Channel<Event>, asr: SiriRecognizer, ready: Deferred<Unit>) = coroutineScope {
+        val endpoint = SiriEndpoint()
+        val ring = ArrayDeque<ShortArray>()
+        val audio = ShortArray(16000 * 60)
+        var size = 0
+        var silence = 0
+        var version = SiriRevision()
+        var shortCheck: Job? = null
+        var work: Job? = null
+        var text: String? = null
+        var pending = ""
+        var responding = false
+        var forced = false
+        var awaitQuiet = false
+
+        fun reset() {
+            version = version.invalidate()
+            work?.cancel()
+            shortCheck?.cancel()
+            speaker.stop()
+            work = null
+            text = null
+            awaitQuiet = false
+            forced = false
+            responding = false
+            silence = 0
+            size = 0
+            phase(SiriPhase.LISTENING)
+        }
+
+        fun append(samples: ShortArray) {
+            val count = minOf(samples.size, audio.size - size)
+            samples.copyInto(audio, size, 0, count)
+            size += count
+        }
+
+        val activeId = sessionId
+        while (true) {
+            when (val event = inbox.receive()) {
+                is Event.ShortStop -> {
+                    if (event.version != version || !responding) continue
+                    reset()
+                    ring.clear()
+                    continue
+                }
+                Event.Tap -> {
+                    if (responding || forced) {
+                        reset()
+                        ring.clear()
+                        continue
+                    }
+                    if (size == 0) ring.forEach(::append)
+                    awaitQuiet = silence < 96
+                    forced = true
+                }
+                is Event.Done -> {
+                    if (event.version != version) continue
+                    if (!event.again) {
+                        shortCheck?.cancel()
+                        break
+                    }
+                    pending = ""
+                    reset()
+                    ring.clear()
+                    continue
+                }
+                is Event.Text -> {
+                    if (event.version != version) continue
+                    text = event.value
+                    if (event.value.isNotBlank()) {
+                        val request = listOf(pending, event.value).filter { it.isNotBlank() }.joinToString("，")
+                        val gate = version.confirmed
+                        val revision = version
+                        work = launch {
+                            val again = respond(request, gate)
+                            inbox.send(Event.Done(revision, again))
+                        }
+                    }
+                }
+                is Event.Audio -> {
+                    val frame = event.frame
+                    if (ring.size == 20) ring.removeFirst()
+                    ring.addLast(frame.samples)
+                    if (responding && frame.checkShort && shortCheck?.isActive != true) {
+                        // A brief sound alone is insufficient to stop a reply. Confirm short commands locally.
+                        val revision = version
+                        val clip = ShortArray(ring.size * 512)
+                        ring.forEachIndexed { index, samples -> samples.copyInto(clip, index * 512) }
+                        shortCheck = launch {
+                            val command = asr.decode(clip).filter(Char::isLetter)
+                            if (command in setOf("停", "等等", "等一下", "别说了", "停一下", "打住")) {
+                                inbox.send(Event.ShortStop(revision))
+                            }
+                        }
+                    }
+                    if (awaitQuiet) {
+                        if (!frame.voice) awaitQuiet = false
+                        continue
+                    }
+                    if (frame.voice && (responding || forced)) reset()
+                    if (responding || forced) continue
+                    _level.value = frame.level
+                    if (frame.voice) {
+                        if (size > 0 && silence >= 320) {
+                            endpoint.resumedAfter(silence)
+                            version = version.invalidate()
+                            work?.cancel()
+                            work = null
+                            text = null
+                        }
+                        silence = 0
+                        if (size == 0) ring.forEach(::append) else append(frame.samples)
+                    } else {
+                        silence += 32
+                        if (size > 0) append(frame.samples)
+                        else if (silence >= 8000) {
+                            line("没有听清。点麦克风再说一次。")
+                            break
+                        }
+                    }
+                    if (size == audio.size) forced = true
+                }
+            }
+            if (responding) continue
+            if (forced) phase(SiriPhase.THINKING)
+            if (size == 0 && forced) break
+            if (size == 0 || (!forced && silence < 320)) continue
+            if (work == null) {
+                val revision = version
+                val clip = audio.copyOf(size)
+                work = launch {
+                    ready.await()
+                    inbox.send(Event.Text(revision, asr.decode(clip)))
+                }
+            }
+            val words = text ?: continue
+            if (!forced && silence < endpoint.waitMs(words)) continue
+            if (words.isBlank()) {
+                line("没有听清。点麦克风再说一次。")
+                break
+            }
+            responding = true
+            pending = listOf(pending, words).filter { it.isNotBlank() }.joinToString("，")
+            phase(SiriPhase.THINKING)
+            _level.value = 0f
+            line(words, user = true)
+            val clip = audio.copyOf(size)
+            launch(Dispatchers.IO) {
+                try {
+                    val buffer = java.nio.ByteBuffer.allocate(clip.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                    buffer.asShortBuffer().put(clip)
+                    container.siriHistory.recording(activeId, buffer.array())
+                    container.siriHistory.event(activeId, SiriDebugEvent("用户", words))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    android.util.Log.w("Siri", "Cannot save recording", e)
+                }
+            }
+            version.confirmed.complete(Unit)
         }
     }
 
     fun close() {
         job?.cancel()
+        speaker.stop()
+        val old = recognizer
+        recognizer = SiriRecognizer(container)
+        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            withContext(NonCancellable) { old.close() }
+        }
         conversation = SiriConversation()
         library = null
         _state.value = SiriState()
@@ -109,39 +309,7 @@ internal class SiriSession(
         }
     }
 
-    private suspend fun hear(): String {
-        finishRecording = false
-        phase(SiriPhase.LISTENING)
-        val pauseWhileListening = container.settingsStore.aiTaskPrefs(AiTaskId.SIRI).first().siriPauseMusicWhileListening
-        var pauseToken: String? = null
-        try {
-            val pcm = recordSiri(context, { finishRecording }, { _level.value = it }) {
-                if (pauseWhileListening) withContext(Dispatchers.Main.immediate) {
-                    val token = UUID.randomUUID().toString()
-                    pauseToken = token
-                    setMusicPaused(token, true)
-                }
-            }
-            if (pcm.isEmpty()) return ""
-            phase(SiriPhase.THINKING)
-            try {
-                container.siriHistory.recording(sessionId, pcm)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                android.util.Log.w("Siri", "Cannot save recording", error)
-            }
-            return transcribeSiri(container, pcm)
-        } finally {
-            pauseToken?.let { token ->
-                withContext(NonCancellable + Dispatchers.Main.immediate) {
-                    setMusicPaused(token, false)
-                }
-            }
-        }
-    }
-
-    private suspend fun respond(text: String): Boolean {
+    private suspend fun respond(text: String, confirmation: Deferred<Unit>): Boolean {
         val prefs = container.settingsStore.aiTaskPrefs(AiTaskId.SIRI).first()
         val template = withContext(Dispatchers.IO) {
             context.assets.open("siri_prompt.txt").bufferedReader().use { it.readText() }
@@ -154,8 +322,16 @@ internal class SiriSession(
         var answered = false
         // Bound the number of model responses independently of the individual lookup budget.
         repeat(prefs.maxLibrarySteps + 24) {
+            val raw = try {
+                generate(prefs, history.messages(system, memory), confirmation)
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                confirmation.await()
+                throw e
+            }
+            confirmation.await()
+            currentCoroutineContext().ensureActive()
             phase(SiriPhase.THINKING)
-            val raw = generate(prefs, history.messages(system, memory))
             val response = raw.substringAfterLast("</think>").trim()
             val parsed = parseSiriCommand(response)
             if (parsed == null || (parsed.calls.isEmpty() && !answered)) {
@@ -204,7 +380,17 @@ internal class SiriSession(
                                 saveMemory(parsed)
                                 listenAgain = false
                             }
-                            if (reply.speak) readAloud(reply.text, prefs)
+                            if (reply.speak) {
+                                try {
+                                    readAloud(reply.text, prefs)
+                                } catch (e: CancellationException) {
+                                    // Preserve the options already shown for follow-ups like “就第二个”.
+                                    val partial = results + mapOf("action" to name, "result" to mapOf("shown" to true)) +
+                                        parsed.calls.drop(index + 1).map { mapOf("action" to it.action, "skipped" to true) }
+                                    history.record(parsed, partial)
+                                    throw e
+                                }
+                            }
                             mapOf("shown" to true)
                         }
                         "listen" -> {
@@ -222,6 +408,7 @@ internal class SiriSession(
                                 }
                             }
                             val queued = name == "listen_queue"
+                            currentCoroutineContext().ensureActive()
                             check(playback(songs, tail, queued)) { "音乐播放器暂不可用。" }
                             line(if (queued) "已加入队列：${songs.first().title}" else "正在播放：${songs.first().title}")
                             val output = currentLibrary.selectionResult(songs)
@@ -258,7 +445,8 @@ internal class SiriSession(
     private suspend fun saveMemory(command: SiriCommand) {
         val text = command.memory ?: return
         try {
-            withContext(NonCancellable) { container.settingsStore.setSiriMemory(text) }
+            currentCoroutineContext().ensureActive()
+            container.settingsStore.setSiriMemory(text)
         } catch (error: java.io.IOException) {
             // A storage failure must never cause the model to replay a successful action.
             log("记忆", error.message.orEmpty())
@@ -292,18 +480,18 @@ internal class SiriSession(
     private suspend fun readAloud(text: String, prefs: AiTaskPrefs) {
         phase(SiriPhase.SPEAKING)
         try {
-            playSiriSpeech(container.ttsWorker.synthSiri(text, prefs.siriVoice, prefs.siriRate))
+            speaker.play(container.ttsWorker.synthSiri(text, prefs.siriVoice, prefs.siriRate))
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             line("内置语音播放失败", activity = true)
             log("语音", error.message.orEmpty())
         } finally {
-            if (_state.value.visible) phase(SiriPhase.THINKING)
+            if (currentCoroutineContext()[Job]?.isActive == true && _state.value.visible) phase(SiriPhase.THINKING)
         }
     }
 
-    private suspend fun generate(task: AiTaskPrefs, messages: List<ChatMessage>): String {
+    private suspend fun generate(task: AiTaskPrefs, messages: List<ChatMessage>, confirmation: Deferred<Unit>): String {
         val modelPrefs = container.settingsStore.multimodalPrefs.first()
         val spec = container.llmModels.pickUsable(modelPrefs.modelId).takeIf { task.localEnabled }
         val online = task.resolveOnline(container.settingsStore.onlineLlmConfigs.first()).takeIf { task.onlineEnabled }
@@ -320,6 +508,7 @@ internal class SiriSession(
             )
         }
         suspend fun remote(): String {
+            confirmation.await()
             val config = requireNotNull(online)
             val output = StringBuilder()
             container.onlineLlm.chatStream(config.endpoint, config.apiKey, config.model, messages,

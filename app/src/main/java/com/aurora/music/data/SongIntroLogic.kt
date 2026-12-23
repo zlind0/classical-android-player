@@ -44,6 +44,29 @@ data class MajorGroup(
     val currentMinor: MinorEntry get() = items[currentIndex]
 }
 
+// A failed lookup must not turn a movement into a standalone composition.
+internal suspend fun resolveIntroGroup(
+    song: Song,
+    briefMinorIntro: Boolean,
+    resolve: suspend (Song) -> MajorGroup?,
+): MajorGroup? = if (briefMinorIntro) resolve(song) else null
+
+// Limit the request, keeping the work identity and absolute movement indices intact.
+internal fun MajorGroup.requestIndices(): IntRange {
+    val start = currentIndex / MAX_INTRO_MOVEMENTS * MAX_INTRO_MOVEMENTS
+    return start until minOf(start + MAX_INTRO_MOVEMENTS, items.size)
+}
+
+internal fun MajorGroup.encodeIntroRequest(
+    trackTags: List<TrackId3>,
+    needComposition: Boolean,
+    missingIndices: List<Int>,
+): EncodedIntroRequest = encodeIntroJsonRequest(
+    composition = resolveCompositionId3(majorTitle, trackTags),
+    needComposition = needComposition,
+    missingMovements = missingIndices.map { it to items[it].minorTitle },
+)
+
 data class TrackId3(
     val sortKey: String,
     val title: String,

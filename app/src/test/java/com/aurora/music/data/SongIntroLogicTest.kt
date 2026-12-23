@@ -19,6 +19,24 @@ class SongIntroLogicTest {
     }
 
     @Test
+    fun introLookupFailureDoesNotFallBackToStandaloneTitle() = kotlinx.coroutines.runBlocking {
+        val song = Song("1", "Suite: II", "", "Album", "", 60)
+        val failure = IllegalStateException("Library unavailable")
+        val result = runCatching { resolveIntroGroup(song, true) { throw failure } }
+        assertEquals(failure, result.exceptionOrNull())
+        assertNull(resolveIntroGroup(song, false) { throw failure })
+        assertNull(resolveIntroGroup(song, true) { null })
+    }
+
+    @Test
+    fun lateMovementKeepsItsWorkAndAbsoluteIndex() {
+        val items = (0..105).map { MinorEntry(Song("$it", "Suite: $it", "", "Album", "", 60), "$it") }
+        val group = MajorGroup("album", "Suite", 102, items)
+        assertEquals(100..105, group.requestIndices())
+        assertEquals(0..99, group.copy(currentIndex = 99).requestIndices())
+    }
+
+    @Test
     fun nextModeOnClick_cyclesThreeStates() {
         assertEquals(SongIntroMode.ONCE, nextModeOnClick(SongIntroMode.OFF))
         assertEquals(SongIntroMode.ALWAYS_ON, nextModeOnClick(SongIntroMode.ONCE))
@@ -264,7 +282,7 @@ class SongIntroLogicTest {
     }
 
     @Test
-    fun findMajorGroupWithFallback_resolvesOperaActWhenMergeTableIsMissingOrPresent() {
+    fun findMajorGroup_resolvesOperaActWithLiveOrStoredRows() {
         val tracks = listOf(
             Song("1", "Orfeo ed Euridice: Atto primo. Pantomima", "Herbert von Karajan", "13-Opera", "", 137, albumId = "album::13-opera"),
             Song("2", "Orfeo ed Euridice: Atto primo. Aria: \"Chiamo il mio ben cosi\" (Orfeo)", "Herbert von Karajan", "13-Opera", "", 448, albumId = "album::13-opera"),
@@ -287,20 +305,20 @@ class SongIntroLogicTest {
         val ouverture = tracks[9]
         val terzett = tracks[12]
 
-        val fromNull = findMajorGroupWithFallback(null, tracks, terzett)
-        assertNotNull(fromNull)
-        assertEquals("Die Fledermaus: Erster Akt.", fromNull!!.majorTitle)
-        assertEquals(5, fromNull.items.size)
-        assertEquals(3, fromNull.currentIndex)
+        val liveGroup = resolveAlbumIntroGroup(terzett, tracks, true, 2) { true }
+        assertNotNull(liveGroup)
+        assertEquals("Die Fledermaus: Erster Akt.", liveGroup!!.majorTitle)
+        assertEquals(5, liveGroup.items.size)
+        assertEquals(3, liveGroup.currentIndex)
 
-        val ouvertureFromNull = findMajorGroupWithFallback(null, tracks, ouverture)
-        assertNotNull(ouvertureFromNull)
-        assertEquals("Die Fledermaus: Erster Akt.", ouvertureFromNull!!.majorTitle)
-        assertEquals(0, ouvertureFromNull.currentIndex)
+        val liveOuverture = resolveAlbumIntroGroup(ouverture, tracks, true, 2) { true }
+        assertNotNull(liveOuverture)
+        assertEquals("Die Fledermaus: Erster Akt.", liveOuverture!!.majorTitle)
+        assertEquals(0, liveOuverture.currentIndex)
 
         val precomputed = parseMergeJson(buildMergeJson(tracks))
-        val fromTable = findMajorGroupWithFallback(precomputed, tracks, terzett)
-        assertEquals(fromNull, fromTable)
+        val fromTable = findMajorGroup(precomputed, tracks, terzett)
+        assertEquals(liveGroup, fromTable)
     }
 
     @Test

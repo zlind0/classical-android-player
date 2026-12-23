@@ -1,5 +1,11 @@
 package com.aurora.music.data.siri
 
+import com.aurora.music.data.encodeIntroRequest
+import com.aurora.music.data.requestIndices
+import com.aurora.music.data.resolveAlbumIntroGroup
+import com.aurora.music.data.resolveIntroGroup
+import com.aurora.music.data.SongIntroPrefs
+import kotlinx.coroutines.runBlocking
 import com.aurora.music.data.SavedStackEntry
 import com.aurora.music.data.SavedUiState
 import com.aurora.music.data.SiriToolHintMode
@@ -168,6 +174,39 @@ class SiriTest {
         assertEquals(listOf("Prelude No. 15"), titles("Chopin&(Raindrop|Prelude No. 15|Op. 28 No. 15)"))
         assertEquals(listOf("Prelude No. 15", "Raindrop"), titles("Chopin&Prelude No. 15|Raindrop"))
         assertThrows(IllegalArgumentException::class.java) { titles("Chopin&(Raindrop|)") }
+    }
+
+    @Test
+    fun alwaysOnIntroUsesTheFullSuiteWhenSiriStartsAtTheSecondMovement() = runBlocking {
+        val tracks = listOf("Prélude", "Sarabande", "Toccata").mapIndexed { index, title ->
+            Song("file:$index", "Pour le piano, suite: $title", "Haas", "Debussy", "", 240,
+                albumId = "album", path = "/music/$index.flac")
+        }
+        val library = SiriLibrary(tracks, true, { true }, 2)
+        val query = JsonParser.parseString("""{"query":"Sarabande","expand":true}""").asJsonObject
+        val id = searchEntries(library.search(query)).single().get("id").asString
+        val selected = library.selection(JsonParser.parseString("""{"track_ids":["$id"]}""").asJsonObject).single()
+        val queue = listOf(selected) + library.continuation(selected)
+        assertEquals(tracks.drop(1), queue)
+        val album = tracks.reversed() + tracks.first().copy(id = "missing", path = "/music/1a.flac",
+            title = "Unrelated", available = false)
+        val groups = queue.map { song ->
+            requireNotNull(resolveIntroGroup(song, SongIntroPrefs().briefMinorIntro) {
+                resolveAlbumIntroGroup(it, album, true, 2) { true }
+            })
+        }
+        assertEquals(listOf(1, 2), groups.map { it.currentIndex })
+        assertEquals("Pour le piano, suite", groups.first().majorTitle.trimEnd(':'))
+        assertEquals(tracks, groups.first().items.map { it.song })
+        assertEquals(groups.first().copy(currentIndex = 2), groups.last())
+
+        val group = groups.first()
+        val request = group.encodeIntroRequest(emptyList(), true, group.requestIndices().toList())
+        val json = JsonParser.parseString(request.userJson).asJsonObject
+        assertEquals(group.majorTitle, json.getAsJsonObject("composition").get("title").asString)
+        assertEquals(listOf("Prélude", "Sarabande", "Toccata"),
+            json.getAsJsonArray("movements").map { it.asJsonObject.get("title").asString })
+        assertEquals(listOf(0, 1, 2), request.idToMovementIndex.values.toList())
     }
 
     @Test

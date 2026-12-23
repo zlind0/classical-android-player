@@ -76,19 +76,18 @@ fun findMajorGroup(
     return null
 }
 
-/** 从预计算合并表查整组 [MajorGroup]；预计算表尚未就绪（lib == null）时对同专辑曲目实时分词兜底。 */
-fun findMajorGroupWithFallback(
-    lib: List<MergedRow>?,
-    songs: List<Song>,
+/** 点播队列可能从任意乐章开始。与 Siri 一样，按完整可播放专辑和当前合并参数分组。 */
+internal fun resolveAlbumIntroGroup(
     song: Song,
+    tracks: List<Song>,
+    fromFiles: Boolean,
+    noiseWords: Int,
+    shouldMerge: (List<Song>) -> Boolean,
 ): MajorGroup? {
-    if (songs.isEmpty() || song.id.isBlank()) return null
-    val rows = lib ?: if (songs.size > 1) {
-        mergeTracks(songs.map { MergeInput(it.id, it.title) })
-    } else {
-        return null
-    }
-    return findMajorGroup(rows, songs, song)
+    val ordered = tracks.filter { it.available }.sortedWith(albumTrackComparator(fromFiles).thenBy { it.id })
+    if (ordered.size < 2 || !shouldMerge(ordered)) return null
+    val rows = mergeTracks(ordered.map { MergeInput(it.id, it.title) }, noiseWords)
+    return findMajorGroup(rows, ordered, song)
 }
 
 /** 按曲库开关判定这批曲目允不允许合并：全部落在开了开关的库里才并。 */

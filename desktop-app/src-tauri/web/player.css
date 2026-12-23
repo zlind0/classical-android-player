@@ -600,3 +600,11 @@ tbody tr[data-unavailable] { color: var(--muted); }
 .toc-row button:first-child { width: 30px; text-align: center; }
 .toc-row button:disabled { visibility: hidden; }
 .toc-row[data-root] { font-weight: bold; }
+
+#details-intro:not(:empty) {
+  margin-top: 16px;
+  max-height: 35vh;
+  overflow: auto;
+  white-space: pre-line;
+  line-height: 1.7;
+}

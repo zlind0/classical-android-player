@@ -26,6 +26,12 @@ use std::{
 use tauri::{ipc::CapabilityBuilder, Manager};
 use tokio::{io::AsyncWriteExt, process::Command};
 
+mod work;
+
+pub(crate) fn settings_changed() {
+    RESOURCE_REVISION.fetch_add(1, Ordering::Relaxed);
+}
+
 const DEFAULT_LANGUAGE: &str = "简体中文";
 static RESOURCE_REVISION: AtomicU64 = AtomicU64::new(0);
 static ACTIVE_LANGUAGES: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
@@ -185,6 +191,15 @@ pub fn routes() -> Router<HttpState> {
                 asset(
                     "text/javascript; charset=utf-8",
                     include_str!("../web/player.js"),
+                )
+            }),
+        )
+        .route(
+            "/works.js",
+            get(|| async {
+                asset(
+                    "text/javascript; charset=utf-8",
+                    include_str!("../web/works.js"),
                 )
             }),
         )
@@ -868,6 +883,9 @@ struct ResourceLookup {
     #[serde(default)]
     texts: Vec<String>,
     intro: Option<String>,
+    #[serde(default)]
+    composed: Vec<[String; 3]>,
+    work: Option<work::Work>,
 }
 
 fn cached_intro(
@@ -884,13 +902,60 @@ fn cached_intro(
     ).optional()
 }
 
+// Like SongTranslationController.resolveComposed, keep the two reusable
+// translations and publish the joined title for clients without album context.
+fn compose_translations(
+    state: &HttpState,
+    lang: &str,
+    titles: &[[String; 3]],
+) -> Result<(), Failure> {
+    if titles.is_empty() {
+        return Ok(());
+    }
+    let mut conn = state.db.lock();
+    let tx = conn.transaction().map_err(internal)?;
+    let mut added = 0;
+    {
+        let mut insert = tx
+            .prepare(
+                "INSERT OR IGNORE INTO player_resources(kind,lang,identity,entry)
+             SELECT 'translation',?1,?2,json_object('s',?2,'t',
+               trim(json_extract(a.entry,'$.t')) || ' ' || trim(json_extract(b.entry,'$.t')))
+             FROM player_resources a JOIN player_resources b ON a.kind=b.kind AND a.lang=b.lang
+             WHERE a.kind='translation' AND a.lang=?1 AND a.identity=?3 AND b.identity=?4",
+            )
+            .map_err(internal)?;
+        for [full, major, minor] in titles.iter().take(1024) {
+            if [full, major, minor]
+                .iter()
+                .any(|s| s.trim().is_empty() || s.encode_utf16().count() > 300)
+            {
+                continue;
+            }
+            added += insert
+                .execute(params![lang, full.trim(), major.trim(), minor.trim()])
+                .map_err(internal)?;
+        }
+    }
+    tx.commit().map_err(internal)?;
+    if added > 0 {
+        RESOURCE_REVISION.fetch_add(1, Ordering::Relaxed);
+    }
+    Ok(())
+}
+
 async fn resource_lookup(
     State(state): State<HttpState>,
     headers: HeaderMap,
     Json(input): Json<ResourceLookup>,
 ) -> Result<Json<Value>, Failure> {
     player_origin(&headers)?;
-    let lang = input.lang.trim();
+    let settings = crate::llm::llm_settings().ok();
+    let lang = settings
+        .as_ref()
+        .map(|config| config.language.trim())
+        .filter(|language| !language.is_empty())
+        .unwrap_or(input.lang.trim());
     if !input.texts.is_empty()
         && !lang.is_empty()
         && lang != DEFAULT_LANGUAGE
@@ -905,6 +970,7 @@ async fn resource_lookup(
         }
         active.push((lang.to_owned(), Instant::now()));
     }
+    compose_translations(&state, lang, &input.composed)?;
     let conn = state.db.lock();
     let mut translations = BTreeMap::new();
     let mut stmt = conn.prepare(
@@ -923,21 +989,26 @@ async fn resource_lookup(
             translations.insert(text, value);
         }
     }
-    let intro = input
-        .intro
-        .as_deref()
-        .filter(|title| !title.trim().is_empty())
-        .map(|title| cached_intro(&conn, title.trim(), None))
-        .transpose()
-        .map_err(internal)?
-        .flatten()
-        .map(|entry| serde_json::from_str::<Value>(&entry))
-        .transpose()
-        .map_err(internal)?;
+    let intro = if let Some(work) = input.work {
+        Some(work.lookup(&conn)?.combined())
+    } else {
+        input
+            .intro
+            .as_deref()
+            .filter(|title| !title.trim().is_empty())
+            .map(|title| cached_intro(&conn, title.trim(), None))
+            .transpose()
+            .map_err(internal)?
+            .flatten()
+            .map(|entry| serde_json::from_str::<Value>(&entry))
+            .transpose()
+            .map_err(internal)?
+    };
     Ok(Json(json!({
         "translations": translations, "intro": intro,
         "revision": RESOURCE_REVISION.load(Ordering::Relaxed),
-        "canGenerate": std::env::var_os("POD_LLM_URL").is_some() && std::env::var_os("POD_LLM_MODEL").is_some(),
+        "language": lang,
+        "canGenerate": settings.clone().and_then(crate::llm::active).is_some(),
     })))
 }
 
@@ -971,10 +1042,8 @@ struct GenerateRequest {
     kind: String,
     lang: String,
     text: String,
-    #[serde(default)]
-    artist: String,
-    #[serde(default)]
-    detailed: bool,
+    composed: Option<[String; 3]>,
+    work: Option<work::Work>,
 }
 
 async fn generate(
@@ -990,47 +1059,35 @@ async fn generate(
     {
         return Err((StatusCode::BAD_REQUEST, "请输入 1–4000 字"));
     }
-    let lang = if input.kind == TRANSLATION {
-        &input.lang
-    } else {
-        ""
-    };
-    let intro_kind = if input.detailed { "detailed" } else { "brief" };
-    let existing: Option<String> = {
-        let conn = state.db.lock();
-        if input.kind == TRANSLATION {
-            conn.query_row(
-                "SELECT entry FROM player_resources WHERE kind='translation' AND lang=?1 AND identity=?2",
-                params![lang, text], |row| row.get(0),
-            ).optional()
-        } else {
-            cached_intro(&conn, text, Some(intro_kind))
-        }.map_err(internal)?
-    };
-    if let Some(entry) = existing {
-        return Ok(Json(serde_json::from_str(&entry).map_err(internal)?));
+    let lang = input.lang.trim();
+    if input.kind == TRANSLATION {
+        let cached: Option<String> = state.db.lock().query_row(
+            "SELECT entry FROM player_resources WHERE kind='translation' AND lang=?1 AND identity=?2",
+            params![lang, text], |row| row.get(0),
+        ).optional().map_err(internal)?;
+        if let Some(entry) = cached {
+            return Ok(Json(serde_json::from_str(&entry).map_err(internal)?));
+        }
     }
-    if std::env::var_os("POD_LLM_URL").is_none() || std::env::var_os("POD_LLM_MODEL").is_none() {
-        return Err((
-            StatusCode::SERVICE_UNAVAILABLE,
-            "请为桌面服务配置 POD_LLM_URL 和 POD_LLM_MODEL",
-        ));
-    }
+    let config = crate::llm::llm_settings()
+        .ok()
+        .and_then(crate::llm::active)
+        .ok_or((StatusCode::SERVICE_UNAVAILABLE, "请在设置中配置 LLM"))?;
     let _permit = GENERATION
         .try_acquire()
         .map_err(|_| (StatusCode::TOO_MANY_REQUESTS, "正在生成资源，请稍后再试"))?;
-    let request = json!({
-        "kind": input.kind, "lang": input.lang, "text": text,
-        "artist": input.artist, "detailed": input.detailed,
-    });
+    if input.kind == INTRO {
+        let work = input
+            .work
+            .ok_or((StatusCode::BAD_REQUEST, "缺少作品信息"))?;
+        return Ok(Json(work.generate(&state, &config).await?));
+    }
+    let request = json!({"kind": TRANSLATION, "lang": lang, "text": text, "config":config});
     let output = run_worker("generate", request).await?;
     let content = String::from_utf8(output).map_err(internal)?;
-    let entry = if input.kind == INTRO {
-        json!({"t": text, "k": intro_kind, "c": content, "m": std::env::var("POD_LLM_MODEL").unwrap_or_default()})
-    } else {
-        json!({"s": text, "t": content})
-    };
+    let entry = json!({"s":text,"t":content});
     store_entries(&state, &input.kind, lang, std::slice::from_ref(&entry))?;
+    compose_translations(&state, lang, input.composed.as_slice())?;
     Ok(Json(entry))
 }
 
@@ -1059,6 +1116,18 @@ async fn speech(headers: HeaderMap, Json(input): Json<SpeechRequest>) -> Result<
     )
     .await?;
     Ok(([(header::CONTENT_TYPE, "audio/wav")], output).into_response())
+}
+
+#[tauri::command]
+pub async fn test_llm(config: crate::llm::Config) -> Result<(), String> {
+    config.validate()?;
+    if config.url.is_empty() {
+        return Err("请先填写服务地址和模型".into());
+    }
+    run_worker("generate", json!({"kind":"test","config":config}))
+        .await
+        .map(|_| ())
+        .map_err(|(_, message)| message.to_owned())
 }
 
 async fn run_worker(mode: &'static str, request: Value) -> Result<Vec<u8>, Failure> {
@@ -1109,11 +1178,10 @@ mod tests {
     use std::sync::Arc;
     use tower::ServiceExt;
 
-    #[tokio::test]
-    async fn android_resources_merge_and_round_trip() {
+    fn test_state() -> HttpState {
         let dir = std::env::temp_dir().join(format!("pod-player-{}", uuid::Uuid::new_v4()));
         let (sender, _) = tokio::sync::mpsc::unbounded_channel();
-        let state = HttpState {
+        HttpState {
             db: Arc::new(crate::db::Db::open(&dir.join("library.db")).unwrap()),
             info: Arc::new(crate::models::ServerInfo {
                 device_id: "desktop".into(),
@@ -1124,8 +1192,110 @@ mod tests {
             cache_dir: dir.clone(),
             pairing: Arc::new(crate::relay_pairing::PairingState::new(sender)),
             feed: Arc::new(crate::ebook_feed::FeedService::new(dir.clone(), &dir)),
-        };
+        }
+    }
 
+    #[test]
+    fn compose_and_export_translations() {
+        let state = test_state();
+        let titles = [["Suite - II".to_owned(), "Suite".to_owned(), "II".to_owned()]];
+        store_entries(
+            &state,
+            TRANSLATION,
+            "简体中文",
+            &[
+                json!({"s":"Suite","t":"组曲"}),
+                json!({"s":"II","t":"第二乐章"}),
+            ],
+        )
+        .unwrap();
+        for lang in ["English", "简体中文", "简体中文"] {
+            compose_translations(&state, lang, &titles).unwrap();
+        }
+        let Json(sync) = payload(&state, TRANSLATION, "简体中文", true).unwrap();
+        assert_eq!(sync["count"], 3);
+        assert!(sync["entries"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({"s":"Suite - II","t":"组曲 第二乐章"})));
+        assert!(read_entries(&state, TRANSLATION, "English")
+            .unwrap()
+            .is_empty());
+        let dir = state.cache_dir.clone();
+        drop(state);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn generate_work_and_sync_android_entries() {
+        let state = test_state();
+        let mock = Router::new().route("/chat/completions", post(|Json(body):Json<Value>| async move {
+            let input: Value = serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
+            assert_eq!(input["composition"]["title"], "Suite No. 1");
+            assert_eq!(input["need_composition"], true);
+            let moves = input["movements"].as_array().unwrap();
+            assert_eq!(moves.len(),2);
+            let mut result = json!({"composition":[{"type":"era","text":"背景"},{"type":"composer","text":"作曲家"},{"type":"work_series","text":"组曲"}],"movements":{}});
+            for item in moves {
+                result["movements"][item["id"].as_str().unwrap()] = item["title"].clone();
+            }
+            Json(json!({"choices":[{"message":{"content":result.to_string()}}]}))
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = crate::llm::Config {
+            url: format!("http://{}/chat/completions", listener.local_addr().unwrap()),
+            model: "mock".into(),
+            ..Default::default()
+        };
+        let server = tokio::spawn(async move { axum::serve(listener, mock).await.unwrap() });
+        let mut input = json!({"device":"desktop","major":"Suite No. 1","index":1,"tracks":[
+            {"title":"Suite No. 1 I","minor":"I","artist":"A & B","album":"Album","id":"1"},
+            {"title":"Suite No. 1 II","minor":"II","artist":"A & B","album":"Album","id":"2"}
+        ]});
+        let work: work::Work = serde_json::from_value(input.clone()).unwrap();
+        let result = work.generate(&state, &config).await.unwrap();
+        server.abort();
+        assert_eq!(result["c"], "背景\n作曲家\n组曲\nII");
+        assert_eq!(
+            result["work"],
+            "ff03a3eaa097f093de5be71d5102417f5b5d79b9c14245f15a44288a0c1e1116"
+        );
+        let Json(sync) = payload(&state, INTRO, "", true).unwrap();
+        assert_eq!(sync["count"], 3);
+        let entries = sync["entries"].as_array().unwrap();
+        let second = entries.iter().find(|e| e["mi"] == 1).unwrap();
+        assert_eq!(
+            second["i"],
+            "68a49ce3e0eb56b48a06c606de4f4434bff564add4f31030732e5d4916c61bb2"
+        );
+        assert_eq!(second["mt"], "II");
+        assert_eq!(second["rt"], "Suite No. 1");
+        let other = test_state();
+        store_entries(&other, INTRO, "", entries).unwrap();
+        input["index"] = json!(0);
+        let first: work::Work = serde_json::from_value(input.clone()).unwrap();
+        assert_eq!(
+            first.generate(&other, &config).await.unwrap()["movement"],
+            "I"
+        );
+        input["tracks"][0]["artist"] = json!("Another artist");
+        let different: work::Work = serde_json::from_value(input).unwrap();
+        assert!(different
+            .lookup(&other.db.lock())
+            .unwrap()
+            .combined()
+            .is_null());
+        for db in [state, other] {
+            let dir = db.cache_dir.clone();
+            drop(db);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn android_resources_merge_and_round_trip() {
+        let state = test_state();
+        let dir = state.cache_dir.clone();
         let downloads = Arc::new(AtomicU64::new(0));
         let translation_downloads = downloads.clone();
         let android = Router::new()

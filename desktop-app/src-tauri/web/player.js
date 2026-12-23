@@ -1,3 +1,4 @@
+import { indexWorks, workOf, titleParts } from "./works.js";
 import { openReader, closeReader } from "./reader.js";
 import { albumCoverSize, appName, columnDefinitions, defaultPreferences, decodeView, loadSession, loadState, saveSession, saveState } from "./player-state.js";
 
@@ -100,6 +101,7 @@ function sourceId(snapshot, host) {
 function cacheLibrary(snapshot, host) {
   const device = sourceId(snapshot, host);
   snapshot.music = snapshot.music.map((track) => identify(track, device, host));
+  indexWorks(snapshot, compareAlbumTracks);
   snapshot.chapters = (snapshot.audiobooks || []).flatMap((book) => (book.chapters || []).map((chapter, index) =>
     identify({
       ...chapter, id: JSON.stringify([book.id, index]), albumId: book.id, album: book.title,
@@ -479,7 +481,7 @@ function render() {
       } else if (key === "title") {
         const title = document.createElement("span");
         const original = track.title || "未命名曲目";
-        translateLabel(title, original);
+        translateLabel(title, original, track);
         cell.title = track.unavailable ? `${original}（媒体库不可用）` : original;
         const drag = document.createElement("span");
         drag.className = "track-drag";
@@ -1122,7 +1124,7 @@ function setAlbumCover(image, track, artwork = track ? albumArtwork(track) : [])
 function renderDetails() {
   const track = queue[playing]?.track;
   if (!track) return;
-  translateLabel($("details-title"), track.title || "未命名曲目");
+  translateLabel($("details-title"), track.title || "未命名曲目", track);
   trackByline($("details-artist"), track);
   queueTranslationRefresh();
   setAlbumCover($("details-art"), track);
@@ -1147,12 +1149,13 @@ function playAt(index, restored) {
   finishAutomaticIntro(false);
   introOnce = queuedIntro;
   playing = index;
+  $("details-intro").textContent = "";
   completed = restored?.completed ?? false;
   pendingMediaResume = restored;
   if (!restored) unresolvedPlayback = null;
   const { track, host } = entry;
   audio.src = trackUrl(track);
-  translateLabel($("playing-title"), track.title || "未命名曲目");
+  translateLabel($("playing-title"), track.title || "未命名曲目", track);
   trackByline($("playing-artist"), track);
   renderResourceControls();
   queueTranslationRefresh();
@@ -1591,6 +1594,7 @@ const translatedCache = new Map();
 const attemptedTranslations = new Set();
 let translationRefresh;
 let cacheRevision;
+let lastSpokenWork;
 let introOnce = false;
 let introJob;
 let autoSpeechUrl;
@@ -1602,15 +1606,24 @@ function translatedText(text) {
   return state.prefs.translation ? translatedCache.get(text.trim()) || text : text;
 }
 
-function translateLabel(element, text) {
+const labelParts = new WeakMap();
+
+function translateLabel(element, text, track) {
   element.dataset.originalText = text;
-  element.textContent = translatedText(text);
+  labelParts.set(element, track?.title ? titleParts(track) : [text]);
+  updateLabel(element);
+}
+
+function updateLabel(element) {
+  const parts = labelParts.get(element);
+  const original = element.dataset.originalText;
+  const full = translatedCache.get(original.trim());
+  element.textContent = state.prefs.translation && !full && parts?.every(part => translatedCache.get(part.trim()))
+    ? parts.map(translatedText).join(" ") : translatedText(original);
 }
 
 function updateTranslatedLabels() {
-  for (const element of document.querySelectorAll("[data-original-text]")) {
-    element.textContent = translatedText(element.dataset.originalText);
-  }
+  document.querySelectorAll("[data-original-text]").forEach(updateLabel);
 }
 
 function clearTranslationCache() {
@@ -1627,31 +1640,47 @@ function queueTranslationRefresh() {
 async function refreshTranslationLabels() {
   if (!state.prefs.translation) return;
   const lang = state.prefs.translationLanguage;
-  const texts = [...new Set([...document.querySelectorAll("[data-original-text]")]
-    .map((element) => element.dataset.originalText.trim())
+  const labels = [...document.querySelectorAll("[data-original-text]")];
+  const composed = labels.flatMap(element => {
+    const parts = labelParts.get(element);
+    return parts?.length === 2 ? [[element.dataset.originalText, ...parts]] : [];
+  });
+  const texts = [...new Set(labels.flatMap(element => [element.dataset.originalText, ...(labelParts.get(element) || [])])
+    .map(text => text.trim())
     .filter((text) => text && !translatedCache.has(text)))].slice(0, 1024);
-  if (!texts.length) return;
+  const current = queue[playing]?.track;
+  const sources = current && !current.audiobook ? [...titleParts(current), current.artist, current.album] : [];
+  if (!texts.length && !sources.some(s => s && !translatedCache.get(s.trim()) && !attemptedTranslations.has(s.trim()))) return;
   try {
-    const response = await post("/player/resource-lookup", { lang, texts });
+    const response = await post("/player/resource-lookup", { lang, texts, composed });
     const data = await response.json();
     if (!state.prefs.translation || state.prefs.translationLanguage !== lang) return;
-    if (cacheRevision !== undefined && data.revision !== cacheRevision) clearTranslationCache();
+    if (cacheRevision !== undefined && data.revision !== cacheRevision) {
+      clearTranslationCache();
+      queueTranslationRefresh();
+    }
     cacheRevision = data.revision;
     for (const text of texts) translatedCache.set(text, Object.hasOwn(data.translations, text) ? data.translations[text] : null);
     updateTranslatedLabels();
     if (texts.length === 1024) queueTranslationRefresh();
     const track = queue[playing]?.track;
-    if (!track || !data.canGenerate) return;
-    for (const source of new Set([track.title, track.artist, track.album])) {
+    if (!track || track !== current || !data.canGenerate) return;
+    for (const source of new Set(sources)) {
       const text = source?.trim();
-      if (!text || translatedCache.get(text) || attemptedTranslations.has(text) ||
-          !/[p{Script=Latin}p{Script=Cyrillic}p{Script=Kana}]/u.test(text) ||
+      const parts = titleParts(track);
+      const isPart = parts.length === 2 && parts.includes(source);
+      if (isPart && translatedCache.get(track.title.trim())) continue;
+      if (!text || text.length > 300 || translatedCache.get(text) || attemptedTranslations.has(text) ||
+          !/[\p{L}]/u.test(text) ||
           state.prefs.translationLanguage !== lang || !state.prefs.translation) continue;
       attemptedTranslations.add(text);
       try {
-        const response = await post("/player/generate", { kind: "translation", lang, text });
+        const response = await post("/player/generate", {
+          kind: "translation", lang: data.language || lang, text,
+          composed: isPart ? [track.title, ...parts] : undefined,
+        });
         const entry = await response.json();
-        if (state.prefs.translationLanguage === lang) {
+        if (state.prefs.translationLanguage === lang && cacheRevision === data.revision) {
           translatedCache.set(text, entry.t);
           updateTranslatedLabels();
         }
@@ -1702,13 +1731,13 @@ async function introduceTrack() {
   let phase = "lookup";
   try {
     let response = await post("/player/resource-lookup", {
-      lang: state.prefs.translationLanguage, intro: track.title,
+      lang: state.prefs.translationLanguage, work: workOf(track),
     }, signal);
     const data = await response.json();
     if (signal.aborted) return;
     let entry = data.intro;
-    if (!entry && data.canGenerate) {
-      response = await post("/player/generate", { kind: "intro", lang: state.prefs.translationLanguage, text: track.title, artist: track.artist, detailed: true }, signal);
+    if (!entry?.complete && data.canGenerate) {
+      response = await post("/player/generate", { kind: "intro", lang: state.prefs.translationLanguage, text: track.title, work: workOf(track) }, signal);
       entry = await response.json();
       if (signal.aborted) return;
     }
@@ -1718,8 +1747,11 @@ async function introduceTrack() {
       finishAutomaticIntro(false);
       return;
     }
+    $("details-intro").textContent = entry.c;
     phase = "speech";
-    response = await post("/player/speech", { text: entry.c }, signal);
+    const text = !introOnce && entry.work && entry.work === lastSpokenWork && entry.movement
+      ? entry.movement : entry.c;
+    response = await post("/player/speech", { text }, signal);
     const blob = await response.blob();
     if (signal.aborted) return;
     if (autoSpeechUrl) URL.revokeObjectURL(autoSpeechUrl);
@@ -1728,9 +1760,11 @@ async function introduceTrack() {
     resumeAfterIntro = !audio.paused;
     audio.pause();
     await autoNarration.play();
+    if (!signal.aborted) lastSpokenWork = entry.work;
   } catch (error) {
     if (signal.aborted) return;
-    if (introOnce || phase === "speech") $("status").textContent = error.message;
+    if (phase === "speech") $("status").textContent = "可在「正在播放」查看讲解 · " + error.message;
+    else if (introOnce) $("status").textContent = error.message;
     finishAutomaticIntro(true);
   }
 }

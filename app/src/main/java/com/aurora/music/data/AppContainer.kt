@@ -450,6 +450,7 @@ class AppContainer(context: Context) {
         llmModels = llmModels,
         localLlm = llmClient,
         onlineLlm = onlineLlm,
+        majorGroupResolver = ::resolveMajorGroup,
     )
 
     // 局域网歌曲介绍缓存同步：发现同网段其他 nostalgiaPod 后，条目数不一致就整库拉取并合并。
@@ -469,24 +470,17 @@ class AppContainer(context: Context) {
         }
         return withContext(Dispatchers.IO) {
             val useFile = song.id.startsWith("file:")
-            if (useFile) {
-                val canonical = musicRoots.songsByIds(listOf(song.id))[song.id] ?: song
-                val albumId = canonical.albumId.ifBlank {
-                    if (canonical.album.isNotBlank()) fileAlbumKey(canonical.album) else ""
-                }
-                if (albumId.isBlank()) return@withContext null
-                val tracks = musicRoots.browseAlbumSongs(albumId)
-                if (tracks.isEmpty() || !mergeEnabledFor(musicRoots.roots.value, tracks)) null
-                else findMajorGroupWithFallback(musicRoots.fileMerges.value[albumId], tracks, canonical)
+            val target = if (useFile) {
+                musicRoots.songsByIds(listOf(song.id))[song.id]
             } else {
-                val canonical = localLibrary.songsByIds(listOf(song.id))[song.id] ?: song
-                val albumId = canonical.albumId.ifBlank {
-                    if (canonical.album.isNotBlank()) fileAlbumKey(canonical.album) else ""
-                }
-                if (albumId.isBlank()) return@withContext null
-                val tracks = localLibrary.browseAlbumSongs(albumId)
-                if (tracks.isEmpty()) null
-                else findMajorGroupWithFallback(localLibrary.albumMerges.value[albumId], tracks, canonical)
+                localLibrary.songsByIds(listOf(song.id))[song.id]
+            } ?: song
+            val albumId = target.albumId.ifBlank {
+                if (target.album.isNotBlank()) fileAlbumKey(target.album) else return@withContext null
+            }
+            val tracks = if (useFile) musicRoots.browseAlbumSongs(albumId) else localLibrary.browseAlbumSongs(albumId)
+            resolveAlbumIntroGroup(target, tracks, useFile, musicRoots.mergeNoiseMax.value) {
+                !useFile || mergeEnabledFor(musicRoots.roots.value, it)
             }
         }
     }
@@ -555,7 +549,6 @@ class AppContainer(context: Context) {
         it.sleep = sleepTimer
         sleepTimer.primaryActive = { runCatching { it.playing.value }.getOrDefault(false) }
         songIntro.tts = ttsWorker
-        songIntro.majorGroupResolver = { song -> resolveMajorGroup(song) }
         songIntro.titleTranslator = { text -> songTranslation.peek(text) }
     }
 

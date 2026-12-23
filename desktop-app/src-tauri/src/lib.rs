@@ -21,6 +21,7 @@ mod relay_receiver;
 mod scanner;
 mod util;
 mod web_player;
+mod llm;
 mod peer_catalog;
 
 use models::{now_ms, ServerInfo};
@@ -98,6 +99,7 @@ pub fn run() {
             let data_dir = app.path().app_data_dir().map_err(boxed_error)?;
             migrate_legacy_data_dir(&data_dir);
             std::fs::create_dir_all(&data_dir).map_err(boxed_error)?;
+            llm::init(&data_dir);
             let cache_dir = data_dir.join("cache");
             std::fs::create_dir_all(&cache_dir).map_err(boxed_error)?;
 
@@ -193,6 +195,10 @@ pub fn run() {
             relay_receiver::receiver_pair,
             relay_receiver::receiver_connect,
             relay_receiver::receiver_forget,
+            web_player::test_llm,
+            llm::llm_settings,
+            llm::save_llm,
+            llm::llm_backup,
             relay_receiver::receiver_backup,
             commands::relay_status,
             commands::relay_apply_settings,

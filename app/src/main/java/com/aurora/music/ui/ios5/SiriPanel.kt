@@ -169,8 +169,8 @@ private fun SiriOrb(
     } else null
     val description = when (state.phase) {
         SiriPhase.LISTENING -> "结束录音"
-        SiriPhase.THINKING -> "Siri 正在思考"
-        SiriPhase.SPEAKING -> "Siri 正在朗读"
+        SiriPhase.THINKING -> "Siri 正在思考，点击打断"
+        SiriPhase.SPEAKING -> "Siri 正在朗读，点击打断"
         SiriPhase.READY -> "Siri"
     }
     val reference = ImageBitmap.imageResource(R.drawable.siri_button_reference)
@@ -183,7 +183,7 @@ private fun SiriOrb(
             .clip(CircleShape)
             .semantics { contentDescription = description }
             .clickable(
-                enabled = state.phase == SiriPhase.READY || state.phase == SiriPhase.LISTENING,
+                enabled = true,
                 role = Role.Button,
                 onClick = onClick,
             ),

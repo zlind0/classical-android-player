@@ -77,6 +77,19 @@ class SubtitleEngine(
         }
     }
 
+    /** Siri already located speech. Avoid a second VAD pass that can discard short commands. */
+    internal fun decodeSpeech(samples: FloatArray): String {
+        val rec = checkNotNull(recognizer)
+        val stream = rec.createStream()
+        return try {
+            stream.acceptWaveform(samples, 16000)
+            rec.decode(stream)
+            rec.getResult(stream).text.trim()
+        } finally {
+            stream.release()
+        }
+    }
+
     /** 丢弃 VAD 状态，从 [baseSec] 重新开始计数。 */
     fun reset(baseSec: Double) {
         epochBaseSec = baseSec

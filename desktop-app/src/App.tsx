@@ -30,6 +30,7 @@ import { RestoreArchiveDialog } from "./components/RestoreArchiveDialog";
 import { HeadphonesIcon, DiscIcon, BookIcon, RefreshIcon, RulesIcon, ServerIcon } from "./components/Icons";
 import { FeedRulesPanel } from "./components/FeedRulesPanel";
 import { MusicView } from "./components/MusicView";
+import { LlmPanel } from "./components/LlmPanel";
 import { RelayPanel } from "./components/RelayPanel";
 import { PlayerBar } from "./components/Player";
 import { Sidebar } from "./components/Sidebar";
@@ -85,6 +86,7 @@ export default function App() {
   );
 
   const [player, setPlayer] = useState<PlayerState | null>(null);
+  const [showLlm, setShowLlm] = useState(false);
   const [showRelay, setShowRelay] = useState(false);
   const [showFeedRules, setShowFeedRules] = useState(false);
   const [playToken, setPlayToken] = useState(0);
@@ -481,6 +483,7 @@ export default function App() {
             <button className="btn ghost small" onClick={() => setShowFeedRules(true)}>
               <RulesIcon width={15} height={15} /> 随机规则
             </button>
+            <button className="btn ghost small" onClick={() => setShowLlm(true)}>LLM 设置</button>
             <button className="btn ghost small" onClick={() => setShowRelay(true)}>
               <ServerIcon width={15} height={15} /> 公网中继
             </button>
@@ -560,6 +563,7 @@ export default function App() {
         )}
       </main>
 
+      {showLlm && <LlmPanel onClose={() => setShowLlm(false)} onToast={showToast} />}
       {showRelay && (
         <RelayPanel onClose={() => setShowRelay(false)} onToast={showToast} />
       )}
