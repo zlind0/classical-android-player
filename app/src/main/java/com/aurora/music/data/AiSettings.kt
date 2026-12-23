@@ -124,6 +124,11 @@ object AiTranslationMode {
     fun label(mode: String) = if (mode == ASR_TEXT) "读取本地字幕文字后翻译" else "多模态模型直接听音频"
 }
 
+enum class SiriListeningMode {
+    @com.google.gson.annotations.SerializedName(value = "HOLD", alternate = ["ON"])
+    HOLD,
+    OFF,
+}
 enum class SiriToolHintMode { OFF, AI, ON }
 
 /**
@@ -156,7 +161,9 @@ data class AiTaskPrefs(
     val debugInfo: Boolean = false,
     val maxLibrarySteps: Int = 15,
     val siriToolHintMode: SiriToolHintMode = SiriToolHintMode.AI,
+    val siriListeningMode: SiriListeningMode = SiriListeningMode.HOLD,
     val siriPauseMusicWhileListening: Boolean = true,
+    val siriDuckMusicWhileSpeaking: Boolean = true,
     val siriRate: Float = 1.10f,
     val siriVoice: String = "zh-CN-XiaoxiaoNeural",
     /**

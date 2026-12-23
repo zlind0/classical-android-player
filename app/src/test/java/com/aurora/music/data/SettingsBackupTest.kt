@@ -154,19 +154,27 @@ class SettingsBackupTest {
     @Test
     fun siriTaskRestoresExplicitValuesAndResetsToImplicitDefaults() {
         val tasks = stringPreferencesKey("ai_tasks")
-        val json = """{"siri":{"debugInfo":false,"maxLibrarySteps":23,"siriToolHintMode":"AI","siriPauseMusicWhileListening":false,"siriVoice":"zh-CN-XiaoxiaoNeural","siriRate":1.25}}"""
+        val json = """{"siri":{"debugInfo":false,"maxLibrarySteps":23,"siriToolHintMode":"AI","siriPauseMusicWhileListening":false,"siriDuckMusicWhileSpeaking":false,"siriVoice":"zh-CN-XiaoxiaoNeural","siriRate":1.25}}"""
         val gson = Gson()
-        val source = mutablePreferencesOf(tasks to json)
         val target = mutablePreferencesOf(tasks to """{"siri":{"debugInfo":true,"maxLibrarySteps":5}}""")
-        val explicit = gson.fromJson(gson.toJson(source.toBackup()), PrefsBackup::class.java)
-        target.restoreBackup(explicit, replace = true)
-        assertEquals(json, target[tasks])
+        for (mode in listOf(null) + SiriListeningMode.entries) {
+            val snapshot = if (mode == null) json else json.replace(
+                "\"siri\":{", "\"siri\":{\"siriListeningMode\":\"$mode\",",
+            )
+            val source = mutablePreferencesOf(tasks to snapshot)
+            val explicit = gson.fromJson(gson.toJson(source.toBackup()), PrefsBackup::class.java)
+            target.restoreBackup(explicit, replace = true)
+            assertEquals(snapshot, target[tasks])
+        }
 
         val defaults = gson.fromJson(gson.toJson(mutablePreferencesOf().toBackup()), PrefsBackup::class.java)
         target.restoreBackup(defaults, replace = true)
         assertNull(target[tasks])
         assertEquals(SiriToolHintMode.AI, AiTaskPrefs().siriToolHintMode)
+        assertEquals(SiriListeningMode.HOLD, AiTaskPrefs().siriListeningMode)
+        assertEquals(SiriListeningMode.HOLD, gson.fromJson("\"ON\"", SiriListeningMode::class.java))
         assertEquals(true, AiTaskPrefs().siriPauseMusicWhileListening)
+        assertEquals(true, AiTaskPrefs().siriDuckMusicWhileSpeaking)
     }
 
     @Test

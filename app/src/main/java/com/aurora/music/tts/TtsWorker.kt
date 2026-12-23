@@ -278,7 +278,9 @@ class TtsWorker(
         msEngine.ensureVoice(code) { done, total, name -> _installing.value = Triple(done, total, name) }
     }
 
-    internal suspend fun synthSiri(text: String, code: String, rate: Float): ByteArray {
+    internal suspend fun streamSiri(
+        text: String, code: String, rate: Float, write: (Int, ByteArray) -> Unit,
+    ) {
         val voice = MsVoices.byCode(code) ?: MsVoices.byCode(MsVoices.DEFAULT)!!
         try {
             ensureEmbeddedVoice(voice.code)
@@ -286,7 +288,10 @@ class TtsWorker(
             _installing.value = null
         }
         val caller = kotlinx.coroutines.currentCoroutineContext()
-        return msEngine.synth(text, voice, rate, 1f) { !caller[kotlinx.coroutines.Job]!!.isActive }
+        val result = msEngine.synth(text, voice, rate, 1f, streamAudio = write) {
+            !caller[kotlinx.coroutines.Job]!!.isActive
+        }
+        check(result.isNotEmpty()) { "内置语音没有生成音频。" }
     }
 
     suspend fun listSystemEngines(): List<TtsEngineInfo> = withContext(Dispatchers.IO) {

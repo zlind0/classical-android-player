@@ -142,6 +142,7 @@ class AppContainer(context: Context) {
 
     /** 网页端投屏时静音本地音乐（声音从浏览器出）；PlaybackService 的 volBase 读这一份。 */
     val castMute = MutableStateFlow(false)
+    internal val siriDucking = MutableStateFlow(false)
 
     /** 设备投屏：本机身份 + 局域网发现 + 接收端控制器（同一进程既是发射器也是接收器）。 */
     val castIdentity = com.aurora.music.data.cast.CastIdentity(appContext)

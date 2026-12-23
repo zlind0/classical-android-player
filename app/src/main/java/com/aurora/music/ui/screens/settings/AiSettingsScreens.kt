@@ -479,10 +479,23 @@ fun AiTaskSettingsScreen(
                     onSelect = { save(prefs.copy(siriToolHintMode = com.aurora.music.data.SiriToolHintMode.entries[it])) },
                 )
                 Ios5CellDivider()
+                Ios5SegmentRow(
+                    title = "说话方式",
+                    options = listOf("按住说话", "单次监听"),
+                    selected = prefs.siriListeningMode.ordinal,
+                    onSelect = { save(prefs.copy(siriListeningMode = com.aurora.music.data.SiriListeningMode.entries[it])) },
+                )
+                Ios5CellDivider()
                 Ios5SwitchRow(
-                    title = "Siri听取时暂停音乐",
+                    title = "说话时暂停音乐",
                     checked = prefs.siriPauseMusicWhileListening,
                     onCheckedChange = { save(prefs.copy(siriPauseMusicWhileListening = it)) },
+                )
+                Ios5CellDivider()
+                Ios5SwitchRow(
+                    title = "播报时降低音乐音量",
+                    checked = prefs.siriDuckMusicWhileSpeaking,
+                    onCheckedChange = { save(prefs.copy(siriDuckMusicWhileSpeaking = it)) },
                 )
                 Ios5CellDivider()
                 AiNavRow("调试记录与曲库导出", "", onOpenSiriHistory)

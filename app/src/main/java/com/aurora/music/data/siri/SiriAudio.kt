@@ -10,14 +10,13 @@ import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
+import android.util.Log
 import androidx.core.content.ContextCompat
 import com.aurora.music.tts.TtsWav
 import com.k2fsa.sherpa.onnx.SileroVadModelConfig
 import com.k2fsa.sherpa.onnx.Vad
 import com.k2fsa.sherpa.onnx.VadModelConfig
 import java.io.File
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -32,31 +31,56 @@ internal fun siriMicrophoneLevel(rms: Float, noiseFloor: Float): Float {
 }
 internal fun siriRecordingWav(pcm: ByteArray): ByteArray = TtsWav.encodeWav(16000, 1, 16, pcm)
 
-internal data class SiriFrame(val samples: ShortArray, val voice: Boolean, val level: Float, val checkShort: Boolean)
+internal data class SiriFrame(val samples: ShortArray, val voice: Boolean, val level: Float)
 
 @SuppressLint("MissingPermission")
 internal suspend fun captureSiri(
-    context: Context, model: File, speaker: SiriSpeaker, emit: suspend (SiriFrame) -> Unit,
+    context: Context, model: File?, emit: suspend (SiriFrame) -> Unit,
 ) = withContext(Dispatchers.IO) {
     check(ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
         PackageManager.PERMISSION_GRANTED) { "请允许 Siri 使用麦克风。" }
+    // A held button supplies both endpoints. Start capturing without loading a VAD.
+    if (model == null) return@withContext captureInput(null, MediaRecorder.AudioSource.MIC, emit)
+    // Some devices return silent buffers with their voice processing enabled.
+    try {
+        captureInput(model, MediaRecorder.AudioSource.VOICE_COMMUNICATION, emit)
+    } catch (failure: InputUnavailable) {
+        currentCoroutineContext().ensureActive()
+        Log.w("SiriInput", "Switching to microphone input: ${failure.message}")
+        captureInput(model, MediaRecorder.AudioSource.MIC, emit)
+    }
+}
+
+private class InputUnavailable(message: String) : IllegalStateException(message)
+
+@SuppressLint("MissingPermission")
+private suspend fun captureInput(
+    model: File?, source: Int, emit: suspend (SiriFrame) -> Unit,
+) {
     val channel = AudioFormat.CHANNEL_IN_MONO
     val encoding = AudioFormat.ENCODING_PCM_16BIT
     val minimum = AudioRecord.getMinBufferSize(16000, channel, encoding)
     check(minimum > 0) { "麦克风无法录音。" }
-    val recorder = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000, channel, encoding,
-        maxOf(minimum, 8192))
+    val recorder = try {
+        AudioRecord(source, 16000, channel, encoding, maxOf(minimum, 8192))
+    } catch (_: IllegalArgumentException) {
+        throw InputUnavailable("设备不支持当前录音模式。")
+    }
     var aec: AcousticEchoCanceler? = null
     var vad: Vad? = null
     try {
-        check(recorder.state == AudioRecord.STATE_INITIALIZED) { "麦克风无法录音。" }
+        if (recorder.state != AudioRecord.STATE_INITIALIZED) throw InputUnavailable("麦克风无法录音。")
         aec = runCatching {
-            if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(recorder.audioSessionId) else null
+            if (source != MediaRecorder.AudioSource.MIC && AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(recorder.audioSessionId) else null
         }.getOrNull()
         runCatching { aec?.enabled = true }
-        recorder.startRecording()
-        check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "麦克风无法录音。" }
-        vad = Vad(null, VadModelConfig().apply {
+        try {
+            recorder.startRecording()
+        } catch (_: IllegalStateException) {
+            throw InputUnavailable("麦克风无法启动。")
+        }
+        if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) throw InputUnavailable("麦克风无法录音。")
+        if (model != null) vad = Vad(null, VadModelConfig().apply {
             sileroVadModelConfig = SileroVadModelConfig().apply {
                 this.model = model.absolutePath
                 windowSize = 512
@@ -67,24 +91,36 @@ internal suspend fun captureSiri(
         })
         val gate = SiriVoiceGate()
         var floor = .005f
+        var emptyFrames = 0
         while (true) {
             currentCoroutineContext().ensureActive()
             val samples = ShortArray(512)
             var n = 0
             while (n < samples.size) {
                 val count = recorder.read(samples, n, samples.size - n)
-                check(count > 0) { "麦克风录音已中断。" }
+                if (count <= 0) throw InputUnavailable("麦克风录音已中断。")
                 n += count
             }
             val floats = FloatArray(n) { samples[it] / 32768f }
             val rms = sqrt(floats.sumOf { (it * it).toDouble() } / n).toFloat()
-            val probability = vad.compute(floats)
-            val output = speaker.snapshot()
-            val echo = output != null && probability > .4f && siriEcho(floats, output.samples, output.head)
-            val voice = gate.accept(probability, echo, output?.playing == true)
-            if (probability < .3f) floor = floor * .98f + rms * .02f
-            if (echo) samples.fill(0)
-            emit(SiriFrame(samples, voice, siriMicrophoneLevel(rms, floor), gate.checkShort))
+            if (vad == null) {
+                emit(SiriFrame(samples, false, siriMicrophoneLevel(rms * 2f, .004f)))
+                continue
+            }
+            emptyFrames = if (rms == 0f) emptyFrames + 1 else 0
+            if (emptyFrames >= 64 && source != MediaRecorder.AudioSource.MIC) {
+                throw InputUnavailable("连续两秒未收到麦克风信号")
+            }
+            // Boost quiet input for detection only. Preserve the original PCM for ASR and echo matching.
+            val gain = (.025f / maxOf(rms, floor * 2f)).coerceIn(1f, 6f)
+            val probability = vad.compute(if (gain == 1f) floats else FloatArray(n) {
+                (floats[it] * gain).coerceIn(-1f, 1f)
+            })
+            val voice = gate.accept(probability, echo = false, playing = false)
+            if (probability < .3f) floor = (floor * .98f + rms * .02f).coerceIn(.001f, .01f)
+            val meterGain = (.006f / floor).coerceIn(1f, 6f)
+            val level = siriMicrophoneLevel(rms * meterGain, if (voice) 0f else floor * meterGain)
+            emit(SiriFrame(samples, voice, level))
         }
     } finally {
         runCatching { recorder.stop() }
@@ -94,58 +130,70 @@ internal suspend fun captureSiri(
     }
 }
 
-internal class SiriSpeaker {
+internal class SiriSpeaker(private val setDucking: (Boolean) -> Unit) {
     private var track: AudioTrack? = null
-    private var reference = FloatArray(0)
-
-    data class Reference(val samples: FloatArray, val head: Int, val playing: Boolean)
-    private var tail: Reference? = null
-    private var tailUntil = 0L
-
-    @Synchronized fun snapshot(): Reference? {
-        track?.let { return Reference(reference, it.playbackHeadPosition / 3, true) }
-        if (android.os.SystemClock.elapsedRealtime() >= tailUntil) tail = null
-        return tail
-    }
 
     @Synchronized fun stop() {
-        track?.let {
-            val end = (it.playbackHeadPosition / 3).coerceIn(0, reference.size)
-            val last = reference.copyOfRange(maxOf(0, end - 4096), end)
-            tail = Reference(last, last.size, false)
-            tailUntil = android.os.SystemClock.elapsedRealtime() + 220
-            it.pause()
-        }
+        val output = track ?: return
         track = null
-        reference = FloatArray(0)
+        try {
+            output.pause()
+            output.flush()
+        } finally {
+            setDucking(false)
+        }
     }
 
-    suspend fun play(pcm: ByteArray) = withContext(Dispatchers.IO) {
-        check(pcm.isNotEmpty()) { "内置语音没有生成音频。" }
-        val shorts = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-        val ref = FloatArray(shorts.limit() / 3) {
-            (shorts.get() + shorts.get() + shorts.get()) / 98304f
-        }
-        val player = AudioTrack.Builder()
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-            .setAudioFormat(AudioFormat.Builder().setSampleRate(48000).setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-            .setBufferSizeInBytes(pcm.size).setTransferMode(AudioTrack.MODE_STATIC).build()
+    // The embedded engine calls write serially on its synthesis thread. Blocking writes
+    // bound the audio queued ahead of playback, and pause unblocks a pending write.
+    suspend fun play(duckMusic: Boolean, synthesize: suspend ((Int, ByteArray) -> Unit) -> Unit) = withContext(Dispatchers.IO) {
+        val ctx = currentCoroutineContext()
+        var player: AudioTrack? = null
+        var bytes = 0L
         try {
-            check(player.write(pcm, 0, pcm.size) == pcm.size)
-            val ctx = currentCoroutineContext()
-            synchronized(this@SiriSpeaker) {
+            synthesize { rate, pcm ->
                 ctx.ensureActive()
-                track = player
-                reference = ref
-                player.play()
+                val output = player ?: synchronized(this@SiriSpeaker) {
+                    ctx.ensureActive()
+                    val channel = AudioFormat.CHANNEL_OUT_MONO
+                    val format = AudioFormat.ENCODING_PCM_16BIT
+                    val minimum = AudioTrack.getMinBufferSize(rate, channel, format)
+                    check(minimum > 0) { "不支持语音采样率" }
+                    AudioTrack.Builder()
+                        .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                        .setAudioFormat(AudioFormat.Builder().setSampleRate(rate).setChannelMask(channel)
+                            .setEncoding(format).build())
+                        .setBufferSizeInBytes(maxOf(minimum, rate / 5))
+                        .setTransferMode(AudioTrack.MODE_STREAM)
+                        .build().also {
+                            player = it
+                            it.play()
+                            track = it
+                            if (duckMusic) setDucking(true)
+                        }
+                }
+                var offset = 0
+                while (offset < pcm.size) {
+                    ctx.ensureActive()
+                    val n = output.write(pcm, offset, pcm.size - offset, AudioTrack.WRITE_BLOCKING)
+                    ctx.ensureActive()
+                    check(n > 0) { "语音播放已中断" }
+                    offset += n
+                    bytes += n
+                }
             }
-            val deadline = android.os.SystemClock.elapsedRealtime() + pcm.size / 96L + 1500
-            while (player.playbackHeadPosition < pcm.size / 2 && android.os.SystemClock.elapsedRealtime() < deadline) delay(20)
+            val output = checkNotNull(player)
+            val deadline = android.os.SystemClock.elapsedRealtime() +
+                output.bufferSizeInFrames * 1000L / output.sampleRate + 1500
+            while (output.playbackHeadPosition < bytes / 2 && android.os.SystemClock.elapsedRealtime() < deadline) {
+                delay(10)
+            }
         } finally {
-            synchronized(this@SiriSpeaker) { if (track === player) stop() }
-            player.release()
+            synchronized(this@SiriSpeaker) {
+                if (track === player) stop()
+            }
+            player?.release()
         }
     }
 }

@@ -139,6 +139,7 @@ class MsEmbeddedEngine(private val context: Context) {
         voice: MsVoice,
         rate: Float,
         pitch: Float,
+        streamAudio: ((Int, ByteArray) -> Unit)? = null,
         isStopped: () -> Boolean,
     ): ByteArray = withContext(synthDispatcher) {
         require(text.isNotBlank()) { "文本为空" }
@@ -146,7 +147,7 @@ class MsEmbeddedEngine(private val context: Context) {
         val session = sessionFor(voice)
         synthHandler.removeCallbacks(closeIdle)
         try {
-            session.synthBatch(text, rate, pitch, onPcmChunk = null, isStopped = isStopped)
+            session.synthBatch(text, rate, pitch, isStopped = isStopped, streamAudio = streamAudio)
         } catch (t: Throwable) {
             // 与导出管线同策略：实例可能已坏，保留 48k/24k 探测结论重置一次，
             // 异常照旧抛给上层（下一次合成会用新实例重试）。
@@ -225,7 +226,8 @@ class MsEmbeddedEngine(private val context: Context) {
          * 合成一批文本，返回 48kHz 单声道 16bit PCM。
          * 原生 48k 路径按块回调 [onPcmChunk] 后只返回成功哨兵（非空即成功，
          * 不攒全量包，省 10MB+ 级瞬时内存）；无回调时才返回完整 PCM。
-         * 24k 回落路径不回调，只有完整返回。
+         * 导出时 24k 回落路径不回调，只有完整返回。
+         * Siri 的 streamAudio 直接接收原生采样率和增量 PCM，不等待整句合成。
          * rate/pitch 每批传入：SSML prosody 生效，换语速不重建实例。
          */
         fun synthBatch(
@@ -234,15 +236,18 @@ class MsEmbeddedEngine(private val context: Context) {
             pitch: Float = 1f,
             onPcmChunk: ((ByteArray) -> Unit)? = null,
             isStopped: () -> Boolean = { false },
+            streamAudio: ((Int, ByteArray) -> Unit)? = null,
         ): ByteArray {
             check(!closed) { "会话已关闭" }
             require(text.isNotBlank()) { "文本为空" }
             val chunks = Chunker.split(text)
             require(chunks.isNotEmpty()) { "文本为空" }
-            if (synth == null) {
+            // Siri consumes the native sample rate directly, including the 24 kHz fallback.
+            fun render48() = synthChunks(chunks, rate, pitch, onPcmChunk, isStopped, streamAudio, 48000)
+            if (synth == null || use48k == null) {
                 // 首批：先试 48k，不行再 24k，之后整会话沿用，不再每批双试。
                 openSynth(SpeechSynthesisOutputFormat.Raw48Khz16BitMonoPcm)
-                val pcm48 = synthChunks(chunks, rate, pitch, onPcmChunk, isStopped)
+                val pcm48 = render48()
                 if (pcm48.isNotEmpty()) {
                     use48k = true
                     native48k[voice.code] = true
@@ -255,7 +260,9 @@ class MsEmbeddedEngine(private val context: Context) {
                 openSynth(SpeechSynthesisOutputFormat.Raw24Khz16BitMonoPcm)
             }
             return if (use48k == true) {
-                synthChunks(chunks, rate, pitch, onPcmChunk, isStopped)
+                render48()
+            } else if (streamAudio != null) {
+                synthChunks(chunks, rate, pitch, null, isStopped, streamAudio, 24000)
             } else {
                 val pcm24 = synthChunks(chunks, rate, pitch, null, isStopped)
                 if (pcm24.isEmpty()) ByteArray(0) else TtsWav.upsample24kTo48kMono(pcm24)
@@ -280,30 +287,33 @@ class MsEmbeddedEngine(private val context: Context) {
             pitch: Float,
             onPcmChunk: ((ByteArray) -> Unit)?,
             isStopped: () -> Boolean,
+            streamAudio: ((Int, ByteArray) -> Unit)? = null,
+            sampleRate: Int = 48000,
         ): ByteArray {
             val s = synth ?: throw IllegalStateException("合成器未打开")
             // 流式回调路径只透传不攒包（一批 800 字 ≈ 12MB，攒包 × 线程数
             // 在 256MB 堆上直接 OOM）；用字节计数代替，>0 即成功哨兵。
             // 调用方只在 streamed==0 时用返回值，无回调路径才需要完整 PCM。
-            val streaming = onPcmChunk != null
+            val streaming = onPcmChunk != null || streamAudio != null
             val pcm = if (streaming) null else ByteArrayOutputStream()
             var streamedBytes = 0
-            val buf = ByteArray(9600)
+            val buf = ByteArray(if (streamAudio != null) sampleRate / 25 else 9600)
             for (chunk in chunks) {
                 if (isStopped()) break
                 val ssml = SsmlBuilder.build(voice, chunk, rate, pitch)
-                val result = s.SpeakSsml(ssml)
+                val result = if (streamAudio != null) s.StartSpeakingSsml(ssml) else s.SpeakSsml(ssml)
                 try {
-                    if (result.reason != ResultReason.SynthesizingAudioCompleted) break
+                    if (result.reason == ResultReason.Canceled ||
+                        (streamAudio == null && result.reason != ResultReason.SynthesizingAudioCompleted)) break
                     val stream = AudioDataStream.fromResult(result)
                     try {
-                        stream.setPosition(0)
+                        if (streamAudio == null) stream.setPosition(0)
                         while (!isStopped()) {
                             val n = stream.readData(buf).toInt()
                             if (n <= 0) break
                             val piece = buf.copyOf(n)
                             if (streaming) {
-                                onPcmChunk?.invoke(piece)
+                                if (streamAudio != null) streamAudio(sampleRate, piece) else onPcmChunk?.invoke(piece)
                                 streamedBytes += n
                             } else {
                                 pcm?.write(piece)
@@ -313,6 +323,7 @@ class MsEmbeddedEngine(private val context: Context) {
                         runCatching { stream.close() }
                     }
                 } finally {
+                    if (streamAudio != null && isStopped()) runCatching { s.StopSpeakingAsync().get() }
                     runCatching { result.close() }
                 }
             }

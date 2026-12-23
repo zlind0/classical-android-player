@@ -1176,7 +1176,9 @@ class SettingsStore(private val context: Context) {
         var maxLibrarySteps: Int? = null,
         var siriSpeakToolHints: Boolean? = null, // Legacy backups.
         var siriToolHintMode: SiriToolHintMode? = null,
+        var siriListeningMode: SiriListeningMode? = null,
         var siriPauseMusicWhileListening: Boolean? = null,
+        var siriDuckMusicWhileSpeaking: Boolean? = null,
         var siriRate: Float? = null,
         var siriVoice: String? = null,
         var autoFontScale: Int? = null,
@@ -1319,6 +1321,8 @@ class SettingsStore(private val context: Context) {
             siriToolHintMode = dto.siriToolHintMode ?: dto.siriSpeakToolHints?.let {
                 if (it) SiriToolHintMode.ON else SiriToolHintMode.OFF
             } ?: base.siriToolHintMode,
+            siriListeningMode = dto.siriListeningMode ?: base.siriListeningMode,
+            siriDuckMusicWhileSpeaking = dto.siriDuckMusicWhileSpeaking ?: base.siriDuckMusicWhileSpeaking,
             siriPauseMusicWhileListening = dto.siriPauseMusicWhileListening ?: base.siriPauseMusicWhileListening,
             siriRate = (dto.siriRate ?: base.siriRate).coerceIn(0.5f, 2f),
             siriVoice = dto.siriVoice ?: base.siriVoice,
@@ -1378,6 +1382,8 @@ class SettingsStore(private val context: Context) {
             debugInfo = prefs.debugInfo,
             maxLibrarySteps = prefs.maxLibrarySteps,
             siriToolHintMode = prefs.siriToolHintMode,
+            siriListeningMode = prefs.siriListeningMode,
+            siriDuckMusicWhileSpeaking = prefs.siriDuckMusicWhileSpeaking,
             siriPauseMusicWhileListening = prefs.siriPauseMusicWhileListening,
             siriRate = prefs.siriRate,
             siriVoice = prefs.siriVoice,

@@ -1,6 +1,8 @@
 package com.aurora.music.ui.ios5
 
 import android.Manifest
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -43,6 +45,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -167,11 +172,18 @@ private fun SiriOrb(
             label = "ring",
         )
     } else null
-    val description = when (state.phase) {
-        SiriPhase.LISTENING -> "结束录音"
+    val pulse = if (state.phase == SiriPhase.SPEAKING) {
+        rememberInfiniteTransition(label = "Siri speaking").animateFloat(
+            .24f, 1f, infiniteRepeatable(tween(720), RepeatMode.Reverse), label = "voice ring",
+        )
+    } else null
+    val action by rememberUpdatedState(onClick)
+    val hold = state.visible && state.holdMode
+    val description = if (hold) "按住说话，松开发送" else when (state.phase) {
+        SiriPhase.LISTENING -> if (state.listening) "正在监听，轻点提交" else "正在启动麦克风"
         SiriPhase.THINKING -> "Siri 正在思考，点击打断"
         SiriPhase.SPEAKING -> "Siri 正在朗读，点击打断"
-        SiriPhase.READY -> "Siri"
+        SiriPhase.READY -> if (state.visible) "轻点开始监听" else "Siri"
     }
     val reference = ImageBitmap.imageResource(R.drawable.siri_button_reference)
     Canvas(
@@ -181,12 +193,29 @@ private fun SiriOrb(
                 scaleY = scale.value
             }
             .clip(CircleShape)
-            .semantics { contentDescription = description }
-            .clickable(
-                enabled = true,
-                role = Role.Button,
-                onClick = onClick,
-            ),
+            .semantics {
+                contentDescription = description
+                role = Role.Button
+                if (!hold) this.onClick { action(); true }
+            }
+            .pointerInput(session) {
+                detectTapGestures(onPress = {
+                    val initial = session.state.value
+                    if (initial.visible && !initial.holdMode) {
+                        if (tryAwaitRelease()) action()
+                    } else {
+                        if (!initial.visible) action()
+                        if (session.state.value.visible) {
+                            session.hold(true)
+                            try {
+                                tryAwaitRelease()
+                            } finally {
+                                session.hold(false)
+                            }
+                        }
+                    }
+                })
+            },
     ) {
         // Sample only the metal disc in the supplied reference.
         drawImage(
@@ -196,12 +225,14 @@ private fun SiriOrb(
             dstSize = IntSize(size.width.toInt(), size.height.toInt()),
         )
         val r = size.minDimension / 2f
-        drawSiriMicrophone(r, if (state.phase == SiriPhase.LISTENING) intensity.value else 0f)
+        drawSiriMicrophone(r, if (state.listening) .18f + .82f * intensity.value else 0f)
         drawRect(Color.Black.copy(alpha = idleShade.value))
         val track = .90f * r
         val ringWidth = Stroke(.041f * r)
-        if (state.phase == SiriPhase.LISTENING) {
+        if (state.listening && state.phase == SiriPhase.LISTENING) {
             drawCircle(Color(0xFFAA64FA), radius = track, style = ringWidth)
+        } else if (pulse != null) {
+            drawCircle(Color(0xFFAA64FA).copy(alpha = pulse.value), radius = track, style = ringWidth)
         } else if (angle != null) {
             rotate(angle.value) {
                 drawCircle(
@@ -309,7 +340,7 @@ internal fun SiriLayer(
     buttonBottom: Dp,
     tabVisible: Boolean,
     launch: () -> Unit,
-    content: @Composable (lift: Dp, idleMicrophone: @Composable () -> Unit) -> Unit,
+    content: @Composable (lift: Dp) -> Unit,
 ) {
     val state by session.state.collectAsStateWithLifecycle()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -341,22 +372,7 @@ internal fun SiriLayer(
         label = "Siri idle shade",
     )
     val panelShowing = state.visible || lift > 0.dp
-    @Composable
-    fun Microphone() {
-        Box(
-            Modifier.fillMaxWidth().height(screenHeight)
-                .absolutePadding(
-                    left = if (microphoneOnLeft) SiriButtonLeftMargin else 0.dp,
-                    bottom = buttonBottom,
-                ),
-            contentAlignment = if (microphoneOnLeft) AbsoluteAlignment.BottomLeft else Alignment.BottomCenter,
-        ) {
-            SiriOrb(session, state, Modifier, scale, idleShade, onClick = launch)
-        }
-    }
-    content(lift) {
-        if (tabVisible && !panelShowing) Microphone()
-    }
+    content(lift)
     if (panelShowing) {
         val panelHeight = (lift + navBottom).coerceAtMost(screenHeight)
         Box(Modifier.fillMaxWidth().height(screenHeight)) {
@@ -374,7 +390,19 @@ internal fun SiriLayer(
                 onTranscriptHeightChanged = { transcriptHeight = it },
             )
         }
-        Microphone()
+    }
+    // Keep one input node under the finger while the page lifts.
+    if (tabVisible || panelShowing) {
+        Box(
+            Modifier.fillMaxWidth().height(screenHeight)
+                .absolutePadding(
+                    left = if (microphoneOnLeft) SiriButtonLeftMargin else 0.dp,
+                    bottom = buttonBottom,
+                ),
+            contentAlignment = if (microphoneOnLeft) AbsoluteAlignment.BottomLeft else Alignment.BottomCenter,
+        ) {
+            SiriOrb(session, state, Modifier, scale, idleShade, onClick = launch)
+        }
     }
     if (state.visible) BackHandler(onBack = session::close)
 }
@@ -415,7 +443,10 @@ private fun SiriTranscript(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (state.lines.isEmpty() && state.visible) {
-                Text("想听点什么？", color = Color.White, fontSize = 20.sp * scale)
+                Text(
+                    if (state.holdMode) "按住麦克风说话，松开发送" else "想听点什么？",
+                    color = Color.White, fontSize = 20.sp * scale, fontFamily = Ios5Sans,
+                )
             }
             for (line in state.lines) {
                 if (line.user) {

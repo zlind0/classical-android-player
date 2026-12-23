@@ -56,6 +56,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -105,6 +106,7 @@ class PlaybackService : MediaLibraryService() {
     @Volatile private var ebookMusicLevel = 0.2f
     @Volatile private var ebookDuckOthers = false
     @Volatile private var ebookDuckApplied = 1f
+    private var siriGain = 1f
     @Volatile private var ebookFocusDropped = false
     private var musicAudioAttrs: AudioAttributes? = null
     // 有声书：当前播的是否是有声书（mediaId 前缀判定）+ 本书增益 + 混音开关 + 步长
@@ -492,6 +494,24 @@ class PlaybackService : MediaLibraryService() {
             container.preferredAudioDeviceId.collect { id -> applyPreferredDevice(id) }
         }
         scope.launch {
+            container.siriDucking.collectLatest { speaking ->
+                val start = siriGain
+                val target = if (speaking) 0.25f else 1f
+                if (target == start) return@collectLatest
+                // A new utterance reverses a pending release from its current gain.
+                val steps = if (speaking) 4 else 12
+                for (step in 1..steps) {
+                    siriGain = start + (target - start) * step / steps
+                    when {
+                        sleepFadeActive -> driveSleepFade()
+                        xfadeActive -> driveXfade()
+                        else -> player.volume = volBase()
+                    }
+                    if (step < steps) delay(16)
+                }
+            }
+        }
+        scope.launch {
             // 听书混音状态：播放态 + 用户设定的站内保留音量 + duck 开关
             container.ebookTts.playing.collect { playing ->
                 ebookPlaying = playing
@@ -857,8 +877,10 @@ class PlaybackService : MediaLibraryService() {
         maybeBeginXfade()
     }
 
-    /** 音量基数：replaygain × 听书压低 × 有声书本书增益；网页投屏时本地静音（声音由浏览器出）。 */
-    private fun volBase(): Float = replayGainMultiplier() * ebookDuckApplied * abookGainApplied *
+    // Keep the transient Siri gain out of the crossfade snapshot.
+    private fun volBase(): Float = baseBeforeSiri() * siriGain
+
+    private fun baseBeforeSiri(): Float = replayGainMultiplier() * ebookDuckApplied * abookGainApplied *
         if (container.castMute.value) 0f else 1f
 
     // ---- 音乐 UI（选项卡/阅读页音乐气泡）的走带键：永远操作站内音乐 player ----
@@ -1385,7 +1407,7 @@ class PlaybackService : MediaLibraryService() {
             tail.volume = player.volume.coerceIn(0f, 1f)
             tail.playWhenReady = true
         }
-        xfadeOutGain = player.volume.coerceIn(0f, 1f)
+        xfadeOutGain = baseBeforeSiri().coerceIn(0f, 1f)
         if (repeatOne) player.seekTo(0) else player.seekToNextMediaItem()
         xfadeInGain = replayGainMultiplier()
         player.volume = 0f
@@ -1401,8 +1423,8 @@ class PlaybackService : MediaLibraryService() {
         val half = Math.PI.toFloat() / 2f
         val inG = kotlin.math.sin(t * half)
         val outG = kotlin.math.cos(t * half)
-        player.volume = (inG * xfadeInGain).coerceIn(0f, 1f)
-        fadePlayer?.volume = (outG * xfadeOutGain).coerceIn(0f, 1f)
+        player.volume = (inG * xfadeInGain * siriGain).coerceIn(0f, 1f)
+        fadePlayer?.volume = (outG * xfadeOutGain * siriGain).coerceIn(0f, 1f)
         if (t >= 1f) endXfade()
     }
 
