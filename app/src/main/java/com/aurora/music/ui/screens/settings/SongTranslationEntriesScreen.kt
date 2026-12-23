@@ -37,7 +37,6 @@ import com.aurora.music.ui.ios5.Ios5Empty
 import com.aurora.music.ui.ios5.Ios5Group
 import com.aurora.music.ui.ios5.Ios5SectionTitle
 import com.aurora.music.ui.ios5.Ios5SettingsPage
-import com.aurora.music.ui.ios5.ios5FootNote
 import kotlinx.coroutines.launch
 
 /** 所有原文 → 译文对照：按首字母分组，长按查看 / 编辑 / 删除。 */
@@ -80,7 +79,6 @@ fun SongTranslationEntriesScreen(
                 }
             }
         }
-        ios5FootNote("原文是缓存主键；修改译文只影响显示，不会改动音频文件标签。")
         item { Spacer(Modifier.height(contentPadding.calculateBottomPadding())) }
     }
 

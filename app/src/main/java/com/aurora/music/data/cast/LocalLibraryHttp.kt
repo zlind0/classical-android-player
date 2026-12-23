@@ -16,7 +16,7 @@ import java.io.OutputStream
 import kotlinx.coroutines.runBlocking
 
 /**
- * 把本机的三套资料库暴露给局域网里的其他 Aurora：
+ * 把本机的三套资料库暴露给局域网里的其他 nostalgiaPod：
  * - `/library/all`：一次性元信息（曲目 / 电子书 / 有声书章节）；
  * - `/media/music?id=`、`/media/audiobook?path=`：音频，支持 Range，播放器可边听边下；
  * - `/media/songart?id=`、`/media/cover?kind=&key=`：封面；

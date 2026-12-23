@@ -25,7 +25,6 @@ import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5Empty
 import com.aurora.music.ui.ios5.Ios5Group
 import com.aurora.music.ui.ios5.Ios5SettingsPage
-import com.aurora.music.ui.ios5.ios5FootNote
 import com.aurora.music.ui.ios5.ios5Section
 import kotlinx.coroutines.launch
 
@@ -60,7 +59,6 @@ fun SongIntroLogScreen(
                 item { LogCard(e) }
             }
         }
-        ios5FootNote("只保留最近 50 次，含发给 LLM 的 ID3 输入与完整介绍文本。")
         item { Spacer(Modifier.height(contentPadding.calculateBottomPadding())) }
     }
 }

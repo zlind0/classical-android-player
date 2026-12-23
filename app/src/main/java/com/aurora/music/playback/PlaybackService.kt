@@ -466,7 +466,7 @@ class PlaybackService : MediaLibraryService() {
                 crossfadeMs = prefs.crossfadeSec * 1000
                 preferHighResPref = prefs.preferHighRes
                 // independent output: drop audio focus so other apps keep playing through the speaker while
-                // aurora streams to its own device. handleAudioFocus is runtime-switchable via setAudioAttributes.
+                // nostalgiaPod streams to its own device. handleAudioFocus is runtime-switchable via setAudioAttributes.
                 if (prefs.independentOutput != independentOutput) {
                     independentOutput = prefs.independentOutput
                     runCatching { player.setAudioAttributes(audioAttributes, !independentOutput) }
@@ -1759,7 +1759,7 @@ class PlaybackService : MediaLibraryService() {
             browser: MediaSession.ControllerInfo,
             params: LibraryParams?,
         ): ListenableFuture<LibraryResult<MediaItem>> {
-            val root = browseItem(LIBRARY_ROOT, "Aurora", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED, styleExtras(styleList, styleList))
+            val root = browseItem(LIBRARY_ROOT, "nostalgiaPod", MediaMetadata.MEDIA_TYPE_FOLDER_MIXED, styleExtras(styleList, styleList))
             return Futures.immediateFuture(LibraryResult.ofItem(root, params))
         }
 

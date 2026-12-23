@@ -42,14 +42,13 @@ fun PlaybackSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
 
     Ios5SettingsPage(strTitle, onBack) {
         ios5Section(strOutputSection) {
-            Ios5SwitchRow(stringResource(R.string.playback_hires), stringResource(R.string.playback_hires_sub), prefs.preferHighRes) { v ->
+            Ios5SwitchRow(stringResource(R.string.playback_hires), checked = prefs.preferHighRes) { v ->
                 scope.launch { store.setPreferHighRes(v) }
             }
             Ios5CellDivider()
             Ios5SwitchRow(
                 stringResource(R.string.playback_usb),
-                stringResource(R.string.playback_usb_sub),
-                prefs.bitPerfectUsb,
+                checked = prefs.bitPerfectUsb,
             ) { v ->
                 scope.launch { store.setBitPerfectUsb(v) }
                 // claim usb up front so driver avoids the per-plug attach prompt
@@ -61,8 +60,7 @@ fun PlaybackSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
             Ios5CellDivider()
             Ios5SwitchRow(
                 stringResource(R.string.playback_independent),
-                stringResource(R.string.playback_independent_sub),
-                prefs.independentOutput,
+                checked = prefs.independentOutput,
             ) { v -> scope.launch { store.setIndependentOutput(v) } }
         }
         item { SignalPathCard() }
@@ -74,11 +72,11 @@ fun PlaybackSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
                 prefs.crossfadeSec.toFloat(), 0f..12f, steps = 11,
             ) { v -> scope.launch { store.setCrossfade(v.roundToInt()) } }
             Ios5CellDivider()
-            Ios5SwitchRow(stringResource(R.string.playback_gapless), stringResource(R.string.playback_gapless_sub), prefs.gapless) { v -> scope.launch { store.setGapless(v) } }
+            Ios5SwitchRow(stringResource(R.string.playback_gapless), checked = prefs.gapless) { v -> scope.launch { store.setGapless(v) } }
             Ios5CellDivider()
-            Ios5SwitchRow(stringResource(R.string.playback_skip_silence), stringResource(R.string.playback_skip_silence_sub), prefs.skipSilence) { v -> scope.launch { store.setSkipSilence(v) } }
+            Ios5SwitchRow(stringResource(R.string.playback_skip_silence), checked = prefs.skipSilence) { v -> scope.launch { store.setSkipSilence(v) } }
             Ios5CellDivider()
-            Ios5SwitchRow(stringResource(R.string.playback_mono), stringResource(R.string.playback_mono_sub), prefs.monoAudio) { v -> scope.launch { store.setMono(v) } }
+            Ios5SwitchRow(stringResource(R.string.playback_mono), checked = prefs.monoAudio) { v -> scope.launch { store.setMono(v) } }
         }
 
         ios5Section(strSpeedSection) {

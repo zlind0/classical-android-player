@@ -20,7 +20,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Aurora"
+rootProject.name = "nostalgiaPod"
 include(":app")
 include(":lib-titlemerge")
 

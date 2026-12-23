@@ -176,7 +176,6 @@ fun AirPlayDiagnosticsScreen(contentPadding: PaddingValues, onBack: () -> Unit) 
         ios5Section("丢包隐藏") {
             Ios5SwitchRow(
                 title = "短缺口使用 PLC",
-                subtitle = "用上一段音频衰减填充，代替硬切静音",
                 checked = config.plcEnabled,
             ) { enabled ->
                 persist(config.copy(plcEnabled = enabled))
@@ -318,12 +317,6 @@ fun AirPlayDiagnosticsScreen(contentPadding: PaddingValues, onBack: () -> Unit) 
             }
         }
 
-        ios5FootNote(
-            "固定缓冲越大越抗 2.4G 抖动，但起播和音画延迟也越大；缓冲时间同时作为 " +
-                "Audio-Latency 上报给 iOS。中位建议 800ms，网络差可到 1200ms。" +
-                "\nSink 反压是正常的实时节流（AudioTrack 满了就等它消费），" +
-                "只有平均等待明显变大或 underrun 增长时才需要关注。",
-        )
         AirPlayDiagnostics.logFilePath()?.let { path ->
             ios5FootNote("日志文件：$path")
         }

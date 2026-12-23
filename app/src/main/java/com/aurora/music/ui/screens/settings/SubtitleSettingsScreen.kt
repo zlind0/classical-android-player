@@ -26,7 +26,6 @@ import com.aurora.music.ui.ios5.Ios5SliderRow
 import com.aurora.music.ui.ios5.Ios5SmallButton
 import com.aurora.music.ui.ios5.Ios5StaticText
 import com.aurora.music.ui.ios5.Ios5SwitchRow
-import com.aurora.music.ui.ios5.ios5FootNote
 import com.aurora.music.ui.ios5.ios5Section
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -58,7 +57,6 @@ fun SubtitleSettingsScreen(
         ios5Section("字幕") {
             Ios5SwitchRow(
                 title = "播放页显示字幕按钮",
-                subtitle = "关掉后播放页隐藏字幕键，也不再后台转写",
                 checked = prefs.enabled,
                 onCheckedChange = { v -> scope.launch { container.settingsStore.setSubtitleEnabled(v) } },
             )

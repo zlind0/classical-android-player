@@ -647,7 +647,7 @@ class EbookCastController(
             if (!ok && castDevice?.id == device.id) {
                 clearDeviceTarget()
                 if (_state.value.mode == EbookCastMode.DEVICE) stop(notifyDevice = false)
-                _events.tryEmit("无法连接 ${device.name}，对方可能正忙或未打开 Aurora")
+                _events.tryEmit("无法连接 ${device.name}，对方可能正忙或未打开 nostalgiaPod")
             } else if (ok) {
                 offerSentAt = android.os.SystemClock.elapsedRealtime()
             }
@@ -1187,7 +1187,7 @@ class EbookCastController(
             if (len >= 0L) {
                 HttpUtil.sendHeaders(out, code, statusText, mime, len, extra)
             } else {
-                // 对端没给长度（正常 Aurora 不会）：整段读进来再发，保证响应头合法。
+                // 对端没给长度（正常 nostalgiaPod 不会）：整段读进来再发，保证响应头合法。
                 val bytes = conn.inputStream.use { it.readBytes() }
                 HttpUtil.sendBytes(out, code, statusText, mime, bytes, extra)
                 return

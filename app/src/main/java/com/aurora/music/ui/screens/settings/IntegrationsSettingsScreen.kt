@@ -38,12 +38,12 @@ fun IntegrationsSettingsScreen(
 
     Ios5SettingsPage(strTitle, onBack) {
         ios5Section(strLyricsSection) {
-            Ios5SwitchRow(stringResource(R.string.integrations_lrclib), stringResource(R.string.integrations_lrclib_sub), lrclib) { v ->
+            Ios5SwitchRow(stringResource(R.string.integrations_lrclib), checked = lrclib) { v ->
                 scope.launch { container.settingsStore.setLrclibEnabled(v) }
             }
         }
         ios5Section(strMetadataSection) {
-            Ios5SwitchRow(stringResource(R.string.integrations_artist_info), stringResource(R.string.integrations_artist_info_sub), artistEnrichment) { v ->
+            Ios5SwitchRow(stringResource(R.string.integrations_artist_info), checked = artistEnrichment) { v ->
                 scope.launch { container.settingsStore.setArtistEnrichment(v) }
             }
         }

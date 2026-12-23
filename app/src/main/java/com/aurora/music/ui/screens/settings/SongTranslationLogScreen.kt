@@ -29,7 +29,6 @@ import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5Empty
 import com.aurora.music.ui.ios5.Ios5Group
 import com.aurora.music.ui.ios5.Ios5SettingsPage
-import com.aurora.music.ui.ios5.ios5FootNote
 import com.aurora.music.ui.ios5.ios5Section
 import kotlinx.coroutines.launch
 
@@ -63,7 +62,6 @@ fun SongTranslationLogScreen(
         } else {
             entries.forEach { entry -> item { SongTranslationLogCard(entry) } }
         }
-        ios5FootNote("只保留最近 100 次；缓存命中不会产生记录。请求和回包 JSON 可展开查看。")
         item { Spacer(Modifier.height(contentPadding.calculateBottomPadding())) }
     }
 }

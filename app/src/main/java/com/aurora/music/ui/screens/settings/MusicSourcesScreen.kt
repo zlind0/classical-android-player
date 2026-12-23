@@ -56,7 +56,6 @@ import com.aurora.music.ui.ios5.Ios5SettingsPage
 import com.aurora.music.ui.ios5.Ios5SliderRow
 import com.aurora.music.ui.ios5.Ios5StaticText
 import com.aurora.music.ui.ios5.Ios5SwitchRow
-import com.aurora.music.ui.ios5.ios5FootNote
 import com.aurora.music.ui.ios5.ios5Section
 import com.aurora.titlemerge.MERGE_NOISE_MAX_MAX
 import com.aurora.titlemerge.MERGE_NOISE_MAX_MIN
@@ -138,19 +137,15 @@ fun MusicSourcesScreen(
     val strTitle = stringResource(R.string.sources_title)
     val strSourceTitle = stringResource(R.string.sources_source_title)
     val strSourceFile = stringResource(R.string.sources_source_file)
-    val strSourceFileSub = stringResource(R.string.sources_source_file_sub)
     val strSourceCurrent = stringResource(
         if (isFile) R.string.sources_source_current_file else R.string.sources_source_current_mediastore
     )
     val strResync = stringResource(R.string.sources_resync)
-    val strResyncSub = stringResource(R.string.sources_resync_sub)
     val strDeepRescan = stringResource(R.string.sources_deep_rescan)
-    val strDeepRescanSub = stringResource(R.string.sources_deep_rescan_sub)
     val strDeepRescanTitle = stringResource(R.string.sources_deep_rescan_confirm_title)
     val strDeepRescanMsg = stringResource(R.string.sources_deep_rescan_confirm_msg)
     val strDeepRescanStarted = stringResource(R.string.msg_deep_rescan_started)
     val strDeepRescanDone = stringResource(R.string.msg_deep_rescan_finished)
-    val strFootnoteMs = stringResource(R.string.sources_footnote_mediastore)
     val strResyncDone = stringResource(R.string.msg_resync_finished)
     val strNeedReadTitle = stringResource(R.string.sources_need_read_title)
     val strNeedReadSub = stringResource(R.string.sources_need_read_sub)
@@ -161,8 +156,6 @@ fun MusicSourcesScreen(
     val strScanRoots = stringResource(R.string.sources_scan_roots)
     val strEmptyHint = stringResource(R.string.sources_empty_hint)
     val strAdd = stringResource(R.string.sources_add)
-    val strAddSub = stringResource(R.string.sources_add_sub)
-    val strFootnote = stringResource(R.string.sources_footnote)
     val permTitle = if (!readOk) strNeedReadTitle else strNeedFullTitle
     val permSub = if (!readOk) strNeedReadSub else strNeedFullSub
     val showGrantRead = !readOk
@@ -174,7 +167,6 @@ fun MusicSourcesScreen(
         ios5Section(strSourceTitle) {
             Ios5SwitchRow(
                 title = strSourceFile,
-                subtitle = strSourceFileSub,
                 checked = isFile,
                 onCheckedChange = { v ->
                     scope.launch {
@@ -246,22 +238,18 @@ fun MusicSourcesScreen(
         }
         if (isFile) {
             ios5Section(strAdd) {
-                Ios5NavRow(title = strAdd, subtitle = strAddSub, onClick = { picking = true })
+                Ios5NavRow(title = strAdd, onClick = { picking = true })
                 if (roots.isNotEmpty()) {
                     Ios5CellDivider()
                     Ios5NavRow(
                         title = strDeepRescan,
-                        subtitle = strDeepRescanSub,
                         onClick = { confirmDeepRescan = true },
                     )
                 }
             }
-            ios5FootNote(strFootnote)
         } else {
             // MEDIastore 栈：文件目录/扫描/清理与它无关，只保留同步与深度重扫入口
             ios5Section(strResync) {
-                Ios5StaticText(strResyncSub)
-                Ios5CellDivider()
                 Ios5NavRow(title = strResync, subtitle = "", onClick = {
                     scope.launch {
                         container.localLibrary.refresh()
@@ -272,11 +260,9 @@ fun MusicSourcesScreen(
                 Ios5CellDivider()
                 Ios5NavRow(
                     title = strDeepRescan,
-                    subtitle = strDeepRescanSub,
                     onClick = { if (!deepRescanningMs) confirmDeepRescan = true },
                 )
             }
-            ios5FootNote(strFootnoteMs)
         }
         item { Spacer(Modifier.height(bottomPad)) }
     }
@@ -353,7 +339,6 @@ private fun RootCard(
         Ios5CellDivider()
         Ios5SwitchRow(
             title = stringResource(R.string.sources_merge),
-            subtitle = stringResource(R.string.sources_merge_sub),
             checked = root.mergeTitles,
             onCheckedChange = onMerge,
         )

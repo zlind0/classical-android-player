@@ -29,7 +29,6 @@ import com.aurora.music.ui.ios5.Ios5CellDivider
 import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5SettingsPage
 import com.aurora.music.ui.ios5.Ios5StaticText
-import com.aurora.music.ui.ios5.ios5FootNote
 import com.aurora.music.ui.ios5.ios5Section
 
 @Composable
@@ -39,7 +38,6 @@ fun AboutSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
 
     val strTitle = stringResource(R.string.about_title)
     val strInfoSection = stringResource(R.string.about_app)
-    val strFooter = stringResource(R.string.about_footer)
     val strLibraryLabel = stringResource(R.string.about_library)
     val strLibraryValue = stringResource(R.string.about_library_value)
     val strSignedInLabel = stringResource(R.string.about_signed_in)
@@ -86,7 +84,6 @@ fun AboutSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
             Ios5CellDivider()
             InfoRow(strEngineLabel, strEngineValue)
         }
-        ios5FootNote(strFooter)
         item {
             val context = LocalContext.current
             val gitHash = BuildConfig.GIT_HASH

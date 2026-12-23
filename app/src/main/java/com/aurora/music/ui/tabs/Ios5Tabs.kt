@@ -482,11 +482,11 @@ fun SettingsTab(
             item {
                 Ios5SectionTitle("资料库")
                 Ios5Group(Modifier.padding(horizontal = 12.dp)) {
-                    Ios5Cell(title = "音乐来源", subtitle = "目录 / 扫描", onClick = { onOpen(Ios5Routes.SETTINGS_SOURCES) })
+                    Ios5Cell(title = "音乐来源", onClick = { onOpen(Ios5Routes.SETTINGS_SOURCES) })
                     Ios5CellDivider()
-                    Ios5Cell(title = "电子书来源", subtitle = "目录 / 扫描", onClick = { onOpen(Ios5Routes.SETTINGS_EBOOK_SOURCES) })
+                    Ios5Cell(title = "电子书来源", onClick = { onOpen(Ios5Routes.SETTINGS_EBOOK_SOURCES) })
                     Ios5CellDivider()
-                    Ios5Cell(title = "电子书设置", subtitle = "最近阅读数量", onClick = { onOpen(Ios5Routes.SETTINGS_EBOOK) })
+                    Ios5Cell(title = "电子书设置", onClick = { onOpen(Ios5Routes.SETTINGS_EBOOK) })
                     Ios5CellDivider()
                     Ios5Cell(title = "播放历史", onClick = { onOpen(Ios5Routes.HISTORY) })
                     Ios5CellDivider()
@@ -500,9 +500,9 @@ fun SettingsTab(
             item {
                 Ios5SectionTitle("有声书")
                 Ios5Group(Modifier.padding(horizontal = 12.dp)) {
-                    Ios5Cell(title = "有声书来源", subtitle = "目录 / 扫描", onClick = { onOpen(Ios5Routes.SETTINGS_AUDIOBOOK_SOURCES) })
+                    Ios5Cell(title = "有声书来源", onClick = { onOpen(Ios5Routes.SETTINGS_AUDIOBOOK_SOURCES) })
                     Ios5CellDivider()
-                    Ios5Cell(title = "有声书设置", subtitle = "共存 / 步长 / 跳过", onClick = { onOpen(Ios5Routes.SETTINGS_AUDIOBOOK) })
+                    Ios5Cell(title = "有声书设置", onClick = { onOpen(Ios5Routes.SETTINGS_AUDIOBOOK) })
                 }
             }
             item {
@@ -510,13 +510,11 @@ fun SettingsTab(
                 Ios5Group(Modifier.padding(horizontal = 12.dp)) {
                     Ios5Cell(
                         title = "Apple Music 连接",
-                        subtitle = "自动介绍 / 实时状态",
                         onClick = { onOpen(Ios5Routes.SETTINGS_APPLE_MUSIC) },
                     )
                     Ios5CellDivider()
                     Ios5Cell(
                         title = "AI智能",
-                        subtitle = "模型管理 / 任务配置",
                         onClick = { onOpen(Ios5Routes.SETTINGS_AI) },
                     )
                 }
@@ -526,7 +524,7 @@ fun SettingsTab(
                 Ios5Group(Modifier.padding(horizontal = 12.dp)) {
                     Ios5Cell(title = "播放", onClick = { onOpen(Ios5Routes.SETTINGS_PLAYBACK) })
                     Ios5CellDivider()
-                    Ios5Cell(title = "均衡器", subtitle = "校正 / 用户EQ / 动态", onClick = { onOpen(Ios5Routes.SETTINGS_EQ) })
+                    Ios5Cell(title = "均衡器", onClick = { onOpen(Ios5Routes.SETTINGS_EQ) })
                     Ios5CellDivider()
                     Ios5Cell(title = "Sonic", onClick = { onOpen(Ios5Routes.SETTINGS_SONIC) })
                 }
@@ -538,9 +536,9 @@ fun SettingsTab(
                     Ios5CellDivider()
                     Ios5Cell(title = "集成", onClick = { onOpen(Ios5Routes.SETTINGS_INTEGRATIONS) })
                     Ios5CellDivider()
-                    Ios5Cell(title = "AirPlay 设置与诊断", subtitle = "缓冲 / 重传 / 日志", onClick = { onOpen(Ios5Routes.SETTINGS_AIRPLAY_DIAGNOSTICS) })
+                    Ios5Cell(title = "AirPlay 设置与诊断", onClick = { onOpen(Ios5Routes.SETTINGS_AIRPLAY_DIAGNOSTICS) })
                     Ios5CellDivider()
-                    Ios5Cell(title = "公网中继", subtitle = "PodRelay / 远程访问", onClick = { onOpen(Ios5Routes.SETTINGS_RELAY) })
+                    Ios5Cell(title = "公网中继", onClick = { onOpen(Ios5Routes.SETTINGS_RELAY) })
                     Ios5CellDivider()
                     Ios5Cell(title = "权限", onClick = { onOpen(Ios5Routes.SETTINGS_PERMISSIONS) })
                     Ios5CellDivider()

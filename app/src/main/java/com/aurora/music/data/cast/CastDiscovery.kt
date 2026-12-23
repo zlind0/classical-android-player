@@ -387,7 +387,7 @@ class CastDiscovery(
                     upsert(
                         CastDevice(
                             id = msg.id,
-                            name = msg.name.ifBlank { "Aurora" },
+                            name = msg.name.ifBlank { "nostalgiaPod" },
                             host = pkt.address.hostAddress?.substringBefore('%') ?: continue,
                             port = msg.port,
                             source = "udp",

@@ -77,7 +77,7 @@ import kotlinx.coroutines.withContext
 @Composable
 private fun AiNavRow(
     title: String,
-    subtitle: String,
+    subtitle: String = "",
     onClick: () -> Unit,
     trailing: (@Composable () -> Unit)? = null,
 ) {
@@ -161,7 +161,6 @@ fun AiSettingsScreen(
                 )
             }
         }
-        ios5FootNote("模型管理只负责下载与连接；本地模型页统一管理生成模型和语音识别模型。每个任务单独选择用本地还是在线模型。在线优先时，网络不可用或连接超时会自动降级到本地模型。有声书字幕固定使用本地语音识别模型。")
         item { Spacer(Modifier.height(contentPadding.calculateBottomPadding())) }
     }
 }
@@ -228,9 +227,7 @@ fun OnlineLlmSettingsScreen(
                     }
                 },
             )
-            Ios5StaticText("新配置会复制默认配置的 endpoint / API Key / 模型，再单独命名。每条任务都可以选不同的配置。")
         }
-        ios5FootNote("在线端点使用 OpenAI 兼容协议：填到 /v1 即可。API Key 可以留空，适合局域网里的 Ollama / LM Studio 等无鉴权服务。")
         item { Spacer(Modifier.height(contentPadding.calculateBottomPadding())) }
     }
 }
@@ -281,7 +278,7 @@ fun OnlineLlmEditScreen(
     Ios5SettingsPage(title = cfg.name, onBack = onBack) {
         ios5Section("连接") {
             if (cfg.isDefault) {
-                Ios5StaticText("配置名称：默认配置（固定名称，可从这里衍生新配置）")
+                Ios5StaticText("配置名称：默认配置")
             } else {
                 Ios5TextRow(
                     title = "配置名称",
@@ -374,7 +371,6 @@ fun OnlineLlmEditScreen(
                 },
             )
         }
-        ios5FootNote("修改会立即保存。在线调用失败（断网、超时、HTTP 错误）时，任务配置里勾选了本地模型的会自动降级。")
         item { Spacer(Modifier.height(contentPadding.calculateBottomPadding())) }
     }
 }
@@ -443,7 +439,6 @@ fun AiTaskSettingsScreen(
             ios5Section("Apple Music") {
                 Ios5NavRow(
                     title = "Apple Music 连接",
-                    subtitle = "自动介绍开关 / 当前播放状态",
                     onClick = onOpenAppleMusic,
                 )
             }
@@ -462,7 +457,7 @@ fun AiTaskSettingsScreen(
                 Ios5CellDivider()
                 Ios5SwitchRow(
                     title = "调试信息",
-                    subtitle = "保留最近 20 次对话及录音。关闭时删除调试记录和录音，保留短期记忆。",
+                    subtitle = "关闭后将删除调试记录和录音。",
                     checked = prefs.debugInfo,
                     onCheckedChange = { enabled ->
                         scope.launch {
@@ -501,10 +496,8 @@ fun AiTaskSettingsScreen(
                 AiNavRow("调试记录与曲库导出", "", onOpenSiriHistory)
             }
             ios5Section("短期记忆") { SiriMemorySettings(container.settingsStore) }
-            ios5FootNote("本次打开期间，Siri 会参考最近 20 次工具调用。重新打开后只保留约 200 字的摘要。摘要随设置备份，使用在线模型时会发送给该模型。")
+            ios5FootNote("使用在线模型时，Siri 会将记忆摘要发送给该模型。")
             ios5Section("语音") {
-                Ios5StaticText("语音识别跟随「本地模型」中的选择。")
-                Ios5CellDivider()
                 val voices = com.aurora.music.tts.MsVoices.ALL
                 Ios5SegmentRow(
                     title = "内置语音",
@@ -526,7 +519,7 @@ fun AiTaskSettingsScreen(
         }
         if (entry.placeholder) {
             ios5Section("状态") {
-                Ios5StaticText("这个任务的配置口子已经留好，功能会在后续版本接入。下面的模型与推理参数会被保存。")
+                Ios5StaticText("暂未开放。")
             }
         }
 
@@ -558,10 +551,6 @@ fun AiTaskSettingsScreen(
                         options = listOf("本地模型", "在线模型"),
                         selected = if (prefs.preferOnline) 1 else 0,
                         onSelect = { save(prefs.copy(preferOnline = it == 1)) },
-                    )
-                    Ios5StaticText(
-                        if (prefs.preferOnline) "在线优先：断网、连接超时或请求失败时自动降级到本地模型。"
-                        else "本地优先：本地模型失败时再尝试在线模型。",
                     )
                 }
             }
@@ -619,7 +608,6 @@ fun AiTaskSettingsScreen(
                 ios5Section("字幕") {
                     Ios5SwitchRow(
                         title = "播放页显示字幕按钮",
-                        subtitle = "关掉后播放页隐藏字幕键，也不再后台转写",
                         checked = subPrefs.enabled,
                         onCheckedChange = { scope.launch { container.settingsStore.setSubtitleEnabled(it) } },
                     )
@@ -658,7 +646,6 @@ fun AiTaskSettingsScreen(
                     )
                 }
                 subtitleCacheSection(container)
-                ios5FootNote("字幕识别使用本地语音识别模型（sherpa-onnx），不经过大模型，也不联网。")
             }
 
             AiTaskId.AUDIOBOOK_TRANSLATION -> {
@@ -675,14 +662,6 @@ fun AiTaskSettingsScreen(
                             )
                         },
                     )
-                    Ios5StaticText(
-                        if (prefs.effectiveMode == AiTranslationMode.ASR_TEXT) {
-                            "先用本地 ASR 生成字幕文字，再把文字交给本地或在线大模型翻译；更省算力，但会受 ASR 准确度影响。"
-                        } else {
-                            "把一段音频直接交给多模态大模型做 ASR + 翻译；质量更稳，但需要本地多模态模型或支持音频输入的在线模型。"
-                        },
-                    )
-                    Ios5StaticText("在线模型如果不支持音频输入（例如普通文本模型），请选「读取字幕文字」；否则请求会失败并尝试降级。")
                 }
 
                 if (prefs.effectiveMode == AiTranslationMode.DIRECT_AUDIO) {
@@ -721,8 +700,6 @@ fun AiTaskSettingsScreen(
                             },
                         )
                         Ios5CellDivider()
-                        Ios5StaticText("凑够设定行数才发请求（章节结尾或字符上限除外）；当前行还没译完时先显示原文。")
-                        Ios5StaticText("文字译文存在字幕缓存里，清除字幕会一起清掉。")
                     }
                 }
 
@@ -736,13 +713,9 @@ fun AiTaskSettingsScreen(
                         onValueChangeFinished = {},
                         onValueChange = { v -> save(prefs.copy(preTranslateSec = (v / 10).roundToInt() * 10)) },
                     )
-                    if (prefs.effectiveMode == AiTranslationMode.ASR_TEXT) {
-                        Ios5StaticText("文字模式下，只有批次第一行在这个时间窗内才会开始；凑够行数仍会一次发完。")
-                    }
                     Ios5CellDivider()
                     Ios5SwitchRow(
                         title = "暂停直到第一句翻译完毕",
-                        subtitle = "点开翻译后先暂停；播放位置所在的那一句翻译完成后自动继续。",
                         checked = prefs.pauseUntilFirst,
                         onCheckedChange = { save(prefs.copy(pauseUntilFirst = it)) },
                     )
@@ -767,10 +740,6 @@ fun AiTaskSettingsScreen(
                             save(prefs.copy(autoFontScale = (v / 10).roundToInt() * 10))
                         },
                     )
-                    Ios5StaticText(
-                        "读取字幕文字时，屏幕上下各 20% 留给上一句 / 下一句，当前句在中间区域里" +
-                            "自动放大到能完整放下的最大字号。100% 保持默认字号。",
-                    )
                 }
 
                 ios5Section("本地模型") {
@@ -782,14 +751,12 @@ fun AiTaskSettingsScreen(
                 ios5Section("记录") {
                     AiNavRow(
                         title = "翻译记录",
-                        subtitle = "最近 20 次请求、使用的模型与结果",
                         onClick = onOpenTranslationLog,
                     )
                 }
                 ios5Section("调试") {
                     Ios5SwitchRow(
                         title = "调试信息",
-                        subtitle = "打开后在播放页翻译层底部显示模型状态、当前段和下一段的起止时间与进度，同时输出诊断日志。",
                         checked = prefs.debugInfo,
                         onCheckedChange = { save(prefs.copy(debugInfo = it)) },
                     )
@@ -805,7 +772,6 @@ fun AiTaskSettingsScreen(
                     val translationOn by container.songTranslation.enabled.collectAsStateWithLifecycle()
                     Ios5SwitchRow(
                         title = "在曲库显示译文",
-                        subtitle = "也可以点曲库右上角的 文A 切换；关闭后立即恢复原文。没有模型也能打开，已缓存的译文照常显示。",
                         checked = translationOn,
                         onCheckedChange = {
                             scope.launch { container.settingsStore.setSongTranslationEnabled(it) }
@@ -819,10 +785,6 @@ fun AiTaskSettingsScreen(
                     val musicLibs = remember(remoteLibs) {
                         remoteLibs.filter { it.hasMusic }.sortedBy { it.deviceName }
                     }
-                    Ios5StaticText(
-                        "把曲库里所有艺人、专辑、大标题、小标题都过一遍；已经翻译过的自动跳过，" +
-                            "大标题和小标题都齐了就把完整标题拼好写进缓存。会同时打开“在曲库显示译文”。",
-                    )
                     Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
                         Ios5SmallButton(
                             text = "翻译本地曲库全部元数据",
@@ -953,10 +915,6 @@ fun AiTaskSettingsScreen(
                             save(prefs.copy(onlineBatchSize = (v / 10).roundToInt() * 10))
                         },
                     )
-                    Ios5StaticText(
-                        "批量越大请求越少，但单次失败会影响更多条目。本地模型建议 5–20 条，" +
-                            "在线模型建议 50–200 条；本地引擎一次只跑一批，在线最多 3 批并行。",
-                    )
                 }
 
                 ios5Section("目标语言") {
@@ -984,7 +942,6 @@ fun AiTaskSettingsScreen(
                     Ios5CellDivider()
                     AiNavRow(
                         title = "查看所有翻译对照",
-                        subtitle = "按字母序浏览；长按查看、编辑或删除",
                         onClick = onOpenSongTranslationEntries,
                     )
                 }
@@ -996,7 +953,6 @@ fun AiTaskSettingsScreen(
                         .collectAsStateWithLifecycle()
                     Ios5SwitchRow(
                         title = "和其他设备同步译文",
-                        subtitle = "同一局域网里的 nostalgiaPod 会自动补齐翻译缓存；同一条原文冲突时永远保留本机译文。",
                         checked = lanSync,
                         onCheckedChange = {
                             scope.launch { container.settingsStore.setSongTranslationLanSync(it) }
@@ -1024,7 +980,6 @@ fun AiTaskSettingsScreen(
                 ios5Section("记录") {
                     AiNavRow(
                         title = "翻译历史",
-                        subtitle = "每次大模型的请求、回包与错误",
                         onClick = onOpenSongTranslationLog,
                     )
                 }
@@ -1035,12 +990,6 @@ fun AiTaskSettingsScreen(
                         else "还没有可用的本地模型；在线优先时不影响使用，但无法降级。",
                     )
                 }
-                ios5FootNote(
-                    "翻译模式开关在曲库右上角的 文A 键。平时只翻译当前屏幕上真正出现的元数据，" +
-                        "未命中缓存的先显示原文，译文到达后原地替换；想一次性翻完整个曲库用上面的整库翻译。" +
-                        "正在播放界面（播放页、Mini 条、横屏顶栏、队列、浮窗）默认保持原文，" +
-                        "可在上面的「翻译正在播放界面」里单独打开；系统通知和桌面小部件始终使用原始元数据。",
-                )
             }
 
             AiTaskId.SONG_INTRO -> {
@@ -1076,7 +1025,6 @@ fun AiTaskSettingsScreen(
                         .collectAsStateWithLifecycle()
                     Ios5SwitchRow(
                         title = "和其他设备同步解说缓存",
-                        subtitle = "同一局域网里的 nostalgiaPod 会自动补齐歌曲介绍缓存；同一条介绍冲突时永远保留本机内容。",
                         checked = lanSync,
                         onCheckedChange = {
                             scope.launch { container.settingsStore.setIntroLanSync(it) }
@@ -1112,12 +1060,11 @@ fun AiTaskSettingsScreen(
 
             else -> {
                 ios5Section("说明") {
-                    Ios5StaticText("这个任务的模型选择和推理参数已经保存；接入功能后直接读取这里的配置。")
+                    Ios5StaticText("设置已保存。")
                 }
             }
         }
 
-        ios5FootNote("每项任务的开关、优先级和参数互相独立。在线优先时，网络不可用、连接超时或请求失败会自动降级到本地模型。")
         item { Spacer(Modifier.height(contentPadding.calculateBottomPadding())) }
     }
 }
@@ -1179,7 +1126,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.translationCacheSecti
             if (bytes <= 0) "还没有翻译完成的音频块。"
             else "占用 ${(bytes / 1024).coerceAtLeast(1)} KB（仅「直接听音频」模式）。",
         )
-        Ios5StaticText("换模型不会重译；换目标语言或手动清除才会重新生成。")
         Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
             Ios5SmallButton(
                 text = "清除音频翻译缓存",

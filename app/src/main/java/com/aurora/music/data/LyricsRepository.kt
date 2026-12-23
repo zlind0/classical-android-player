@@ -138,7 +138,7 @@ class LyricsRepository(
     }
 
     private fun req(url: String): Request =
-        Request.Builder().url(url).header("User-Agent", "Aurora Music (Navidrome client)").build()
+        Request.Builder().url(url).header("User-Agent", "nostalgiaPod (Navidrome client)").build()
 
     private data class LrcLibDto(
         val id: Long? = null,

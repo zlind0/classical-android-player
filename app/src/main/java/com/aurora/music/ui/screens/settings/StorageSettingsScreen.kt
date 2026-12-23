@@ -78,7 +78,6 @@ import com.aurora.music.ui.ios5.Ios5SettingsPage
 import com.aurora.music.ui.ios5.Ios5SmallButton
 import com.aurora.music.ui.ios5.Ios5StaticText
 import com.aurora.music.ui.ios5.Ios5SwitchRow
-import com.aurora.music.ui.ios5.ios5FootNote
 import com.aurora.music.ui.ios5.ios5Section
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -116,8 +115,6 @@ fun StorageSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
     val strManage = stringResource(R.string.storage_manage)
     val strRemoveAll = stringResource(R.string.storage_remove_all)
     val strRemoveRemoteAll = stringResource(R.string.storage_remove_remote_all)
-    val strPrivateNote = stringResource(R.string.storage_private_note)
-    val strRgApplies = stringResource(R.string.storage_rg_applies)
     val strCacheSection = stringResource(R.string.storage_cache_section)
     val strCacheClearAll = stringResource(R.string.storage_cache_clear_all)
     val strCacheEnforceNow = stringResource(R.string.storage_cache_enforce_now)
@@ -127,7 +124,6 @@ fun StorageSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
     val rg by container.replayGainScanner.progress.collectAsStateWithLifecycle()
     val strScanningRg = stringResource(R.string.storage_scanning_rg)
     val strScanRg = stringResource(R.string.storage_scan_rg)
-    val strRgHint = stringResource(R.string.storage_rg_hint)
     val strCancel = stringResource(R.string.common_cancel)
     val rgRunning = rg.running
     val rgHeadline = if (rgRunning) strScanningRg else strScanRg
@@ -137,7 +133,7 @@ fun StorageSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
     val rgSub = when {
         rgRunning -> rgProgressLine
         container.replayGainStore.size > 0 -> rgDoneLine
-        else -> strRgHint
+        else -> ""
     }
     val downloadsEmpty = downloads.isEmpty()
     val remoteDownloadsEmpty = remoteDownloads.isEmpty()
@@ -517,7 +513,6 @@ fun StorageSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
             Ios5CellDivider()
             Ios5NavRow(
                 title = "编译缓存",
-                subtitle = "LiteRT-LM 编译结果，清除或切换目录后会按需重建",
                 value = formatBytes(cacheStats[CacheCategory.LLM_COMPILE]?.bytes ?: 0L),
                 onClick = { editingCategory = CacheCategory.LLM_COMPILE },
             )
@@ -558,7 +553,7 @@ fun StorageSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(rgHeadline, color = Ios5Colors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                        Text(rgSub, color = Ios5Colors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (rgSub.isNotEmpty()) Text(rgSub, color = Ios5Colors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     if (rgRunning) {
                         com.aurora.music.ui.ios5.Ios5Spinner(
@@ -573,7 +568,6 @@ fun StorageSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
                 }
             }
             Ios5CellDivider()
-            Ios5StaticText(strRgApplies)
         }
         ios5Section(strBreakdown) {
             StorageBreakdownContent(
@@ -589,7 +583,6 @@ fun StorageSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
                 },
             )
         }
-        ios5FootNote(strPrivateNote)
         item { Spacer(Modifier.height(bottomPad)) }
     }
 
@@ -651,13 +644,6 @@ fun StorageSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
                         color = Ios5Colors.TextPrimary,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                    )
-                    Text(
-                        "「所有文件访问」拿到真实路径，原生推理可以直接读取权重；" +
-                            "系统目录选择器更省权限，但部分高版本系统仍要求前者才能写入。",
-                        color = Ios5Colors.TextSecondary,
-                        fontSize = 13.sp,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                     )
                     Ios5CellDivider()
@@ -827,12 +813,6 @@ private fun CachePolicyDialog(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                 )
                 Text(
-                    stringResource(categoryDescRes(category)),
-                    color = Ios5Colors.TextSecondary,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                )
-                Text(
                     "${formatBytes(stats?.bytes ?: 0L)} · ${stringResource(R.string.storage_files_fmt, stats?.itemCount ?: 0)}",
                     color = Ios5Colors.TextPrimary,
                     fontSize = 14.sp,
@@ -893,19 +873,6 @@ private fun categoryTitleRes(cat: CacheCategory): Int = when (cat) {
     CacheCategory.SUBTITLES_AND_AI -> R.string.cache_cat_subtitles_ai_title
     CacheCategory.LLM_COMPILE -> R.string.cache_cat_llm_compile_title
     CacheCategory.TEMP_FILES -> R.string.cache_cat_temp_files_title
-}
-
-private fun categoryDescRes(cat: CacheCategory): Int = when (cat) {
-    CacheCategory.REMOTE_MEDIA -> R.string.cache_cat_remote_media_desc
-    CacheCategory.REMOTE_LIBRARY -> R.string.cache_cat_remote_library_desc
-    CacheCategory.REMOTE_EBOOKS -> R.string.cache_cat_remote_ebooks_desc
-    CacheCategory.RANDOM_FEED -> R.string.cache_cat_random_feed_desc
-    CacheCategory.EBOOK_PARSE -> R.string.cache_cat_ebook_parse_desc
-    CacheCategory.IMAGE_AND_ART -> R.string.cache_cat_image_art_desc
-    CacheCategory.AIRPLAY_ART -> R.string.cache_cat_airplay_art_desc
-    CacheCategory.SUBTITLES_AND_AI -> R.string.cache_cat_subtitles_ai_desc
-    CacheCategory.LLM_COMPILE -> R.string.cache_cat_llm_compile_desc
-    CacheCategory.TEMP_FILES -> R.string.cache_cat_temp_files_desc
 }
 
 @Composable

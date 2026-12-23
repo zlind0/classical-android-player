@@ -29,7 +29,6 @@ import com.aurora.music.ui.ios5.Ios5SegmentRow
 import com.aurora.music.ui.ios5.Ios5SettingsPage
 import com.aurora.music.ui.ios5.Ios5SliderRow
 import com.aurora.music.ui.ios5.Ios5SwitchRow
-import com.aurora.music.ui.ios5.ios5FootNote
 import com.aurora.music.ui.ios5.ios5Section
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -57,12 +56,9 @@ fun AppearanceScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
     val overlayOk = remember(permTick) { canDrawOverlays(appCtx) }
     val strTitle = stringResource(R.string.appearance_title)
     val strLangSection = stringResource(R.string.appearance_section_language)
-    val strLangSub = stringResource(R.string.appearance_language_sub)
     val strDisplaySection = stringResource(R.string.appearance_section_display)
-    val strLargerFontNote = stringResource(R.string.appearance_larger_font_note)
     val strFeedbackSection = stringResource(R.string.appearance_section_feedback)
     val strFloatingSection = stringResource(R.string.appearance_section_floating)
-    val strFloatingSizeSub = stringResource(R.string.appearance_floating_size_sub)
 
     Ios5SettingsPage(strTitle, onBack) {
         ios5Section(strLangSection) {
@@ -77,10 +73,9 @@ fun AppearanceScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
                 AppLocale.setTag(ctx, langTag)
             }
         }
-        ios5FootNote(strLangSub)
 
         ios5Section(strDisplaySection) {
-            Ios5SwitchRow(title = stringResource(R.string.appearance_hide_status_landscape), subtitle = stringResource(R.string.appearance_hide_status_landscape_sub), checked = prefs.hideStatusBarLandscape) { v ->
+            Ios5SwitchRow(title = stringResource(R.string.appearance_hide_status_landscape), checked = prefs.hideStatusBarLandscape) { v ->
                 scope.launch { store.setHideStatusBarLandscape(v) }
             }
             Ios5CellDivider()
@@ -94,12 +89,10 @@ fun AppearanceScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
                 scope.launch { store.setLargeFontScale(v) }
             }
         }
-        ios5FootNote(strLargerFontNote)
 
         ios5Section(strFeedbackSection) {
             Ios5SwitchRow(
                 title = stringResource(R.string.appearance_haptics),
-                subtitle = stringResource(R.string.appearance_haptics_sub),
                 checked = haptics,
             ) { enabled ->
                 scope.launch { store.setHaptics(enabled) }
@@ -113,11 +106,11 @@ fun AppearanceScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
                 }
                 Ios5CellDivider()
             }
-            Ios5SwitchRow(title = stringResource(R.string.appearance_floating_enable), subtitle = stringResource(R.string.appearance_floating_enable_sub), checked = floating.enabled) { v ->
+            Ios5SwitchRow(title = stringResource(R.string.appearance_floating_enable), checked = floating.enabled) { v ->
                 scope.launch { store.setFloatingEnabled(v) }
             }
             Ios5CellDivider()
-            Ios5SwitchRow(title = stringResource(R.string.appearance_floating_pinch), subtitle = stringResource(R.string.appearance_floating_pinch_sub), checked = floating.pinchZoom) { v ->
+            Ios5SwitchRow(title = stringResource(R.string.appearance_floating_pinch), checked = floating.pinchZoom) { v ->
                 scope.launch { store.setFloatingPinch(v) }
             }
             Ios5CellDivider()
@@ -130,6 +123,5 @@ fun AppearanceScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
                 scope.launch { store.setFloatingSize(v) }
             }
         }
-        ios5FootNote(strFloatingSizeSub)
     }
 }

@@ -412,7 +412,7 @@ private fun CastSelectionPage(
                 if (nearby.isEmpty()) {
                     Ios5Cell(
                         title = "正在搜索…",
-                        subtitle = "确保对方已打开 Aurora，且连在同一个 Wi-Fi",
+                        subtitle = "确保对方已打开 nostalgiaPod，且连在同一个 Wi-Fi",
                         showChevron = false,
                         onClick = {},
                     )

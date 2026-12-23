@@ -164,7 +164,7 @@ X-Aurora-Device: 1
 - 电子书：`path`、`title`、`author`、`size`；
 - 有声书：`id`、`title`、章节数量、章节 `path`、`title`、`size`。
 
-签名使用持久化 FNV 风格哈希，结果存本地；其他平台只要保证“内容变化才变、不变则稳定”即可，不要求与 Aurora 使用完全相同的哈希算法。
+签名使用持久化 FNV 风格哈希，结果存本地；其他平台只要保证“内容变化才变、不变则稳定”即可，不要求与 nostalgiaPod 使用完全相同的哈希算法。
 
 > 注意：当前实现不把封面内容、`discNumber`、`artistId`、`albumId` 等纳入签名。新平台如果希望封面/碟号变化也触发同步，应把这些字段也加入自己的签名。
 
@@ -287,7 +287,7 @@ X-Aurora-Device: 1
 - 艺人按名称小写升序。
 - 专辑按标题小写升序。
 
-排序规则（必须与 Aurora 本地完全一致）：
+排序规则（必须与 nostalgiaPod 本地完全一致）：
 
 ```text
 musicPathOrder == true（FILE 栈）:
@@ -597,7 +597,7 @@ Accept-Ranges: bytes
 - 电子书封面：`/media/cover?kind=ebook&key=`;
 - 有声书封面：`/media/cover?kind=audiobook&key=`。
 
-缓存目录（Aurora 实现）：
+缓存目录（nostalgiaPod 实现）：
 
 ```text
 filesDir/remote_library/art/<sha1(deviceId)>/<sha1(url)>.img
@@ -663,7 +663,7 @@ audiobook:remote:<deviceId>:<base64url(book.id)>#<chapterIndex>
 
 其他平台如果不能实现完全相同的分词/合并算法，应至少保证：
 
-1. 顺序与 Aurora 相同；
+1. 顺序与 nostalgiaPod 相同；
 2. `mergeTitles=false` 时不合并；
 3. 不因合并改变实际播放的曲目 id 和顺序。
 

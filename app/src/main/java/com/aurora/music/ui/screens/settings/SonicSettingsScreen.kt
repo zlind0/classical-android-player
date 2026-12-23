@@ -43,9 +43,7 @@ fun SonicSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
     val strExtracting = stringResource(R.string.sonic_extracting)
     val strAutomation = stringResource(R.string.sonic_automation)
     val strAuto = stringResource(R.string.sonic_auto)
-    val strAutoSub = stringResource(R.string.sonic_auto_sub)
     val strCancel = stringResource(R.string.common_cancel)
-    val strHint = stringResource(R.string.sonic_hint)
 
     Ios5SettingsPage(title = strTitle, onBack = onBack) {
         ios5Section(strAnalyzeSection) {
@@ -67,14 +65,12 @@ fun SonicSettingsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
         ios5Section(strAutomation) {
             Ios5SwitchRow(
                 title = strAuto,
-                subtitle = strAutoSub,
                 checked = auto,
                 onCheckedChange = { v -> scope.launch { app.settingsStore.setSonicAutoAnalyze(v) } },
             )
         }
 
         ios5FootNote(strAnalyzed)
-        ios5FootNote(strHint)
         item { Spacer(Modifier.height(contentPadding.calculateBottomPadding())) }
     }
 }

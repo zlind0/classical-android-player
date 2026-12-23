@@ -35,7 +35,7 @@ data class LibraryUiState(
     val likedSongCount: Int = 0,
     val likedCover: String = "",
     val supportsFolders: Boolean = false,
-    // aurora's own local play tracking used to fill in "most played" where the server reports no playCount
+    // nostalgiaPod's own local play tracking used to fill in "most played" where the server reports no playCount
     val localPlayCounts: Map<String, Int> = emptyMap(),
 )
 

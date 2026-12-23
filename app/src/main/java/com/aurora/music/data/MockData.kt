@@ -26,7 +26,7 @@ object MockData {
         Song("s5", "Saltwater", "Coastlines", "Tidal", art("aurora5"), 263, accent = accents[4]),
         Song("s6", "Ember", "Wren Holloway", "Slow Burn", art("aurora6"), 176, liked = true, accent = accents[5]),
         Song("s7", "Cassette Dreams", "Polaroid Kids", "Analog", art("aurora7"), 224, accent = accents[6]),
-        Song("s8", "Northern Lights", "Glacier", "Aurora", art("aurora8"), 252, accent = accents[7]),
+        Song("s8", "Northern Lights", "Glacier", "nostalgiaPod", art("aurora8"), 252, accent = accents[7]),
         Song("s9", "Honeyglow", "Marigold", "Sundrop", art("aurora9"), 208, accent = accents[0]),
         Song("s10", "Static Heart", "Neon Vows", "Frequency", art("aurora10"), 231, explicit = true, accent = accents[1]),
         Song("s11", "Driftwood", "Coastlines", "Tidal", art("aurora11"), 195, accent = accents[2]),

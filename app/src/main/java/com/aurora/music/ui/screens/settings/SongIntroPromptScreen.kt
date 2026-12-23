@@ -22,7 +22,6 @@ import com.aurora.music.ui.ios5.Ios5ActionRow
 import com.aurora.music.ui.ios5.Ios5CellDivider
 import com.aurora.music.ui.ios5.Ios5SettingsPage
 import com.aurora.music.ui.ios5.Ios5TextRow
-import com.aurora.music.ui.ios5.ios5FootNote
 import com.aurora.music.ui.ios5.ios5Section
 import kotlinx.coroutines.launch
 
@@ -90,10 +89,6 @@ fun SongIntroPromptScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
             )
         }
 
-        ios5FootNote(
-            "三段提示词会按顺序拼接：输出规范通用，作品与乐章提示词只在对应内容需要生成时才加入，" +
-                "JSON 输出格式由应用自动追加。修改即时生效，下次点问号就用新提示词。",
-        )
         item { Spacer(Modifier.height(contentPadding.calculateBottomPadding())) }
     }
 }

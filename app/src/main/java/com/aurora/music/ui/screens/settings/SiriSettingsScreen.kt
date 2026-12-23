@@ -22,7 +22,6 @@ import com.aurora.music.AuroraApplication
 import com.aurora.music.R
 import com.aurora.music.ui.ios5.Ios5NavRow
 import com.aurora.music.ui.ios5.Ios5SettingsPage
-import com.aurora.music.ui.ios5.ios5FootNote
 import com.aurora.music.ui.ios5.ios5Section
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -89,7 +88,6 @@ fun SiriSettingsScreen(onBack: () -> Unit, confirm: (String) -> Unit) {
         }
     }
 
-    val description = stringResource(R.string.siri_export_description)
     Ios5SettingsPage(if (selected == null) "调试与导出" else "对话记录", {
         player = null
         if (selected == null) onBack() else selectedId = null
@@ -115,7 +113,6 @@ fun SiriSettingsScreen(onBack: () -> Unit, confirm: (String) -> Unit) {
                     if (!busy) export.launch("nostalgiaPod-music.sqlite")
                 }
             }
-            ios5FootNote(description)
             if (sessions.isNotEmpty()) {
                 ios5Section("最近对话") {
                     sessions.forEachIndexed { index, session ->

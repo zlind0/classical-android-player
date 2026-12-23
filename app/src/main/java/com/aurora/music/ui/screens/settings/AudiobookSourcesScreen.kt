@@ -41,7 +41,6 @@ import com.aurora.music.ui.ios5.Ios5NavRow
 import com.aurora.music.ui.ios5.Ios5SettingsPage
 import com.aurora.music.ui.ios5.Ios5StaticText
 import com.aurora.music.ui.ios5.Ios5SwitchRow
-import com.aurora.music.ui.ios5.ios5FootNote
 import com.aurora.music.ui.ios5.ios5Section
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -168,9 +167,8 @@ fun AudiobookSourcesScreen(
             }
         }
         ios5Section("添加有声书文件夹") {
-            Ios5NavRow(title = "添加", subtitle = "内部存储、SD 卡或 USB", onClick = { picking = true })
+            Ios5NavRow(title = "添加", onClick = { picking = true })
         }
-        ios5FootNote("扫描只会进入上面的文件夹；每个直接子目录算一本书，书内文件按音轨号 + 文件名自然序排成章节。")
         item { Spacer(Modifier.height(bottomPad)) }
     }
 }

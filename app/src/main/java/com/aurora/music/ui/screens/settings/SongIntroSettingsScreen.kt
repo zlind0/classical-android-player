@@ -37,7 +37,6 @@ import com.aurora.music.ui.ios5.Ios5SettingsPage
 import com.aurora.music.ui.ios5.Ios5SliderRow
 import com.aurora.music.ui.ios5.Ios5StaticText
 import com.aurora.music.ui.ios5.Ios5SwitchRow
-import com.aurora.music.ui.ios5.ios5FootNote
 import com.aurora.music.ui.ios5.ios5Section
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -65,11 +64,6 @@ fun SongIntroSettingsScreen(
     val scope = rememberCoroutineScope()
 
     Ios5SettingsPage("歌曲介绍", onBack) {
-        ios5Section("模型") {
-            Ios5StaticText(
-                "本地 / 在线模型与推理参数在「设置 → AI智能 → 模型配置 → 歌曲介绍」里调整。",
-            )
-        }
 
         ios5Section("提示词") {
             Ios5NavRow(
@@ -122,7 +116,6 @@ fun SongIntroSettingsScreen(
             )
         }
 
-        ios5FootNote("播放页循环与喜欢之间的问号即解说键：点一次开始一次性介绍（外圈旋转），播完自动关闭；进行中再点切换为常开（? ON），每次切入下一曲前先播介绍再放音乐；再点关闭。语速音调音色与电子书听书共用同一设置。")
         item { Spacer(Modifier.height(contentPadding.calculateBottomPadding())) }
     }
 }
@@ -166,14 +159,12 @@ internal fun LazyListScope.songIntroEnhancedSections(
         Ios5CellDivider()
         Ios5SwitchRow(
             title = "大曲目中小乐章简略介绍",
-            subtitle = "合并曲目生成作品分段与乐章讲解，间隔内跳过重复的作品分段",
             checked = prefs.briefMinorIntro,
             onCheckedChange = { scope.launch { store.setIntroBriefMinor(it) } },
         )
         Ios5CellDivider()
         Ios5SwitchRow(
             title = "手动切歌时仍然自动介绍",
-            subtitle = "常开模式下手动切歌也立即先介绍；关闭则仅自然播完切歌时介绍",
             checked = prefs.autoIntroOnManualSkip,
             onCheckedChange = { scope.launch { store.setIntroAutoOnManualSkip(it) } },
         )
@@ -194,21 +185,18 @@ internal fun LazyListScope.songIntroEnhancedSections(
     ios5Section("冷启动（介绍尚未生成）") {
         Ios5CheckRow(
             title = "先播放，介绍就绪后插播",
-            subtitle = "默认。新曲立即播放；介绍生成后暂停音乐播报，结束后继续",
             checked = prefs.coldStartMode == IntroColdStartMode.PLAY_THEN_INTRO,
             onClick = { scope.launch { store.setIntroColdStartMode(IntroColdStartMode.PLAY_THEN_INTRO) } },
         )
         Ios5CellDivider()
         Ios5CheckRow(
             title = "先报曲名，再等待介绍",
-            subtitle = "仅在没有缓存、需要现场生成时先报曲名；有缓存则直接播介绍",
             checked = prefs.coldStartMode == IntroColdStartMode.TITLE_THEN_WAIT,
             onClick = { scope.launch { store.setIntroColdStartMode(IntroColdStartMode.TITLE_THEN_WAIT) } },
         )
         Ios5CellDivider()
         Ios5CheckRow(
             title = "等待介绍生成",
-            subtitle = "新曲保持静音，介绍生成并播完后再开始播放",
             checked = prefs.coldStartMode == IntroColdStartMode.WAIT,
             onClick = { scope.launch { store.setIntroColdStartMode(IntroColdStartMode.WAIT) } },
         )
@@ -217,7 +205,6 @@ internal fun LazyListScope.songIntroEnhancedSections(
     ios5Section("介绍缓存") {
         Ios5SwitchRow(
             title = "开启介绍缓存",
-            subtitle = "按标题缓存介绍文本（作品进详细，乐章进简略）",
             checked = prefs.cacheEnabled,
             onCheckedChange = { scope.launch { store.setIntroCacheEnabled(it) } },
         )

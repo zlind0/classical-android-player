@@ -12,7 +12,6 @@ import androidx.compose.ui.unit.sp
 import com.aurora.music.ui.ios5.Ios5Cell
 import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5SectionTitle
-import com.aurora.music.ui.ios5.ios5FootNote
 import com.aurora.music.ui.ios5.ios5Rows
 
 /**
@@ -120,5 +119,4 @@ fun LazyListScope.onlineModelPickerSection(
             }
         }
     }
-    ios5FootNote("点击带 ▶ 的分组展开，再点一次收起。")
 }

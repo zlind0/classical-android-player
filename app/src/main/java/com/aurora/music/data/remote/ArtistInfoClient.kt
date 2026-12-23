@@ -177,6 +177,6 @@ class ArtistInfoClient {
     private fun enc(s: String): String = runCatching { URLEncoder.encode(s, "UTF-8") }.getOrDefault(s)
 
     private companion object {
-        const val USER_AGENT = "Aurora/1.0 ( https://github.com/aurora-music/aurora )"
+        const val USER_AGENT = "nostalgiaPod/1.0"
     }
 }

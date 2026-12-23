@@ -48,7 +48,6 @@ import com.aurora.music.ui.ios5.Ios5SliderRow
 import com.aurora.music.ui.ios5.Ios5SmallButton
 import com.aurora.music.ui.ios5.Ios5StaticText
 import com.aurora.music.ui.ios5.Ios5SwitchRow
-import com.aurora.music.ui.ios5.ios5FootNote
 import com.aurora.music.ui.ios5.ios5Section
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -150,7 +149,6 @@ fun LocalModelsScreen(
                 ios5Section("推理") {
                     Ios5SwitchRow(
                         title = "使用 GPU 加速",
-                        subtitle = "默认开启。部分 Adreno 机型的 Vulkan 驱动会直接把 :llm 进程带崩；真崩过一次后会暂时改用 CPU，重新开关本项即可再试 GPU。",
                         checked = mm.useGpu,
                         onCheckedChange = { scope.launch { container.settingsStore.setMultimodalUseGpu(it) } },
                     )
@@ -193,7 +191,6 @@ fun LocalModelsScreen(
                 selectedId = subPrefs.source,
                 onSelect = { id -> scope.launch { container.settingsStore.setSubtitleSource(id) } },
             )
-            ios5FootNote("字幕与翻译共用这份 ASR 结果。提前识别量、线程数在「模型配置 → 有声书字幕」里调整。")
         }
 
         ios5Section("占用") {
@@ -267,7 +264,6 @@ private fun LazyListScope.generationContextSection(
                 )
             }
         }
-        Ios5StaticText("上下文越大越占内存；加载后改这里会重新加载模型。任务里的最大输出 token 会自动受上下文限制。")
     }
 }
 

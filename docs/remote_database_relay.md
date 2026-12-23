@@ -482,7 +482,7 @@ Content-Type: application/json
   "certPem": "-----BEGIN CERTIFICATE-----…",
   "keyPem": "-----BEGIN PRIVATE KEY-----…",
   "deviceId": "…",
-  "deviceName": "Aurora NAS"
+  "deviceName": "nostalgiaPod NAS"
 }
 ```
 
@@ -511,7 +511,7 @@ JSON 字段与 `/relay/pair` 的响应一致，额外带 `expiresAt`：
   "certPem": "-----BEGIN CERTIFICATE-----…",
   "keyPem": "-----BEGIN PRIVATE KEY-----…",
   "deviceId": "…",
-  "deviceName": "Aurora NAS",
+  "deviceName": "nostalgiaPod NAS",
   "expiresAt": 1730000600000
 }
 ```

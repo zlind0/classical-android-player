@@ -42,7 +42,6 @@ import com.aurora.music.ui.ios5.Ios5NavRow
 import com.aurora.music.ui.ios5.Ios5SettingsPage
 import com.aurora.music.ui.ios5.Ios5StaticText
 import com.aurora.music.ui.ios5.Ios5SwitchRow
-import com.aurora.music.ui.ios5.ios5FootNote
 import com.aurora.music.ui.ios5.ios5Section
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -189,7 +188,7 @@ fun EbookSourcesScreen(
             }
         }
         ios5Section("添加电子书文件夹") {
-            Ios5NavRow(title = "添加", subtitle = "内部存储、SD 卡或 USB", onClick = { picking = true })
+            Ios5NavRow(title = "添加", onClick = { picking = true })
         }
         ios5Section("离线压缩书库（.podbooks.db）") {
             if (archiveGroups.isEmpty()) {
@@ -265,11 +264,9 @@ fun EbookSourcesScreen(
             }
             Ios5NavRow(
                 title = "添加压缩书库文件",
-                subtitle = "选择一个或多个 .podbooks.db 分片",
                 onClick = { openArchiveLauncher.launch(arrayOf("*/*")) },
             )
         }
-        ios5FootNote("扫描只会进入上面的文件夹；用其他应用打开的 epub/mobi/azw3 会自动存入默认书架。")
         item { Spacer(Modifier.height(bottomPad)) }
     }
 }

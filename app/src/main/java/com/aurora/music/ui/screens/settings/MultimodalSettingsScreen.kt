@@ -191,24 +191,13 @@ fun MultimodalSettingsScreen(
             Ios5CellDivider()
             Ios5SwitchRow(
                 title = "暂停直到第一句翻译完毕",
-                subtitle = "正常播放时点开翻译，会先暂停；等播放位置所在的那一句翻译完成后自动继续播放。",
                 checked = prefs.pauseUntilFirst,
                 onCheckedChange = { scope.launch { container.settingsStore.setMultimodalPauseUntilFirst(it) } },
-            )
-            Ios5CellDivider()
-            Ios5StaticText(
-                "后台会把播放位置之后「提前翻译时间」内的句子逐块翻好并写入缓存，" +
-                    "至少提前一句；模型比播放慢时只能尽力而为。",
             )
             Ios5CellDivider()
             LanguageRows(
                 current = prefs.targetLanguage,
                 onSelect = { scope.launch { container.settingsStore.setMultimodalTargetLanguage(it) } },
-            )
-            Ios5CellDivider()
-            Ios5StaticText(
-                "Gemma 4 原生音频输入最长 30 秒/段。拼到目标时长时，如果下一句放不下，" +
-                    "就少放这一句，绝不截断；单个 VAD 段本身超过 30 秒时会拆成多段分别翻译。",
             )
         }
 
@@ -283,8 +272,6 @@ fun MultimodalSettingsScreen(
             Ios5CellDivider()
             Ios5SwitchRow(
                 title = "使用 GPU 加速",
-                subtitle = "默认开启。部分 Adreno 机型的 Vulkan 驱动会直接把 :llm 进程带崩；" +
-                    "真崩过一次后会暂时改用 CPU，重新开关本项即可再试 GPU。",
                 checked = prefs.useGpu,
                 onCheckedChange = { scope.launch { container.settingsStore.setMultimodalUseGpu(it) } },
             )
@@ -300,12 +287,6 @@ fun MultimodalSettingsScreen(
         ios5Section("占用") {
             Ios5StaticText(
                 "已下载模型占用 ${String.format("%.1f", container.llmModels.installedBytes() / 1_000_000_000.0)} GB。",
-            )
-            Ios5CellDivider()
-            Ios5StaticText(
-                "模型只在本机推理，音频不会上传。加载大模型需要几秒到十几秒，" +
-                    "播放页的译文会像普通 LLM 一样流式出现。模型运行在独立的 :llm 服务进程，" +
-                    "关掉翻译层或 App 切到后台会自动卸载。",
             )
         }
         item { Spacer(Modifier.height(contentPadding.calculateBottomPadding())) }

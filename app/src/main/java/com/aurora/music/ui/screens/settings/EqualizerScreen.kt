@@ -307,8 +307,6 @@ private fun AutoEqPanel(container: AppContainer, prefs: AudioPrefs, store: Setti
                 PresetChip(eqKindLabel(kind), selected = kind == category) { categoryName = kind.name }
             }
         }
-        Text(eqKindDescription(category), color = Ios5Colors.TextSecondary, fontSize = 13.sp,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(bottom = 8.dp, start = 12.dp, end = 12.dp)) {
             items(category.examples.size) { i ->
                 val example = category.examples[i]
@@ -397,7 +395,6 @@ private fun AutoEqPanel(container: AppContainer, prefs: AudioPrefs, store: Setti
         Ios5CellDivider()
         Ios5SwitchRow(
             title = stringResource(R.string.eq_autoswitch),
-            subtitle = stringResource(R.string.eq_autoswitch_sub),
             checked = autoSwitch,
             onCheckedChange = { v -> scope.launch { store.setAutoEqAutoSwitch(v) } },
         )
@@ -471,7 +468,7 @@ private fun LazyListScope.correctionTab(
         CorrectionProfilesPanel(corrections, activeCorrectionId, activeCorrection, store, scope)
     }
     val autoeqOpen = "autoeq" in expandedSet
-    switchable("autoeq", ctx.getString(R.string.eq_device_presets), ctx.getString(R.string.eq_device_presets_sub),
+    switchable("autoeq", ctx.getString(R.string.eq_device_presets), "",
         autoeqOpen, { onToggleExpand("autoeq", it) }) {
         AutoEqPanel(container, prefs, store, scope)
     }
@@ -560,7 +557,7 @@ private fun LazyListScope.userEqTab(
     switchable("c_gain", ctx.getString(R.string.eq_gain_headroom),
         if (!prefs.dspGainEnabled) ctx.getString(R.string.eq_mode_off) else ctx.getString(R.string.eq_preamp_fmt, prefs.dspPreampDb),
         prefs.dspGainEnabled, { v -> scope.launch { store.setDspGainEnabled(v) } }) {
-        Ios5SwitchRow(stringResource(R.string.eq_auto_headroom), stringResource(R.string.eq_auto_headroom_sub), prefs.dspAutoHeadroom) { v ->
+        Ios5SwitchRow(stringResource(R.string.eq_auto_headroom), checked = prefs.dspAutoHeadroom) { v ->
             scope.launch { store.setDspAutoHeadroom(v) }
         }
         Ios5CellDivider()
@@ -646,17 +643,6 @@ private fun LazyListScope.dynamicsTab(
                 if (modes[i] != DrivingMode.OFF) store.setDspDriveLastMode(modes[i])
             }
         }
-        Text(
-            when (prefs.dspDriveMode) {
-                DrivingMode.NATURAL -> stringResource(R.string.eq_drive_natural_hint)
-                DrivingMode.BALANCED -> stringResource(R.string.eq_drive_balanced_hint)
-                DrivingMode.STRONG -> stringResource(R.string.eq_drive_strong_hint)
-                DrivingMode.CUSTOM -> stringResource(R.string.eq_drive_custom_hint)
-                else -> stringResource(R.string.eq_drive_off_hint)
-            },
-            color = Ios5Colors.TextSecondary, fontSize = 13.sp,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-        )
         if (prefs.dspDriveMode == DrivingMode.CUSTOM) {
             Ios5CellDivider()
             FloatSliderRow(stringResource(R.string.eq_target_loudness), prefs.dspDriveTargetDb, -24f..-8f, valueText = "%.0f LUFS".format(prefs.dspDriveTargetDb)) { v -> scope.launch { store.setDspDriveTarget(v) } }
@@ -709,11 +695,6 @@ private fun LazyListScope.dynamicsTab(
                     ) { v -> scope.launch { store.setDspDriveBassCutRatio(v) } }
                     Ios5CellDivider()
                     FloatSliderRow(stringResource(R.string.eq_drive_bass_cut_freq), prefs.dspDriveBassCutFreqHz, 60f..250f, valueText = "%.0f Hz".format(prefs.dspDriveBassCutFreqHz)) { v -> scope.launch { store.setDspDriveBassCutFreq(v) } }
-                    Text(
-                        stringResource(R.string.eq_drive_bass_cut_hint),
-                        color = Ios5Colors.TextSecondary, fontSize = 12.sp,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                    )
                 }
             }
         }
@@ -733,7 +714,7 @@ private fun LazyListScope.dynamicsTab(
         Ios5CellDivider()
         FloatSliderRow(stringResource(R.string.eq_knee), prefs.dspCompKneeDb, 0f..12f, valueText = "%.0f dB".format(prefs.dspCompKneeDb)) { v -> scope.launch { store.setDspCompKnee(v) } }
         Ios5CellDivider()
-        Ios5SwitchRow(stringResource(R.string.eq_makeup_auto), stringResource(R.string.eq_makeup_auto_sub), prefs.dspMakeupAuto) { v -> scope.launch { store.setDspMakeupAuto(v) } }
+        Ios5SwitchRow(stringResource(R.string.eq_makeup_auto), checked = prefs.dspMakeupAuto) { v -> scope.launch { store.setDspMakeupAuto(v) } }
         if (!prefs.dspMakeupAuto) {
             Ios5CellDivider()
             DbSliderRow(stringResource(R.string.eq_makeup), prefs.dspCompMakeupDb, -6f..12f) { v -> scope.launch { store.setDspCompMakeup(v) } }
@@ -747,9 +728,6 @@ private fun LazyListScope.dynamicsTab(
         if (prefs.dspLimiterEnabled) {
             Ios5CellDivider()
             FloatSliderRow(stringResource(R.string.eq_tp_ceiling), prefs.dspLimiterCeilingDb, -6f..0f, valueText = "%.1f dBTP".format(prefs.dspLimiterCeilingDb)) { v -> scope.launch { store.setDspCeiling(v) } }
-            Text(stringResource(R.string.eq_tp_hint),
-                color = Ios5Colors.TextSecondary, fontSize = 13.sp,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
         }
         GainReductionMeter(container)
     }
@@ -965,9 +943,6 @@ private fun CorrectionProfilesPanel(
             ) { v ->
                 scope.launch { store.upsertCorrectionProfile(active.copy(strengthPct = v)) }
             }
-            Text(stringResource(R.string.eq_strength_hint),
-                color = Ios5Colors.TextSecondary, fontSize = 13.sp,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
             val lowcut by store.correctionLowcutHz.collectAsStateWithLifecycle(initialValue = 0f)
             val highcut by store.correctionHighcutHz.collectAsStateWithLifecycle(initialValue = 0f)
             Ios5CellDivider()
@@ -977,11 +952,6 @@ private fun CorrectionProfilesPanel(
             Ios5CellDivider()
             CutoffRow(stringResource(R.string.eq_highcut), HIGH_CUTS, highcut) { v ->
                 scope.launch { store.setCorrectionHighcutHz(v) }
-            }
-            if (lowcut > 0f || highcut > 0f) {
-                Text(stringResource(R.string.eq_cutoff_hint),
-                    color = Ios5Colors.TextSecondary, fontSize = 13.sp,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
             }
         }
         Ios5CellDivider()
@@ -1099,15 +1069,5 @@ private fun eqKindLabel(kind: EqDeviceKind): String = stringResource(
         EqDeviceKind.IN_EAR -> R.string.eq_kind_inear
         EqDeviceKind.EARBUDS -> R.string.eq_kind_earbuds
         else -> R.string.eq_kind_all
-    }
-)
-
-@Composable
-private fun eqKindDescription(kind: EqDeviceKind): String = stringResource(
-    when (kind) {
-        EqDeviceKind.HEADPHONES -> R.string.eq_kind_headphones_sub
-        EqDeviceKind.IN_EAR -> R.string.eq_kind_inear_sub
-        EqDeviceKind.EARBUDS -> R.string.eq_kind_earbuds_sub
-        else -> R.string.eq_kind_all_sub
     }
 )

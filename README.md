@@ -1,4 +1,4 @@
-# Aurora
+# nostalgiaPod
 
 A native Android music client for self-hosted libraries (**Navidrome/Subsonic** and **Jellyfin**) that also connects to **Green Music App** and plays **local files** on the device. Built with Jetpack Compose on Media3/ExoPlayer. Includes a switchable software DSP engine, ReplayGain, and an experimental USB DAC driver for bit-perfect output.
 
@@ -192,7 +192,7 @@ These **81 screenshots** were captured on **6 September 2026** from the release 
     <td align="center" width="33%"><a href="docs/screenshots/permissions.webp"><img src="docs/screenshots/thumbnails/permissions.webp" alt="Android permissions" width="240"></a><br><sub>Android permissions</sub></td>
   </tr>
   <tr>
-    <td align="center" width="33%"><a href="docs/screenshots/about.webp"><img src="docs/screenshots/thumbnails/about.webp" alt="About Aurora" width="240"></a><br><sub>About Aurora</sub></td>
+    <td align="center" width="33%"><a href="docs/screenshots/about.webp"><img src="docs/screenshots/thumbnails/about.webp" alt="About nostalgiaPod" width="240"></a><br><sub>About nostalgiaPod</sub></td>
     <td align="center" width="33%"><a href="docs/screenshots/backup-restore.webp"><img src="docs/screenshots/thumbnails/backup-restore.webp" alt="Backup and restore" width="240"></a><br><sub>Backup and restore</sub></td>
     <td></td>
   </tr>
@@ -243,7 +243,7 @@ Multiple logins can be saved and switched between, including a jump to the local
 
 ## Bit-perfect USB output (experimental)
 
-Android resamples USB audio to 48 kHz before it reaches the DAC. Aurora has an experimental path that bypasses the entire Android audio stack (AudioFlinger, AudioTrack, AAudio, ALSA, and the kernel `snd-usb-audio` driver) and writes PCM straight to the DAC over Linux `usbdevfs` isochronous transfers. No root, Android 10+.
+Android resamples USB audio to 48 kHz before it reaches the DAC. nostalgiaPod has an experimental path that bypasses the entire Android audio stack (AudioFlinger, AudioTrack, AAudio, ALSA, and the kernel `snd-usb-audio` driver) and writes PCM straight to the DAC over Linux `usbdevfs` isochronous transfers. No root, Android 10+.
 
 It's built on **[decent-player](https://github.com/Ma145/decent-player)** by Marcelo Silva (MIT). Its USB Audio Class 2.0 driver and Media3 `AudioSink` wrapper are vendored under `decent/`. Two decoding paths feed it:
 
@@ -273,7 +273,7 @@ The toolchain is slightly non-standard, so a few specifics matter.
    ```properties
    sdk.dir=/absolute/path/to/Android/sdk
    ```
-2. **Display font (required to compile).** Aurora's UI uses Circular Std, a commercial font that can't be redistributed, so it's not in the repo. Add your own licensed `.otf` files to `app/src/main/res/font/` with these exact names:
+2. **Display font (required to compile).** nostalgiaPod's UI uses Circular Std, a commercial font that can't be redistributed, so it's not in the repo. Add your own licensed `.otf` files to `app/src/main/res/font/` with these exact names:
    ```
    circular_light.otf        circular_light_italic.otf
    circular_book.otf         circular_book_italic.otf
@@ -355,7 +355,7 @@ Two recurring gotchas the code works around:
 
 ## Third-party code & credits
 
-Aurora uses a number of other projects. The notable ones:
+nostalgiaPod uses a number of other projects. The notable ones:
 
 - **[decent-player](https://github.com/Ma145/decent-player)** (MIT): the USB Audio Class 2.0 bit-perfect driver and its Media3 wrapper. Vendored under `decent/`, realigned to this app's toolchain, with a control-interface fix for DACs that don't put AudioControl on interface 0. See [`decent/NOTICE.md`](decent/NOTICE.md).
 - **[xiph/flac](https://github.com/xiph/flac)** (BSD): libFLAC, used by both the bit-perfect native engine and the AcoustID parser.
@@ -369,5 +369,5 @@ Aurora uses a number of other projects. The notable ones:
 
 Vendored `decent/` modules retain their MIT licensing; bundled xiph/flac and Chromaprint sources keep their original licenses (see the file headers). decent-player's AGPL proof-of-concept harness is not included, only its MIT libraries.
 
-Aurora isn't affiliated with or endorsed by Navidrome, Jellyfin, Green Music App, Last.fm, ListenBrainz, Discord, or any DAC manufacturer; brand and device names are used descriptively, for interoperability.
+nostalgiaPod isn't affiliated with or endorsed by Navidrome, Jellyfin, Green Music App, Last.fm, ListenBrainz, Discord, or any DAC manufacturer; brand and device names are used descriptively, for interoperability.
 

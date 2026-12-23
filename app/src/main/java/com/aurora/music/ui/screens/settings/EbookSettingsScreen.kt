@@ -73,17 +73,14 @@ fun EbookSettingsScreen(
                 onValueChange = { draft = it.roundToInt() },
                 onValueChangeFinished = { container.ebookPrefs.setRecentLimit(draft) },
             )
-            Ios5StaticText("只影响电子书 Tab 顶部的「最近阅读」列表；首页固定显示 3 本。掉出列表的书不会丢进度，在书库里打开仍从上次位置继续。")
         }
         ios5Section("调试") {
             Ios5SwitchRow(
                 title = "记录阅读进度日志",
-                subtitle = "默认关闭。开启后记录锁屏/解锁、Activity 重建、分页窗口重建、进度落盘与恢复过程，用于排查进度问题。",
                 checked = debugLog,
                 onCheckedChange = { container.ebookPrefs.setDebugLog(it) },
             )
             Ios5ActionRow(title = "查看阅读进度日志", onClick = { logOpen = true })
-            Ios5StaticText("日志只保留最近约 4MB，关闭开关后不再写入。")
         }
         item { Spacer(Modifier.height(bottomPad)) }
     }

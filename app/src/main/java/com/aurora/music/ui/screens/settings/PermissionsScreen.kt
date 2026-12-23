@@ -43,7 +43,6 @@ import com.aurora.music.ui.ios5.Ios5CellDivider
 import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5GlossButton
 import com.aurora.music.ui.ios5.Ios5SettingsPage
-import com.aurora.music.ui.ios5.ios5FootNote
 import com.aurora.music.ui.ios5.ios5Section
 
 @Composable
@@ -83,9 +82,7 @@ fun PermissionsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
     }
 
     val strTitle = stringResource(R.string.perms_title)
-    val strIntro = stringResource(R.string.perms_intro)
     val strSection = stringResource(R.string.perms_title)
-    val strUsbNote = stringResource(R.string.perms_usb_note)
     val needsAllFiles = com.aurora.music.data.needsAllFilesRow()
     val fullOk = if (needsAllFiles) com.aurora.music.data.hasAllFilesAccess(ctx) else false
     val dacSub = when {
@@ -95,7 +92,6 @@ fun PermissionsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
     }
 
     Ios5SettingsPage(strTitle, onBack) {
-        ios5FootNote(strIntro)
         ios5Section(strSection) {
             PermRow(stringResource(R.string.perms_notifications), stringResource(R.string.perms_notifications_sub), notifOk) {
                 if (Build.VERSION.SDK_INT >= 33) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -126,7 +122,6 @@ fun PermissionsScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
                 dac?.let { usbDev.requestPermission(it) { refresh++ } }
             }
         }
-        ios5FootNote(strUsbNote)
     }
 }
 

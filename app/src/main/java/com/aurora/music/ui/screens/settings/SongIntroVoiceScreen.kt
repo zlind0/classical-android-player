@@ -23,7 +23,6 @@ import com.aurora.music.ui.ios5.Ios5CheckRow
 import com.aurora.music.ui.ios5.Ios5SettingsPage
 import com.aurora.music.ui.ios5.Ios5SliderRow
 import com.aurora.music.ui.ios5.Ios5StaticText
-import com.aurora.music.ui.ios5.ios5FootNote
 import com.aurora.music.ui.ios5.ios5Section
 import kotlinx.coroutines.launch
 
@@ -54,7 +53,6 @@ fun SongIntroVoiceScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
         ios5Section("引擎") {
             Ios5CheckRow(
                 title = "内置微软离线",
-                subtitle = "随 App 打包，无需联网",
                 checked = ttsPrefs.engine == TTS_ENGINE_INTERNAL,
                 onClick = { scope.launch { intro.selectEngine(TTS_ENGINE_INTERNAL) } },
             )
@@ -68,7 +66,6 @@ fun SongIntroVoiceScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
                 Ios5CellDivider()
                 Ios5CheckRow(
                     title = e.label,
-                    subtitle = e.packageName,
                     checked = e.packageName == ttsPrefs.engine,
                     onClick = { scope.launch { intro.selectEngine(e.packageName) } },
                 )
@@ -78,7 +75,6 @@ fun SongIntroVoiceScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
         ios5Section("音色（${engineLabel(ttsPrefs.engine)}）") {
             Ios5CheckRow(
                 title = "自动",
-                subtitle = if (ttsPrefs.engine == TTS_ENGINE_INTERNAL) "默认晓晓" else "中文语音优先",
                 checked = ttsPrefs.voice.isBlank(),
                 onClick = { scope.launch { store.setIntroTtsVoice("") } },
             )
@@ -112,7 +108,6 @@ fun SongIntroVoiceScreen(contentPadding: PaddingValues, onBack: () -> Unit) {
             }
         }
 
-        ios5FootNote("切换引擎后音色列表会刷新为该引擎的音色。")
         item { Spacer(Modifier.height(contentPadding.calculateBottomPadding())) }
     }
 }

@@ -61,9 +61,7 @@ fun BackupScreen(contentPadding: PaddingValues, onBack: () -> Unit, confirm: (St
     val strTitle = stringResource(R.string.settings_backup)
     val strSection = stringResource(R.string.settings_backup)
     val strExport = stringResource(R.string.backup_export)
-    val strExportSub = stringResource(R.string.backup_export_sub)
     val strRestore = stringResource(R.string.backup_restore)
-    val strRestoreSub = stringResource(R.string.backup_restore_sub)
     val strNoAudioNote = stringResource(R.string.backup_no_audio_note)
 
     val strExportFailed = stringResource(R.string.msg_export_failed)
@@ -214,11 +212,11 @@ fun BackupScreen(contentPadding: PaddingValues, onBack: () -> Unit, confirm: (St
 
     Ios5SettingsPage(strTitle, onBack) {
         ios5Section(strSection) {
-            Ios5NavRow(strExport, subtitle = strExportSub, value = "") {
+            Ios5NavRow(strExport, value = "") {
                 if (!busy && pendingBackup == null) exportLauncher.launch("nostalgiaPod-backup.json")
             }
             Ios5CellDivider()
-            Ios5NavRow(strRestore, subtitle = strRestoreSub, value = "") {
+            Ios5NavRow(strRestore, value = "") {
                 if (!busy && pendingBackup == null) importLauncher.launch(arrayOf("*/*"))
             }
         }

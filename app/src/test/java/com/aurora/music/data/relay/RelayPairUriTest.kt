@@ -9,12 +9,12 @@ class RelayPairUriTest {
     @Test
     fun parsesValidPairUri() {
         val uri = RelayPairUri.parse(
-            "podrelay://pair?v=2&h=192.168.1.23&p=8080&t=abcDEF%2B123&n=Aurora%20NAS&id=dev-1",
+            "podrelay://pair?v=2&h=192.168.1.23&p=8080&t=abcDEF%2B123&n=nostalgiaPod%20NAS&id=dev-1",
         )!!
         assertEquals("192.168.1.23", uri.host)
         assertEquals(8080, uri.port)
         assertEquals("abcDEF+123", uri.token)
-        assertEquals("Aurora NAS", uri.deviceName)
+        assertEquals("nostalgiaPod NAS", uri.deviceName)
         assertEquals("dev-1", uri.deviceId)
     }
 

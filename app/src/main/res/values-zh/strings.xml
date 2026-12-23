@@ -126,31 +126,24 @@
     <string name="sources_clean">清理</string>
     <string name="sources_remove">删除</string>
     <string name="sources_add">添加音乐文件夹</string>
-    <string name="sources_add_sub">内部存储、SD 卡或 USB</string>
     <string name="sources_merge">标题合并</string>
-    <string name="sources_merge_sub">把这个曲库里前几个单词相同的连续曲目合并显示</string>
     <string name="sources_merge_noise_max">最大噪音标题长度</string>
-    <string name="sources_footnote">扫描只会进入上面的文件夹，本机其他位置的文件会被忽略。</string>
     <string name="sources_need_read_title">需要存储权限</string>
-    <string name="sources_need_read_sub">允许 Aurora 读取本机音频文件。</string>
+    <string name="sources_need_read_sub">允许 nostalgiaPod 读取本机音频文件。</string>
     <string name="sources_need_full_title">需要所有文件访问权</string>
     <string name="sources_need_full_sub">Android 11+ 浏览文件夹还需要所有文件访问权。</string>
     <string name="sources_grant_read">授予读取权限</string>
     <string name="sources_open_full">打开所有文件设置</string>
     <string name="sources_source_title">曲库来源</string>
     <string name="sources_source_file">本地文件扫描</string>
-    <string name="sources_source_file_sub">扫描你添加的文件夹，需要所有文件访问权；无 MediaStore 的设备用这个。</string>
     <string name="sources_source_current_mediastore">当前：系统媒体库</string>
     <string name="sources_source_current_file">当前：本地文件扫描</string>
     <string name="sources_resync">重新同步系统曲库</string>
-    <string name="sources_resync_sub">把系统媒体库一次性读入本地数据库，之后启动只检查文件是否还在。</string>
     <string name="sources_deep_rescan">深度重扫</string>
-    <string name="sources_deep_rescan_sub">清空曲库索引并从头完整重扫（重新解析所有内嵌章节、CUE 与标签）。</string>
     <string name="sources_deep_rescan_confirm_title">确认深度重扫？</string>
     <string name="sources_deep_rescan_confirm_msg">将清空当前曲库索引并重新扫描全部文件，大曲库可能需要较长时间。</string>
     <string name="msg_deep_rescan_started">已开始深度重扫</string>
     <string name="msg_deep_rescan_finished">深度重扫完成</string>
-    <string name="sources_footnote_mediastore">曲库内容来自系统媒体库；需要手选文件夹请切换到本地文件扫描。</string>
     <string name="msg_resync_finished">曲库已同步</string>
     <string name="msg_source_exists">这个文件夹已经是音乐来源了</string>
     <string name="msg_source_added">已添加——扫描中…</string>
@@ -200,7 +193,7 @@
     <string name="settings_integrations_sub">歌词、声纹识别、艺人信息</string>
     <string name="settings_permissions">权限</string>
     <string name="settings_permissions_sub">通知、后台、DAC</string>
-    <string name="settings_about">关于 Aurora</string>
+    <string name="settings_about">关于 nostalgiaPod</string>
     <string name="settings_section_data">数据</string>
     <string name="settings_backup">备份与还原</string>
     <string name="settings_backup_sub">导出或导入设置和歌单</string>
@@ -209,10 +202,8 @@
     <string name="appearance_title">外观</string>
     <string name="appearance_section_feedback">反馈</string>
     <string name="appearance_haptics">触感反馈</string>
-    <string name="appearance_haptics_sub">播放、切歌、导航时轻振</string>
     <string name="appearance_section_language">语言</string>
     <string name="appearance_language">语言</string>
-    <string name="appearance_language_sub">切换后重新进入页面生效</string>
 
     <!-- Equalizer -->
     <string name="eq_title">均衡器和音效</string>
@@ -227,14 +218,11 @@
     <string name="eq_no_correction">无校正</string>
     <string name="eq_correction_trim">校正微调</string>
     <string name="eq_strength">强度</string>
-    <string name="eq_strength_hint">100% 即测量值原样；调低变柔和，最高 120%。在对数域应用，曲线形状保持不变。</string>
     <string name="eq_lowcut">低频截断</string>
     <string name="eq_highcut">高频截断</string>
-    <string name="eq_cutoff_hint">截断区外曲线保持在边界值而不是归零，整体电平连续。</string>
     <string name="eq_import">导入校正（.txt）</string>
     <string name="eq_import_failed">解析不了这个文件——需要 GraphicEQ 或 APO Filter 行</string>
     <string name="eq_device_presets">设备预设</string>
-    <string name="eq_device_presets_sub">离线 AutoEq 数据库</string>
     <string name="eq_convolution">卷积（IR）</string>
     <string name="eq_conv_off">关闭</string>
     <string name="eq_graphic">图形 EQ</string>
@@ -246,7 +234,6 @@
     <string name="eq_gain_headroom">增益和 headroom</string>
     <string name="eq_preamp_fmt">前级 %1$+.0f dB</string>
     <string name="eq_auto_headroom">自动 headroom</string>
-    <string name="eq_auto_headroom_sub">自动前级覆盖 EQ + 校正的最大提升</string>
     <string name="eq_preamp_trim">前级微调</string>
     <string name="eq_headroom_title">Headroom</string>
     <string name="eq_headroom_ok_none">EQ 曲线一直在 0 dB 以下——不需要前级</string>
@@ -272,11 +259,6 @@
     <string name="eq_trim_right">右微调</string>
     <string name="eq_driving">自动弱音增强</string>
     <string name="eq_drive_summary_fmt">%1$s · %2$.0f / %3$.0f LUFS</string>
-    <string name="eq_drive_natural_hint">柔和：目标 −16 LUFS，底线 −30 LUFS，持续 6 秒后以 1.5 dB/s 最高抬升 +12 dB。</string>
-    <string name="eq_drive_balanced_hint">均衡：目标 −16 LUFS，底线 −28 LUFS，持续 5 秒后以 2.0 dB/s 最高抬升 +20 dB。</string>
-    <string name="eq_drive_strong_hint">强力：目标 −14 LUFS，底线 −24 LUFS，持续 3 秒后以 3.0 dB/s 最高抬升 +24 dB。</string>
-    <string name="eq_drive_custom_hint">仅缓慢抬升极弱段落，不压扁强音高潮；下方参数实时生效。</string>
-    <string name="eq_drive_off_hint">关闭。开启后只自动抬升过轻段落，不压制响亮高潮，与压缩器互不影响。</string>
     <string name="eq_target_loudness">目标响度</string>
     <string name="eq_drive_floor_offset">底线差值</string>
     <string name="eq_drive_floor_computed_fmt">最终目标值：%1$.0f LUFS（目标响度 + 差值）</string>
@@ -294,7 +276,6 @@
     <string name="eq_drive_silence_gate">静音门限</string>
     <string name="eq_drive_bass_cut_ratio">低频等响抑制</string>
     <string name="eq_drive_bass_cut_freq">低频抑制拐点</string>
-    <string name="eq_drive_bass_cut_hint">弱音大增益时按比例适度衰减低频（贴合等响曲线），减少轰鸣浑浊；0% 为关闭。</string>
     <string name="eq_compressor">压缩器</string>
     <string name="eq_comp_on_sub">拉平响亮和安静段落</string>
     <string name="eq_threshold">阈值</string>
@@ -303,13 +284,11 @@
     <string name="eq_release">释放时间</string>
     <string name="eq_knee">拐点</string>
     <string name="eq_makeup_auto">自动补偿</string>
-    <string name="eq_makeup_auto_sub">自动补回压缩吃掉的电平</string>
     <string name="eq_makeup">补偿增益</string>
     <string name="eq_gr">增益衰减</string>
     <string name="eq_lim">限制器</string>
     <string name="eq_lim_sub">砖墙式防削波，永远在链路末端（建议开启）</string>
     <string name="eq_tp_ceiling">真峰值上限</string>
-    <string name="eq_tp_hint">采样峰值上限；采样间峰值再低约 0.3 dB。有损/车载建议 −1 dBTP。</string>
     <string name="eq_mode_off">关闭</string>
     <string name="eq_mode_natural">柔和</string>
     <string name="eq_mode_balanced">均衡</string>
@@ -344,7 +323,6 @@
     <string name="eq_results_fmt">%1$d 个预设·显示 %2$d 个</string>
     <string name="eq_show_more">再显示 20 个</string>
     <string name="eq_autoswitch">按输出自动切换</string>
-    <string name="eq_autoswitch_sub">设备连接时应用其绑定的配置</string>
     <string name="eq_bind_to">把“%1$s”绑定到 %2$s</string>
     <string name="eq_applied_prefix">已应用：%1$s</string>
     <string name="eq_clear">清除</string>
@@ -359,17 +337,11 @@
     <string name="playback_title">播放和音质</string>
     <string name="playback_section_output">输出</string>
     <string name="playback_hires">Hi-res / bit-perfect 输出</string>
-    <string name="playback_hires_sub">给 DAC 的 32 位浮点·Hi-res 下速度音调不可用·重启生效</string>
     <string name="playback_usb">USB DAC bit-perfect（实验性）</string>
-    <string name="playback_usb_sub">直驱 USB DAC，绕过安卓音频和 DSP·插上 DAC、重启生效</string>
     <string name="playback_independent">独立输出</string>
-    <string name="playback_independent_sub">不抢音频焦点——其他应用继续用扬声器·来电不会暂停</string>
     <string name="playback_gapless">无缝播放</string>
-    <string name="playback_gapless_sub">曲目之间无停顿连播</string>
     <string name="playback_skip_silence">跳过静音</string>
-    <string name="playback_skip_silence_sub">切掉曲目内的静音段</string>
     <string name="playback_mono">单声道</string>
-    <string name="playback_mono_sub">左右声道合并成一路</string>
 
     <!-- Storage settings -->
     <string name="storage_title">下载和存储</string>
@@ -381,11 +353,8 @@
     <string name="storage_rg_progress">%1$d / %2$d • %3$s</string>
     <string name="storage_rg_done">已分析 %1$d 首 %2$s——点按重新扫描</string>
     <string name="storage_rg_avg">平均 %1$.1f LUFS</string>
-    <string name="storage_rg_hint">测量响度（EBU R128）以均衡播放音量</string>
-    <string name="storage_rg_applies">在均衡器→音量均衡里选按曲目/按专辑后生效。</string>
     <string name="storage_manage">管理</string>
     <string name="storage_remove_all">删除全部下载</string>
-    <string name="storage_private_note">下载只存在应用私有空间，卸载即删。</string>
     <string name="storage_breakdown">存储明细</string>
     <string name="storage_rescan">重新统计</string>
     <string name="storage_scanning">正在统计…</string>
@@ -443,34 +412,22 @@
     <string name="storage_cache_policy_fmt">上限 %1$s · 保留 %2$s</string>
     <string name="storage_cache_enforce_now">立即按规则清理</string>
     <string name="cache_cat_remote_media_title">远程媒体边播边缓存</string>
-    <string name="cache_cat_remote_media_desc">局域网/中继播放音乐与有声书的流媒体分片缓存</string>
     <string name="cache_cat_remote_library_title">远程设备数据库与封面</string>
-    <string name="cache_cat_remote_library_desc">远端设备曲库/书库 SQLite 快照与远程封面；连续 7 天未成功连接后清理</string>
     <string name="cache_cat_remote_ebooks_title">远程临时电子书</string>
-    <string name="cache_cat_remote_ebooks_desc">从远程设备打开但未显式下载的电子书临时文件</string>
     <string name="cache_cat_random_feed_title">随机阅读缓存</string>
-    <string name="cache_cat_random_feed_desc">随机阅读预取与整本静默缓存的电子书文件</string>
     <string name="cache_cat_ebook_parse_title">电子书解析与分页缓存</string>
-    <string name="cache_cat_ebook_parse_desc">全文解析 JSON、不同字体/字号分页断点及提取的封面</string>
     <string name="cache_cat_image_art_title">图片缓存</string>
-    <string name="cache_cat_image_art_desc">列表与详情页图片的 Coil 磁盘缓存</string>
     <string name="cache_cat_airplay_art_title">AirPlay 接收图片</string>
-    <string name="cache_cat_airplay_art_desc">AirPlay 投屏接收到的曲目封面图片</string>
     <string name="cache_cat_subtitles_ai_title">离线字幕与 AI 翻译缓存</string>
-    <string name="cache_cat_subtitles_ai_desc">有声书识别字幕与 AI 翻译相关缓存</string>
     <string name="cache_cat_llm_compile_title">大模型编译缓存</string>
-    <string name="cache_cat_llm_compile_desc">LiteRT-LM 生成的 GPU/CPU 编译结果；清除或切换存储目录后会按需重新编译</string>
     <string name="cache_cat_temp_files_title">临时导入/导出文件</string>
-    <string name="cache_cat_temp_files_desc">电子书导入导出、标签编辑与 TTS 合成产生的临时文件</string>
 
     <!-- Integrations -->
     <string name="integrations_title">集成</string>
     <string name="integrations_section_lyrics">歌词</string>
     <string name="integrations_lrclib">LRCLIB 歌词</string>
-    <string name="integrations_lrclib_sub">标签里没有同步歌词时去取</string>
     <string name="integrations_section_metadata">元数据</string>
     <string name="integrations_artist_info">艺人信息</string>
-    <string name="integrations_artist_info_sub">在艺人页显示 MusicBrainz/Wikipedia 简介和图片</string>
     <string name="integrations_acoustid">AcoustID</string>
     <string name="integrations_acoustid_on">已填 key——标签编辑器里可用自动识别</string>
     <string name="integrations_acoustid_off">去 acoustid.org/new-application 免费申请</string>
@@ -478,7 +435,6 @@
 
     <!-- Permissions -->
     <string name="perms_title">权限</string>
-    <string name="perms_intro">用哪个给哪个。不给也能用，每个权限解锁一个功能。</string>
     <string name="perms_notifications">通知</string>
     <string name="perms_notifications_sub">正在播放控制和下载</string>
     <string name="perms_music">本机音乐</string>
@@ -491,11 +447,10 @@
     <string name="perms_usb_none">没有连接 USB DAC</string>
     <string name="perms_usb_granted">已授权 %1$s</string>
     <string name="perms_usb_tap">点按允许访问 %1$s 做 bit-perfect 输出</string>
-    <string name="perms_usb_note">安卓不给 USB 设备永久授权，DAC 重插可能再问——开了 bit-perfect 会自动重申请。</string>
 
     <!-- About / profile -->
-    <string name="about_title">关于 Aurora</string>
-    <string name="about_app">Aurora</string>
+    <string name="about_title">关于 nostalgiaPod</string>
+    <string name="about_app">nostalgiaPod</string>
     <string name="about_version">版本 1.0 • 本地音乐播放器</string>
     <string name="about_library">曲库</string>
     <string name="about_library_value">本机</string>
@@ -503,7 +458,6 @@
     <string name="about_client">客户端名</string>
     <string name="about_engine">播放引擎</string>
     <string name="about_engine_value">AndroidX Media3 (ExoPlayer)</string>
-    <string name="about_footer">Jetpack Compose 和 Material 3 构建。\n只放本机的音乐——不需要账号。</string>
     <string name="about_git_hash">Git commit：%1$s</string>
     <string name="about_git_copied">已复制 commit hash：%1$s</string>
     <string name="profile_settings">设置</string>
@@ -511,8 +465,6 @@
     <!-- Sonic -->
     <string name="sonic_title">Sonic 发现</string>
     <string name="sonic_auto">启动时自动分析</string>
-    <string name="sonic_auto_sub">启动时悄悄分析新增本地曲目</string>
-    <string name="sonic_hint">Sonic 在本机分析曲目的音色、和声、能量和速度。</string>
 
     <!-- Library -->
     <string name="library_title">曲库</string>
@@ -604,9 +556,7 @@
     <string name="backup_restored">备份已恢复</string>
     <string name="backup_read_failed">读不了这个备份</string>
     <string name="backup_export">导出备份</string>
-    <string name="backup_export_sub">设置、歌单、喜欢和收听历史</string>
     <string name="backup_restore">恢复备份</string>
-    <string name="backup_restore_sub">覆盖当前设置和歌单</string>
     <string name="backup_directories_title">还原资料库目录？</string>
     <string name="backup_directories_prompt">是否还原备份中的曲库、有声书库和电子书库目录？还原需要存储访问权限。换设备时可以保留本机目录。</string>
     <string name="backup_directories_empty">备份中的资料库目录为空。还原会清空本机的曲库、有声书库和电子书库目录配置。</string>
@@ -764,9 +714,7 @@
     <!-- Appearance -->
     <string name="appearance_section_display">显示</string>
     <string name="appearance_larger_font">更大字体</string>
-    <string name="appearance_larger_font_note">只放大列表内容，以及正在播放中显示的艺人、专辑和标题。</string>
     <string name="appearance_hide_status_landscape">横屏隐藏状态栏</string>
-    <string name="appearance_hide_status_landscape_sub">旋转后全屏播放布局</string>
     <string name="lib_sort_recent">最近添加</string>
     <string name="lib_sort_alpha">按字母</string>
     <string name="lib_sort_creator">按创建者</string>
@@ -777,26 +725,18 @@
     <string name="tag_footnote_server">更新这首歌在服务器上的元数据（需要有编辑权限的账号），封面不变。</string>
     <string name="tags_clipped_readonly">此曲目来自合并文件内嵌章节或 CUE 分轨，不能单独写回文件标签。</string>
     <string name="eq_kind_all">全部设备</string>
-    <string name="eq_kind_all_sub">有线和蓝牙耳机、耳塞的实测预设。</string>
     <string name="eq_kind_headphones">头戴 / 监听</string>
-    <string name="eq_kind_headphones_sub">包耳压耳耳机，包括监听和蓝牙型号。</string>
     <string name="eq_kind_inear">入耳 / 真无线</string>
-    <string name="eq_kind_inear_sub">入耳监听和密封真无线，对上型号和降噪模式。</string>
     <string name="eq_kind_earbuds">平头 / 开放耳</string>
-    <string name="eq_kind_earbuds_sub">非密封耳塞和开放耳实测，包括 Shokz。</string>
     <string name="appearance_section_floating">悬浮窗</string>
     <string name="appearance_floating_enable">切后台时显示</string>
-    <string name="appearance_floating_enable_sub">切到后台时在其他应用上层显示方形专辑悬浮窗</string>
     <string name="appearance_floating_pinch">双指捏合缩放</string>
-    <string name="appearance_floating_pinch_sub">在悬浮窗上双指捏合，松手后记住大小</string>
     <string name="appearance_floating_size">窗口大小</string>
-    <string name="appearance_floating_size_sub">200dp 到屏幕短边的 80%</string>
     <string name="appearance_floating_permission">悬浮窗权限未开</string>
     <string name="appearance_floating_grant">去开</string>
     <string name="perms_overlay">悬浮窗权限</string>
     <string name="perms_overlay_sub">后台悬浮窗需要此权限</string>
     <string name="siri_export">导出本地音乐数据库</string>
-    <string name="siri_export_description">将当前本地音乐来源保存为 SQLite 快照，包含曲目元数据和文件路径。</string>
     <string name="siri_export_done">音乐数据库已导出。</string>
     <string name="siri_export_busy">正在导出音乐数据库…</string>
 </resources>

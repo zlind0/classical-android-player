@@ -26,7 +26,6 @@ import com.aurora.music.ui.ios5.Ios5Colors
 import com.aurora.music.ui.ios5.Ios5Empty
 import com.aurora.music.ui.ios5.Ios5Group
 import com.aurora.music.ui.ios5.Ios5SettingsPage
-import com.aurora.music.ui.ios5.ios5FootNote
 import com.aurora.music.ui.ios5.ios5Section
 import kotlinx.coroutines.launch
 
@@ -62,7 +61,6 @@ fun TranslationLogScreen(
                 item { TranslationLogCard(e) }
             }
         }
-        ios5FootNote("只保留最近 20 次；被切章、拖动进度取消的半截请求不记录。")
         item { Spacer(Modifier.height(contentPadding.calculateBottomPadding())) }
     }
 }

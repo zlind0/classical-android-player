@@ -36,7 +36,6 @@ import com.aurora.music.ui.ios5.Ios5SliderRow
 import com.aurora.music.ui.ios5.Ios5StaticText
 import com.aurora.music.ui.ios5.Ios5SwitchRow
 import com.aurora.music.ui.ios5.Ios5TextRow
-import com.aurora.music.ui.ios5.ios5FootNote
 import com.aurora.music.ui.ios5.ios5Section
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
@@ -60,14 +59,12 @@ fun AudiobookSettingsScreen(
         ios5Section("与其他应用") {
             Ios5SwitchRow(
                 title = "音乐共存",
-                subtitle = "开：其他应用可同时播放音乐，互不暂停；关：听书独占音频焦点",
                 checked = p.allowMix,
                 onCheckedChange = { v -> scope.launch { container.settingsStore.setAbookAllowMix(v) } },
             )
             Ios5CellDivider()
             Ios5SwitchRow(
                 title = "压低其他媒体音量",
-                subtitle = if (p.allowMix) "共存时把站外音量压低" else "需先打开音乐共存",
                 checked = p.duckOthers && p.allowMix,
                 onCheckedChange = { v -> scope.launch { container.settingsStore.setAbookDuckOthers(v) } },
             )
@@ -87,7 +84,6 @@ fun AudiobookSettingsScreen(
                     }
                 },
             )
-            Ios5StaticText("通知栏、耳机上下首键与播放页 ± 键都按这个步长位移。")
         }
         ios5Section("跳过章节") {
             val keywords = p.skipKeywords.sorted()
@@ -139,7 +135,6 @@ fun AudiobookSettingsScreen(
                 )
             }
         }
-        ios5FootNote("章节名包含任一关键字即在建队时剔除；改动后重组书库，已记的进度按文件路径找回，不断章。")
         item { Spacer(Modifier.height(bottomPad)) }
     }
 }

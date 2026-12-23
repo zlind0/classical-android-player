@@ -120,7 +120,6 @@ fun AppleMusicConnectionScreen(
         ios5Section("自动介绍") {
             Ios5SwitchRow(
                 title = "自动介绍 Apple Music",
-                subtitle = "换曲后生成介绍，播报时压低音乐",
                 checked = enabled,
                 onCheckedChange = { next ->
                     scope.launch {
@@ -133,7 +132,6 @@ fun AppleMusicConnectionScreen(
                 Ios5CellDivider()
                 Ios5NavRow(
                     title = "授予通知访问权限",
-                    subtitle = "用于获取 Apple Music 的歌曲信息和播放状态",
                     onClick = openNotificationAccess,
                 )
             }
