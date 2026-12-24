@@ -174,12 +174,17 @@ internal class SiriSession(
         var work: Job? = null
         var text: String? = null
         var pending = ""
+        // A submitted clip can still be decoding when the user taps to add more.
+        var prefix: Deferred<String>? = null
+        var decoding: Deferred<String>? = null
         var responding = false
         var forced = false
 
         fun reset() {
             version = version.invalidate()
             work?.cancel()
+            decoding?.cancel()
+            decoding = null
             speaker.stop()
             work = null
             text = null
@@ -222,6 +227,11 @@ internal class SiriSession(
                     if (hold) continue
                     record(true)
                     if (responding || forced) {
+                        if (!responding) {
+                            // Keep the decode, but discard its old submission event.
+                            prefix = decoding
+                            decoding = null
+                        }
                         reset()
                         ring.clear()
                         continue
@@ -279,6 +289,8 @@ internal class SiriSession(
                                 endpoint.resumedAfter(silence)
                                 version = version.invalidate()
                                 work?.cancel()
+                                decoding?.cancel()
+                                decoding = null
                                 work = null
                                 text = null
                             }
@@ -307,10 +319,15 @@ internal class SiriSession(
             if (work == null) {
                 val revision = version
                 val clip = audio.copyOf(size)
-                work = launch {
+                val previous = prefix
+                val result = async {
                     ready.await()
-                    inbox.send(Event.Text(revision, asr.decode(clip)))
+                    val first = previous?.await().orEmpty()
+                    val next = asr.decode(clip)
+                    listOf(first, next).filter { it.isNotBlank() }.joinToString("，")
                 }
+                decoding = result
+                work = launch { inbox.send(Event.Text(revision, result.await())) }
             }
             val words = text ?: continue
             if (!forced && silence < endpoint.waitMs(words)) continue
@@ -325,6 +342,8 @@ internal class SiriSession(
                 break
             }
             record(false)
+            prefix = null
+            decoding = null
             responding = true
             pending = listOf(pending, words).filter { it.isNotBlank() }.joinToString("，")
             phase(SiriPhase.THINKING)
@@ -344,6 +363,8 @@ internal class SiriSession(
             }
             version.confirmed.complete(Unit)
         }
+        decoding?.cancel()
+        prefix?.cancel()
         record(false)
     }
 
