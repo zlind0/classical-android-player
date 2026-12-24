@@ -14,6 +14,8 @@ import com.google.gson.JsonObject
 import java.security.SecureRandom
 import java.text.Normalizer
 import java.util.Locale
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.random.Random
@@ -48,6 +50,8 @@ internal class SiriLibrary(
     }
 
     private fun indexAlbum(ordered: List<Song>, hasAlbum: Boolean, merge: Boolean) {
+        val fields = mutableMapOf<String, String>()
+        fun field(text: String) = fields.getOrPut(text) { normalize(text) }
         val tracks = ordered.map { Entry(it.title, listOf(it)) }
         tracks.forEach { tracksById[it.songs.first().id] = it }
         val grouped = if (merge && ordered.size > 1) {
@@ -68,8 +72,10 @@ internal class SiriLibrary(
             val song = track.songs.single()
             val group = groupByTrack[song.id]
             val minor = group?.minors?.get(group.songs.indexOf(song)).orEmpty()
-            documents[track] = listOf(song.title, song.artist, song.album, song.composer, song.genre, group?.title.orEmpty(), minor)
-                .map(::normalize)
+            documents[track] = listOf(
+                normalize(song.title), field(song.artist), field(song.album), field(song.composer),
+                field(song.genre), field(group?.title.orEmpty()), normalize(minor),
+            )
         }
     }
 
@@ -250,8 +256,30 @@ internal class SiriLibrary(
     fun continuation(song: Song): List<Song> =
         albumsByTrack[song.id]?.tracks.orEmpty().map { it.songs.single() }.dropWhile { it.id != song.id }.drop(1)
 
-    companion object {
-        suspend fun load(container: AppContainer): SiriLibrary = withContext(Dispatchers.IO) {
+    // Only the local template is shared. Remote refreshes mutate the maps,
+    // and lookup IDs and shuffle seeds belong to one conversation.
+    internal fun newSession(): SiriLibrary =
+        SiriLibrary(emptyList(), false, { false }, noiseWords, remoteLibraries = remoteLibraries).also {
+            it.albumsByTrack.putAll(albumsByTrack)
+            it.groupByTrack.putAll(groupByTrack)
+            it.tracksById.putAll(tracksById)
+            it.documents.putAll(documents)
+        }
+
+    class Cache(private val container: AppContainer) {
+        private val mutex = Mutex()
+        private var source: List<Song>? = null
+        private var fromFiles = false
+        private var roots = emptyList<com.aurora.music.data.MusicRoot>()
+        private var template: SiriLibrary? = null
+
+        suspend fun load(): SiriLibrary = withContext(Dispatchers.Default) {
+            localIndex().newSession()
+        }
+
+        suspend fun warmUp() { localIndex() }
+
+        private suspend fun localIndex(): SiriLibrary = mutex.withLock {
             val files = container.librarySource.value == LibrarySource.FILE
             val songs = if (files) {
                 container.musicRoots.ensureLoaded()
@@ -259,23 +287,52 @@ internal class SiriLibrary(
             } else {
                 container.localLibrary.ensureLoaded()
                 container.localLibrary.songs
-            }.filter { it.available }
-            val roots = container.musicRoots.roots.value
-            SiriLibrary(songs, files, { !files || mergeEnabledFor(roots, it) }, container.musicRoots.mergeNoiseMax.value) {
-                container.remoteLibrary.libraries.value
             }
+            val currentRoots = container.musicRoots.roots.value
+            val noise = container.musicRoots.mergeNoiseMax.value
+            // Both library stores publish a new list on refresh.
+            template?.let {
+                if (songs === source && files == fromFiles && roots == currentRoots && noise == it.noiseWords) {
+                    return@withLock it
+                }
+            }
+            val index = SiriLibrary(songs.filter { it.available }, files, {
+                !files || mergeEnabledFor(currentRoots, it)
+            }, noise) { container.remoteLibrary.libraries.value }
+            source = songs
+            fromFiles = files
+            roots = currentRoots
+            template = index
+            index
         }
     }
 }
 
 private typealias SearchMatcher = (List<String>) -> Boolean
-private val han = Regex("(\\p{IsHan})")
-private val token = Regex("[\\p{L}\\p{N}]+")
-private val accents = Regex("\\p{M}+")
+private val han = Regex("\\p{IsHan}")
 private fun normalize(text: String): String {
+    if (text.isEmpty()) return "  "
     val value = Normalizer.normalize(text, Normalizer.Form.NFKD).lowercase(Locale.ROOT)
-        .replace(accents, "").replace(han) { " ${it.value} " }
-    return token.findAll(value).joinToString(" ", prefix = " ", postfix = " ") { it.value }
+    return buildString(value.length + 2) {
+        append(' ')
+        var i = 0
+        while (i < value.length) {
+            val cp = value.codePointAt(i)
+            i += Character.charCount(cp)
+            val type = Character.getType(cp)
+            if (type == Character.NON_SPACING_MARK.toInt() || type == Character.COMBINING_SPACING_MARK.toInt() ||
+                type == Character.ENCLOSING_MARK.toInt()) continue
+            val word = Character.isLetterOrDigit(cp) || type == Character.LETTER_NUMBER.toInt() ||
+                type == Character.OTHER_NUMBER.toInt()
+            val separate = word && cp >= 0x2E80 && if (android.os.Build.VERSION.SDK_INT >= 24) {
+                Character.UnicodeScript.of(cp) == Character.UnicodeScript.HAN
+            } else han.matches(String(Character.toChars(cp)))
+            if ((!word || separate) && last() != ' ') append(' ')
+            if (word) appendCodePoint(cp)
+            if (separate) append(' ')
+        }
+        if (length == 1 || last() != ' ') append(' ')
+    }
 }
 
 private class SearchExpression(query: String) {

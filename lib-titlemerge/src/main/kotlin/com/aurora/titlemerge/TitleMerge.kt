@@ -33,22 +33,11 @@ sealed interface MergedRow {
     data class Group(val major: String, val items: List<MergedItem>) : MergedRow
 }
 
-private fun wordsOf(t: String): List<String> =
-    t.trim().split(Regex("\\s+"))
-        .filter { it.isNotEmpty() && it.any { c -> c.isLetterOrDigit() } }
+private val whitespace = Regex("\\s+")
 
-private fun commonLen(ws: List<List<String>>, from: Int, to: Int): Int {
-    var n = ws[from].size
-    for (j in from + 1..to) {
-        val a = ws[from]
-        val b = ws[j]
-        var k = 0
-        while (k < n && k < b.size && a[k].lowercase() == b[k].lowercase()) k++
-        n = k
-        if (n == 0) break
-    }
-    return n
-}
+private fun wordsOf(t: String): List<String> =
+    t.trim().split(whitespace)
+        .filter { it.isNotEmpty() && it.any { c -> c.isLetterOrDigit() } }
 
 private fun commonAll(raw: List<List<String>>): Int {
     if (raw.isEmpty()) return 0
@@ -85,13 +74,13 @@ private fun prefixOverlap(a: List<String>, b: List<String>): Int {
 private fun qualityBeyondGlobal(rows: List<MergedRow>, global: List<String>): Int =
     rows.sumOf { row ->
         if (row is MergedRow.Group) {
-            val majorW = row.major.split(Regex("\\s+"))
+            val majorW = row.major.split(whitespace)
             (majorW.size - prefixOverlap(majorW, global)).coerceAtLeast(0) * row.items.size
         } else 0
     }
 
 private fun displayMajor(major: String, global: List<String>, maxNoiseWords: Int): String {
-    val w = major.split(Regex("\\s+"))
+    val w = major.split(whitespace)
     // 全局前缀本身就是一个完整作品名（单作品专辑）：别把它当艺人戳削掉。
     if (global.isEmpty() || global.size >= w.size || global.size > maxNoiseWords) return major
     var drop = 0
@@ -132,12 +121,15 @@ private fun greedy(ws: List<List<String>>, garbage: Set<String>, maxNoiseWords: 
         var bestLen = 0
         var k = i + 1
         while (k < ws.size) {
-            val cp = commonLen(ws, i, k)
-            if (cp == 0) break
-            if (cp >= bestLen && cp >= 1) {
-                bestLen = cp
-                bestK = k
-            }
+            // Adding a track can only shorten the prefix. Once it shrinks,
+            // no larger group can tie the longest prefix already found.
+            val a = ws[i]
+            val b = ws[k]
+            var cp = 0
+            while (cp < a.size && cp < b.size && a[cp].lowercase() == b[cp].lowercase()) cp++
+            if (cp == 0 || cp < bestLen) break
+            if (bestK < 0) bestLen = cp
+            bestK = k
             k++
         }
         val size = bestK - i + 1

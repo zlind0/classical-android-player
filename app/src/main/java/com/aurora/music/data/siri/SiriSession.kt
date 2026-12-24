@@ -57,6 +57,7 @@ internal class SiriSession(
     val level = _level.asStateFlow()
     private var job: Job? = null
     private var sessionId = ""
+    private val libraryCache = SiriLibrary.Cache(container)
     private var library: SiriLibrary? = null
     private var conversation = SiriConversation()
     private sealed interface Event {
@@ -86,6 +87,14 @@ internal class SiriSession(
             return
         }
         if (!_state.value.visible) {
+            scope.launch(Dispatchers.Default) {
+                try {
+                    libraryCache.warmUp()
+                } catch (e: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    // A real lookup retries and reports any load failure.
+                }
+            }
             sessionId = UUID.randomUUID().toString()
             library = null
             _state.value = SiriState(visible = true)
@@ -515,7 +524,7 @@ internal class SiriSession(
     private suspend fun lookup(
         name: String, args: JsonObject, showHint: Boolean,
     ): Map<String, Any?> {
-        val current = library ?: SiriLibrary.load(container).also { library = it }
+        val current = library ?: libraryCache.load().also { library = it }
         val result = withContext(Dispatchers.Default) {
             current.withPlayableMusic {
                 when (name) {
