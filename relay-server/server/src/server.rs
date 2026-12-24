@@ -17,7 +17,7 @@ use pod_relay_protocol::snapshot::SnapshotHeader;
 use pod_relay_protocol::{from_frame, to_frame};
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -558,6 +558,7 @@ async fn session(
         },
     ));
 
+    let host_sent_ping = Arc::new(AtomicBool::new(false));
     if role == ROLE_HOST {
         {
             let mut nas = shared.nas.lock().unwrap();
@@ -570,6 +571,7 @@ async fn session(
         let ticker_shared = shared.clone();
         let ticker_tx = tx.clone();
         let ticker_nas_id = session_id;
+        let received_ping = host_sent_ping.clone();
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(5));
             loop {
@@ -586,6 +588,11 @@ async fn session(
                     break;
                 }
                 send_cache_status(&ticker_shared);
+                // Older hosts answer Ping but never initiate one. CacheStatus
+                // alone cannot refresh the inbound idle deadline.
+                if !received_ping.swap(false, Ordering::Relaxed) {
+                    let _ = ticker_tx.send((0, Msg::Ping { nonce: now_ms() as u64 }));
+                }
             }
         });
     } else if role != ROLE_CLIENT {
@@ -623,7 +630,11 @@ async fn session(
         };
 
         match (role, msg) {
+            (ROLE_HOST, Msg::Pong { .. }) => {}
             (_, Msg::Ping { nonce }) => {
+                if role == ROLE_HOST {
+                    host_sent_ping.store(true, Ordering::Relaxed);
+                }
                 let _ = tx.send((0, Msg::Pong { nonce }));
             }
             (ROLE_CLIENT, msg) => {

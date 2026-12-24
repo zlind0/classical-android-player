@@ -113,7 +113,8 @@ pub async fn run() -> Result<()> {
     };
 
     let store_dir = base.join("store");
-    let config = pod_relay_server::Config {
+    let test_idle = std::env::var_os("POD_RELAY_TEST_IDLE").is_some();
+    let mut config = pod_relay_server::Config {
         listen: "127.0.0.1:0".to_string(),
         public_addr: Some("127.0.0.1:0".to_string()),
         tls: None,
@@ -125,6 +126,9 @@ pub async fn run() -> Result<()> {
         limits: Default::default(),
         watermark: Default::default(),
     };
+    if test_idle {
+        config.limits.session_idle_sec = 10;
+    }
     let relay = pod_relay_server::Relay::bind(config).await?;
     let addr = relay.local_addr()?.to_string();
     let relay_fp = fingerprint(&store_dir.join("certs").join("relay.crt"))?;
@@ -207,6 +211,17 @@ pub async fn run() -> Result<()> {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     println!("[selftest] agent status {:?}", agent.status());
+    if test_idle {
+        let original = agent.status();
+        assert!(original.connected);
+        // Cross two idle deadlines. A reconnect can look healthy by the
+        // end of the wait, so check the session identity as well.
+        tokio::time::sleep(Duration::from_secs(22)).await;
+        let current = agent.status();
+        assert!(current.connected);
+        assert_eq!(current.session_id, original.session_id);
+        println!("[selftest] idle host kept session {}", current.session_id);
+    }
     agent.authorize_client([9u8; 16], "selftest-phone", &phone_fp);
     tokio::time::sleep(Duration::from_millis(300)).await;
 

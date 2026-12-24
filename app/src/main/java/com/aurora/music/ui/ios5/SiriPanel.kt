@@ -1,7 +1,9 @@
 package com.aurora.music.ui.ios5
 
 import android.Manifest
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.ui.input.pointer.pointerInput
 import android.app.Activity
 import android.content.Intent
@@ -199,22 +201,33 @@ private fun SiriOrb(
                 if (!hold) this.onClick { action(); true }
             }
             .pointerInput(session) {
-                detectTapGestures(onPress = {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    down.consume()
                     val initial = session.state.value
                     if (initial.visible && !initial.holdMode) {
-                        if (tryAwaitRelease()) action()
+                        waitForUpOrCancellation()?.let { up ->
+                            up.consume()
+                            action()
+                        }
                     } else {
                         if (!initial.visible) action()
                         if (session.state.value.visible) {
                             session.hold(true)
                             try {
-                                tryAwaitRelease()
+                                // Follow the original finger even outside the moving orb.
+                                while (true) {
+                                    val finger = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                                        ?: break
+                                    finger.consume()
+                                    if (!finger.pressed) break
+                                }
                             } finally {
                                 session.hold(false)
                             }
                         }
                     }
-                })
+                }
             },
     ) {
         // Sample only the metal disc in the supplied reference.

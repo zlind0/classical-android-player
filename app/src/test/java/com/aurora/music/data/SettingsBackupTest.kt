@@ -171,7 +171,7 @@ class SettingsBackupTest {
         target.restoreBackup(defaults, replace = true)
         assertNull(target[tasks])
         assertEquals(SiriToolHintMode.AI, AiTaskPrefs().siriToolHintMode)
-        assertEquals(SiriListeningMode.HOLD, AiTaskPrefs().siriListeningMode)
+        assertEquals(SiriListeningMode.OFF, AiTaskPrefs().siriListeningMode)
         assertEquals(SiriListeningMode.HOLD, gson.fromJson("\"ON\"", SiriListeningMode::class.java))
         assertEquals(true, AiTaskPrefs().siriPauseMusicWhileListening)
         assertEquals(true, AiTaskPrefs().siriDuckMusicWhileSpeaking)

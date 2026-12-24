@@ -263,10 +263,16 @@ async fn run_inner(
             &scopes,
             &mut access,
             &feed_queues,
+            &mut backoff,
         )
         .await;
+        if let Err(err) = &outcome {
+            eprintln!("[pod-relay] session error: {err}");
+        }
         set_status(&status, |s| {
             s.connected = false;
+            s.host_online = false;
+            s.last_error = outcome.err().map(|err| err.to_string());
         });
         if *stop.borrow() {
             break;
@@ -281,10 +287,6 @@ async fn run_inner(
         tokio::select! {
             _ = sleep => {}
             _ = stop.changed() => break,
-        }
-        if let Err(err) = outcome {
-            set_status(&status, |s| s.last_error = Some(err.to_string()));
-            eprintln!("[pod-relay] session error: {err}");
         }
     }
 }
@@ -312,6 +314,7 @@ async fn session(
     scopes: &Arc<RwLock<Vec<Scope>>>,
     access: &mut watch::Receiver<u64>,
     feed_queues: &Arc<FeedQueues>,
+    backoff: &mut u64,
 ) -> Result<()> {
     let master = config.media_key()?;
     let key_id = pod_relay_protocol::crypto::key_id(&master);
@@ -320,7 +323,9 @@ async fn session(
         s.last_error = None;
     });
 
-    let mut link = HostLink::connect(&config, key_id).await?;
+    let mut link = tokio::time::timeout(Duration::from_secs(30), HostLink::connect(&config, key_id))
+        .await
+        .map_err(|_| anyhow!("relay connection timed out"))??;
     eprintln!(
         "[pod-relay] connected to relay {} as host session {} (relay cache {} of {}, library v{}), media key {}",
         config.relay.addr,
@@ -383,6 +388,14 @@ async fn session(
     )
     .await?;
 
+    // Only completed initial syncs break a streak of failed attempts.
+    *backoff = 1;
+    // CacheStatus is inbound only. The relay needs a host frame within even
+    // its shortest idle window (10s), regardless of library activity.
+    let mut heartbeat = tokio::time::interval(Duration::from_secs(4));
+    heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut nonce = 0u64;
+    let mut pending_ping: Option<tokio::time::Instant> = None;
     let mut ticker = tokio::time::interval(Duration::from_secs(config.snapshot.poll_sec.max(10)));
     ticker.tick().await;
 
@@ -392,6 +405,19 @@ async fn session(
                 if *stop.borrow() {
                     return Ok(());
                 }
+            }
+            _ = heartbeat.tick() => {
+                if let Some(sent) = pending_ping {
+                    if sent.elapsed() >= Duration::from_secs(30) {
+                        return Err(anyhow!("relay heartbeat timed out"));
+                    }
+                    continue;
+                }
+                nonce += 1;
+                tokio::time::timeout(Duration::from_secs(30), link.send(Msg::Ping { nonce }))
+                    .await
+                    .map_err(|_| anyhow!("relay heartbeat write timed out"))??;
+                pending_ping = Some(tokio::time::Instant::now());
             }
             _ = ticker.tick() => {
                 let latest = backend.library_version().await?;
@@ -446,16 +472,7 @@ async fn session(
                 }
             }
             incoming = link.recv(Duration::from_secs(30)) => {
-                let (req, msg) = match incoming {
-                    Ok(pair) => pair,
-                    Err(err) => {
-                        let text = err.to_string();
-                        if text.contains("timeout") {
-                            continue;
-                        }
-                        return Err(err);
-                    }
-                };
+                let (req, msg) = incoming?;
                 match msg {
                     Msg::Want { file_id, index, priority } => {
                         push.spawn_want(file_id, index, priority);
@@ -490,6 +507,9 @@ async fn session(
                             )
                             .await;
                         });
+                    }
+                    Msg::Pong { nonce: reply } if reply == nonce => {
+                        pending_ping = None;
                     }
                     Msg::Ping { nonce } => {
                         let _ = link.send(Msg::Pong { nonce }).await;
